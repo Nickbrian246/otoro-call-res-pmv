@@ -2,7 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import env from './config/env';
-import { VoiceModule } from './voice/voice.module';
+import { AssistantModule } from './assistant/assistant.module';
 
 @Module({
   imports: [
@@ -21,7 +21,7 @@ import { VoiceModule } from './voice/voice.module';
         synchronize: !config.get<boolean>('isProduction'),
       }),
     }),
-    VoiceModule,
+    AssistantModule,
   ],
 })
 export class AppModule {}

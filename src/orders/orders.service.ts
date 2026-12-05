@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { OrderSnapshot } from './order-draft';
 
 export interface ConfirmedOrder extends OrderSnapshot {
-  callSid: string;
+  callId: string;
   customerPhone: string;
   customerName: string;
   confirmedAt: string;

@@ -1,0 +1,23 @@
+services:
+  postgres:
+    # Postgres 17 con la extensión pgvector ya incluida (lista para cuando se necesite búsqueda semántica).
+    image: pgvector/pgvector:pg17
+    container_name: otoro-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-otoro}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-otoro}
+      POSTGRES_DB: ${DB_NAME:-otoro}
+    ports:
+      - '${DB_PORT:-5433}:5432'
+    volumes:
+      - otoro_pgdata:/var/lib/postgresql/data
+      - ./docker/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${DB_USER:-otoro} -d ${DB_NAME:-otoro}']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  otoro_pgdata:

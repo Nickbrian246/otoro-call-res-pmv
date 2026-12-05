@@ -1,0 +1,152 @@
+import type OpenAI from 'openai';
+import { MenuItem } from '../menu/menu.entities';
+import { OrderDraft } from '../orders/order-draft';
+import { CallLanguage, Conversation } from './conversation';
+
+type Turn = { say?: string; tools?: [name: string, args: object][] };
+
+/** OpenAI falso: cada llamada a create() devuelve el siguiente turno del guion, en streaming. */
+function scriptedOpenAI(script: Turn[]) {
+  const create = jest.fn(() => {
+    const turn = script.shift();
+    if (!turn) throw new Error('guion agotado');
+    const chunks = [
+      ...(turn.say ? [{ content: turn.say }] : []),
+      ...(turn.tools ?? []).map(([name, args], index) => ({
+        tool_calls: [
+          {
+            index,
+            id: `call_${name}_${index}`,
+            function: { name, arguments: JSON.stringify(args) },
+          },
+        ],
+      })),
+    ];
+    return Promise.resolve(
+      (async function* () {
+        for (const delta of chunks) {
+          await Promise.resolve();
+          yield { choices: [{ delta }] };
+        }
+      })(),
+    );
+  });
+  return {
+    client: { chat: { completions: { create } } } as unknown as OpenAI,
+    create,
+  };
+}
+
+const menu = [
+  { id: 1, displayName: 'California Roll', price: 6 },
+  { id: 2, displayName: 'Noodles', price: 2.5 },
+] as MenuItem[];
+
+function setup(script: Turn[]) {
+  const { client, create } = scriptedOpenAI(script);
+  const submit = jest.fn();
+  const conversation = new Conversation(
+    client,
+    'test-model',
+    'system',
+    new OrderDraft(menu),
+    { submit },
+    { callSid: 'CA1', customerPhone: '+10000000000' },
+    'Otoro Hibachi Leeds, what can I get you?',
+  );
+  const languages: CallLanguage[] = [];
+  const say = async (userText: string) => {
+    let heard = '';
+    const result = await conversation.reply(
+      userText,
+      {
+        onToken: (token) => (heard += token),
+        onLanguage: (language) => languages.push(language),
+      },
+      new AbortController().signal,
+    );
+    return { ...result, heard };
+  };
+  /** Resultados de tools que el modelo recibió en su última petición. */
+  const toolResults = () => {
+    const [{ messages }] = create.mock.calls.at(-1) as unknown as [
+      { messages: { role: string; content: string }[] },
+    ];
+    return messages
+      .filter((message) => message.role === 'tool')
+      .map(
+        (message) =>
+          JSON.parse(message.content) as { ok: boolean; error?: string },
+      );
+  };
+  return { say, submit, languages, toolResults };
+}
+
+describe('Conversation', () => {
+  it('flujo completo: pedir, releer, confirmar con nombre y colgar', async () => {
+    const { say, submit } = setup([
+      { tools: [['set_order_item', { item_id: 1, quantity: 2, notes: '' }]] },
+      { say: 'Two California Rolls. Anything else?' },
+      { say: 'Can I get a name for the order?' },
+      { tools: [['get_order', {}]] },
+      { say: 'Two California Rolls, twelve dollars. Is that right?' },
+      { tools: [['confirm_order', { customer_name: 'Nick' }]] },
+      { say: 'Thanks Nick, bye!', tools: [['end_call', {}]] },
+    ]);
+
+    expect((await say('two california rolls')).endCall).toBe(false);
+    await say("that's it");
+    await say('Nick');
+    expect(submit).not.toHaveBeenCalled();
+
+    const last = await say('yes');
+    expect(last).toMatchObject({ heard: 'Thanks Nick, bye!', endCall: true });
+    expect(submit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        customerName: 'Nick',
+        customerPhone: '+10000000000',
+        total: 12,
+      }),
+    );
+  });
+
+  it('no confirma sin nombre ni sin haber releído la orden después del último cambio', async () => {
+    const { say, submit, toolResults } = setup([
+      { tools: [['set_order_item', { item_id: 1, quantity: 1, notes: '' }]] },
+      { tools: [['confirm_order', { customer_name: '  ' }]] },
+      { tools: [['confirm_order', { customer_name: 'Nick' }]] },
+      { tools: [['get_order', {}]] },
+      { tools: [['set_order_item', { item_id: 2, quantity: 1, notes: '' }]] },
+      { tools: [['confirm_order', { customer_name: 'Nick' }]] },
+      { say: 'Let me read that back.' },
+    ]);
+
+    await say('one california roll, confirm it');
+
+    expect(submit).not.toHaveBeenCalled();
+    const errors = toolResults().map((result) => result.error ?? 'ok');
+    expect(errors).toEqual([
+      'ok',
+      expect.stringMatching(/Missing customer name/),
+      expect.stringMatching(/read back/),
+      'ok',
+      'ok',
+      expect.stringMatching(/read back/),
+    ]);
+  });
+
+  it('cambia de idioma y se despide en ese idioma si el modelo cuelga sin hablar', async () => {
+    const { say, languages } = setup([
+      { tools: [['switch_language', { language: 'es' }]] },
+      { say: 'Claro, ¿qué le gustaría ordenar?' },
+      { tools: [['end_call', {}]] },
+    ]);
+
+    await say('español por favor');
+    expect(languages).toEqual(['es']);
+
+    const last = await say('nada, gracias');
+    expect(last.endCall).toBe(true);
+    expect(last.heard).toMatch(/Muchas gracias/);
+  });
+});

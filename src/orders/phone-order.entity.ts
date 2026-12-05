@@ -1,0 +1,62 @@
+import {
+  Column,
+  CreateDateColumn,
+  Entity,
+  Index,
+  PrimaryGeneratedColumn,
+} from 'typeorm';
+
+export const PHONE_ORDER_STATUSES = [
+  'pending',
+  'picked_up',
+  'no_show',
+  'cancelled',
+] as const;
+export type PhoneOrderStatus = (typeof PHONE_ORDER_STATUSES)[number];
+
+export interface PhoneOrderLine {
+  itemId: number;
+  name: string;
+  unitPrice: number;
+  quantity: number;
+  notes: string;
+  subtotal: number;
+}
+
+/** Pedido confirmado por teléfono. Se cierra cuando el cliente lo recoge (o no). */
+@Entity('phone_orders')
+@Index(['customerPhone', 'createdAt'])
+@Index(['status', 'createdAt'])
+export class PhoneOrder {
+  @PrimaryGeneratedColumn()
+  id: number;
+
+  @Column({ name: 'call_id', length: 200 })
+  callId: string;
+
+  @Column({ name: 'customer_phone', length: 32 })
+  customerPhone: string;
+
+  @Column({ name: 'customer_name', length: 100 })
+  customerName: string;
+
+  @Column({ type: 'jsonb' })
+  lines: PhoneOrderLine[];
+
+  @Column({
+    type: 'numeric',
+    precision: 10,
+    scale: 2,
+    transformer: { to: (v: number) => v, from: (v: string) => Number(v) },
+  })
+  total: number;
+
+  @Column({ type: 'varchar', length: 16, default: 'pending' })
+  status: PhoneOrderStatus;
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt: Date;
+
+  @Column({ name: 'closed_at', type: 'timestamptz', nullable: true })
+  closedAt: Date | null;
+}

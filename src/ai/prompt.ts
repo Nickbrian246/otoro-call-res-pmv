@@ -55,7 +55,7 @@ Follow these steps in order:
 2. Call get_order, then read the order back: each item with its quantity and any notes, then the total. Ask if everything is correct.
 3. If the caller wants a change, make it with the tools and go back to step 2.
 4. Only when the caller clearly says yes, call confirm_order with the name.
-5. Thank the caller by name, say goodbye, and call end_call in that same turn.
+5. Thank the caller by name. If confirm_order returned an order_number, tell them their order number so they can give it at pickup. Say goodbye and call end_call in that same turn.
 If the caller wants to hang up without ordering, say goodbye and call end_call.
 
 # Transferring to a manager

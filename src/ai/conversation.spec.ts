@@ -1,7 +1,7 @@
 import type OpenAI from 'openai';
 import { MenuItem } from '../menu/menu.entities';
 import { OrderDraft } from '../orders/order-draft';
-import { CallLanguage, Conversation } from './conversation';
+import { CallContext, CallLanguage, Conversation } from './conversation';
 
 type Turn = { say?: string; tools?: [name: string, args: object][] };
 
@@ -42,7 +42,11 @@ const menu = [
   { id: 2, displayName: 'Noodles', price: 2.5 },
 ] as MenuItem[];
 
-function setup(script: Turn[], transferAvailable = false) {
+function setup(
+  script: Turn[],
+  transferAvailable = false,
+  caller: CallContext['caller'] = null,
+) {
   const { client, create } = scriptedOpenAI(script);
   const submit = jest.fn();
   const conversation = new Conversation(
@@ -51,7 +55,7 @@ function setup(script: Turn[], transferAvailable = false) {
     'system',
     new OrderDraft(menu),
     { submit },
-    { callId: 'CA1', customerPhone: '+10000000000', transferAvailable },
+    { callId: 'CA1', customerPhone: '+10000000000', transferAvailable, caller },
     'Otoro Hibachi Leeds, what can I get you?',
   );
   const languages: CallLanguage[] = [];
@@ -166,5 +170,19 @@ describe('Conversation', () => {
     const second = await withManager.say('this is ridiculous, get me a person');
     expect(second).toMatchObject({ transfer: true, endCall: false });
     expect(second.heard).toMatch(/manager/);
+  });
+
+  it('a un número bloqueado no le toma pedidos', async () => {
+    const { say, submit, toolResults } = setup(
+      [
+        { tools: [['set_order_item', { item_id: 1, quantity: 1, notes: '' }]] },
+        { say: 'Sorry, please order in person.' },
+      ],
+      false,
+      { name: 'Nick', list: 'blacklist', usual: null },
+    );
+    await say('one california roll');
+    expect(toolResults()[0].error).toMatch(/not available for this number/);
+    expect(submit).not.toHaveBeenCalled();
   });
 });

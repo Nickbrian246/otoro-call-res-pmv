@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
 import { formatMenuForPrompt, MenuService } from '../menu/menu.service';
 import { OrderDraft } from '../orders/order-draft';
+import { CustomersService } from '../customers/customers.service';
 import { OrdersService } from '../orders/orders.service';
 import { CallContext, Conversation } from './conversation';
 import { buildSystemPrompt } from './prompt';
@@ -18,6 +19,7 @@ export class AiService {
     config: ConfigService,
     private readonly menu: MenuService,
     private readonly orders: OrdersService,
+    private readonly customers: CustomersService,
   ) {
     const apiKey = config.get<string>('openai.apiKey');
     if (!apiKey) {
@@ -37,13 +39,23 @@ export class AiService {
 
   async startConversation(call: CallContext): Promise<Conversation> {
     const items = await this.menu.getActiveItems();
+    // Si la base falla, la llamada sigue sin el perfil del cliente.
+    const caller =
+      call.caller !== undefined
+        ? call.caller
+        : await this.customers.profile(call.customerPhone).catch((error) => {
+            this.logger.error(
+              `Perfil de ${call.customerPhone}: ${(error as Error).message}`,
+            );
+            return null;
+          });
     return new Conversation(
       this.openai,
       this.model,
       buildSystemPrompt(this.restaurantName, formatMenuForPrompt(items)),
       new OrderDraft(items),
       this.orders,
-      call,
+      { ...call, caller },
       this.greeting,
     );
   }

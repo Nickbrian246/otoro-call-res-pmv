@@ -5,7 +5,8 @@ import type {
   ChatCompletionMessageToolCall,
 } from 'openai/resources/chat/completions';
 import { OrderDraft } from '../orders/order-draft';
-import { OrdersService } from '../orders/orders.service';
+import type { OrderSink } from '../orders/orders.service';
+import { callerContext, type CallerProfile } from '../customers/usual-order';
 import { ORDER_TOOLS } from './prompt';
 
 /** Límites duros por llamada: acotan costo y evitan conversaciones interminables. */
@@ -35,6 +36,8 @@ export interface CallContext {
   customerPhone: string;
   /** true si hay un gerente activo al que se pueda transferir la llamada. */
   transferAvailable?: boolean;
+  /** Lo que sabemos de quien llama (nombre, listas, pedido habitual). */
+  caller?: CallerProfile | null;
 }
 
 export interface ReplyHandlers {
@@ -62,17 +65,20 @@ export class Conversation {
   /** true si la orden se leyó (get_order) después de su último cambio. */
   private reviewed = false;
   language: CallLanguage = 'en';
+  /** Contexto de quien llama; va aparte del system prompt para no romper la caché. */
+  private readonly callerNote: string | null;
 
   constructor(
     private readonly openai: OpenAI,
     private readonly model: string,
     private readonly systemPrompt: string,
     private readonly draft: OrderDraft,
-    private readonly orders: OrdersService,
+    private readonly orders: OrderSink,
     private readonly call: CallContext,
     greeting: string,
   ) {
     this.history.push({ role: 'assistant', content: greeting });
+    this.callerNote = callerContext(call.caller ?? null);
   }
 
   /**
@@ -114,6 +120,9 @@ export class Conversation {
             model: this.model,
             messages: [
               { role: 'system', content: this.systemPrompt },
+              ...(this.callerNote
+                ? [{ role: 'system' as const, content: this.callerNote }]
+                : []),
               ...this.history,
             ],
             tools: ORDER_TOOLS,
@@ -163,7 +172,7 @@ export class Conversation {
       });
       for (const call of toolCalls) {
         if (call.type !== 'function') continue;
-        const result = this.runTool(
+        const result = await this.runTool(
           call.function.name,
           call.function.arguments,
           onLanguage,
@@ -204,11 +213,11 @@ export class Conversation {
     }
   }
 
-  private runTool(
+  private async runTool(
     name: string,
     rawArgs: string,
     onLanguage: (language: CallLanguage) => void,
-  ): unknown {
+  ): Promise<unknown> {
     try {
       const args = JSON.parse(rawArgs || '{}') as Record<string, unknown>;
       this.logger.log(`[${this.call.callId}] tool ${name} ${rawArgs}`);
@@ -216,6 +225,7 @@ export class Conversation {
       switch (name) {
         case 'set_order_item':
           this.assertOpen();
+          this.assertCanOrder();
           this.draft.setItem(
             Number(args.item_id),
             Number(args.quantity),
@@ -235,7 +245,7 @@ export class Conversation {
           return { ok: true, order: this.draft.snapshot() };
 
         case 'confirm_order':
-          return this.confirmOrder(args);
+          return await this.confirmOrder(args);
 
         case 'switch_language':
           this.language = args.language === 'es' ? 'es' : 'en';
@@ -265,8 +275,9 @@ export class Conversation {
     }
   }
 
-  private confirmOrder(args: Record<string, unknown>): unknown {
+  private async confirmOrder(args: Record<string, unknown>): Promise<unknown> {
     this.assertOpen();
+    this.assertCanOrder();
     if (this.draft.isEmpty) throw new Error('The order is empty.');
 
     const customerName = text(args.customer_name).trim();
@@ -282,15 +293,28 @@ export class Conversation {
     }
 
     const snapshot = this.draft.snapshot();
-    this.orders.submit({
+    const saved = (await this.orders.submit({
       ...snapshot,
       callId: this.call.callId,
       customerPhone: this.call.customerPhone,
       customerName: customerName.slice(0, 100),
       confirmedAt: new Date().toISOString(),
-    });
+    })) as { id?: number } | undefined;
     this.confirmed = true;
-    return { ok: true, total: snapshot.total };
+    return {
+      ok: true,
+      total: snapshot.total,
+      ...(saved?.id ? { order_number: saved.id } : {}),
+    };
+  }
+
+  /** A los números bloqueados (no recogieron un pedido) no se les toman pedidos por teléfono. */
+  private assertCanOrder(): void {
+    if (this.call.caller?.list === 'blacklist') {
+      throw new Error(
+        'Phone orders are not available for this number. Kindly invite the caller to order in person at the restaurant.',
+      );
+    }
   }
 
   private assertOpen(): void {

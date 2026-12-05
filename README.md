@@ -1,6 +1,6 @@
 # Otoro — toma de pedidos por teléfono con IA (Telnyx Call Control)
 
-Recibe llamadas en un número de Telnyx, conversa con el cliente usando OpenAI y toma su pedido con base en el menú guardado en Postgres. Si el cliente pide hablar con alguien (o se pone difícil), la IA transfiere la llamada a un gerente. Por ahora la orden confirmada solo se imprime en consola.
+Recibe llamadas en un número de Telnyx, conversa con el cliente usando OpenAI y toma su pedido con base en el menú guardado en Postgres. Si el cliente pide hablar con alguien (o se pone difícil), la IA transfiere la llamada a un gerente. Cada orden confirmada se guarda (`phone_orders`) y se imprime en consola.
 
 Nosotros manejamos el menú, la orden y la IA. Telnyx solo pone el oído y la voz: transcribe al cliente (STT) y dice en la llamada el texto que le mandamos (TTS).
 
@@ -63,6 +63,24 @@ curl -X DELETE localhost:3000/managers/1 -H "x-api-key: $ADMIN_API_KEY"
 ```
 
 `phone` acepta `(205) 555-0100`, `205-555-0100` o `+12055550100` y se guarda en E.164. Campos: `name`, `phone`, `active` (default `true`), `priority` (default `0`).
+
+## Clientes: blacklist, whitelist y "lo de siempre"
+
+Cada pedido se guarda con el teléfono de quien llamó. Al cerrarlo desde la app del restaurante (vía Staff Manager):
+
+- **No vino** (`no_show`) → el número pasa a la **blacklist**: en su siguiente llamada la IA no le toma pedidos y lo invita a pedir en el restaurante (si insiste, puede pasarlo a un gerente).
+- **Lo recogió** (`picked_up`) 3 veces sin faltar nunca → **whitelist**: la IA lo trata como cliente frecuente.
+- Si una persona pone o quita a un cliente de una lista a mano, las reglas automáticas ya no lo mueven.
+- Si alguien pidió lo mismo 2 veces o más (entre sus últimos 10 pedidos), la IA lo saluda por su nombre y le ofrece "lo de siempre".
+
+```bash
+# Header x-api-key: ADMIN_API_KEY
+curl localhost:3000/orders?status=pending                       # pedidos por cerrar
+curl -X PATCH localhost:3000/orders/12 -d '{"status":"picked_up"}'   # picked_up | no_show | cancelled
+curl localhost:3000/customers?list=blacklist
+curl localhost:3000/customers/%2B12055551234                    # cliente, últimos pedidos y lo que sabe la IA
+curl -X PATCH localhost:3000/customers/%2B12055551234 -d '{"list":"none","reason":"Se disculpó"}'
+```
 
 ## Límites conocidos
 

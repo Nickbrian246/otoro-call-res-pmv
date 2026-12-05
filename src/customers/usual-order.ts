@@ -1,0 +1,92 @@
+import type { PhoneOrderLine } from '../orders/phone-order.entity';
+
+/** Pedidos mínimos con lo mismo para considerarlo "lo de siempre". */
+export const USUAL_MIN_REPEATS = 2;
+
+export interface UsualOrder {
+  lines: { itemId: number; name: string; quantity: number; notes: string }[];
+  times: number;
+}
+
+/** Huella de un pedido: los mismos platillos y cantidades, sin importar el orden ni las notas. */
+const signature = (lines: PhoneOrderLine[]) =>
+  lines
+    .map((l) => `${l.itemId}x${l.quantity}`)
+    .sort()
+    .join(',');
+
+/**
+ * El pedido que más se repite entre los recientes del cliente (más nuevo primero).
+ * Solo cuenta si se repitió al menos USUAL_MIN_REPEATS veces y sus platillos siguen en el menú.
+ */
+export function usualOrder(
+  recent: { lines: PhoneOrderLine[] }[],
+  activeItemIds: Set<number>,
+): UsualOrder | null {
+  const counts = new Map<string, { times: number; lines: PhoneOrderLine[] }>();
+  for (const order of recent) {
+    if (!order.lines?.length) continue;
+    const key = signature(order.lines);
+    const entry = counts.get(key);
+    if (entry) entry.times++;
+    else counts.set(key, { times: 1, lines: order.lines });
+  }
+  let best: { times: number; lines: PhoneOrderLine[] } | null = null;
+  for (const entry of counts.values()) {
+    if (!best || entry.times > best.times) best = entry;
+  }
+  if (!best || best.times < USUAL_MIN_REPEATS) return null;
+  if (!best.lines.every((l) => activeItemIds.has(l.itemId))) return null;
+  return {
+    times: best.times,
+    lines: best.lines.map((l) => ({
+      itemId: l.itemId,
+      name: l.name,
+      quantity: l.quantity,
+      notes: l.notes,
+    })),
+  };
+}
+
+export interface CallerProfile {
+  name: string;
+  list: 'none' | 'whitelist' | 'blacklist';
+  usual: UsualOrder | null;
+}
+
+/**
+ * Contexto de quien llama para el modelo. Va como mensaje aparte del system prompt para no
+ * romper la caché de prompts (el system prompt es igual en todas las llamadas).
+ */
+export function callerContext(profile: CallerProfile | null): string | null {
+  if (!profile) return null;
+  const parts: string[] = [];
+  if (profile.list === 'blacklist') {
+    parts.push(
+      'This phone number is blocked for phone orders because a previous order was never picked up. Do NOT take an order on this call: kindly say that phone orders are not available for this number and invite them to order in person at the restaurant. If they insist or ask for a person, you may transfer to a manager. Never mention a "blacklist".',
+    );
+    return `# Caller\n${parts.join('\n')}`;
+  }
+  if (profile.name) {
+    parts.push(
+      `The caller has ordered before under the name "${profile.name}". Greet them by name in your first reply and confirm the name for this order instead of asking for it again.`,
+    );
+  }
+  if (profile.list === 'whitelist') {
+    parts.push(
+      'This caller is a valued regular who always picks up on time. Be especially warm.',
+    );
+  }
+  if (profile.usual) {
+    const items = profile.usual.lines
+      .map(
+        (l) =>
+          `${l.quantity} x ${l.name} [id ${l.itemId}]${l.notes ? ` (${l.notes})` : ''}`,
+      )
+      .join('; ');
+    parts.push(
+      `They often order the same thing (${profile.usual.times} times): ${items}. Early in the call, offer it in one short sentence ("Would you like your usual?"). If they say yes, add those items with set_order_item, then continue as usual.`,
+    );
+  }
+  return parts.length ? `# Caller\n${parts.join('\n')}` : null;
+}

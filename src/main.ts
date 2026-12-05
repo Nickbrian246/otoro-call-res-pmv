@@ -4,7 +4,8 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  // rawBody: la firma de los webhooks de Telnyx se verifica sobre los bytes exactos recibidos.
+  const app = await NestFactory.create(AppModule, { rawBody: true });
   app.enableShutdownHooks();
   const port = app.get(ConfigService).getOrThrow<number>('port');
   await app.listen(port);

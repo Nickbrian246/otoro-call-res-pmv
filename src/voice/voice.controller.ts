@@ -1,56 +1,41 @@
 import {
+  Body,
   Controller,
   Get,
-  Header,
   HttpCode,
+  Logger,
   Post,
-  Req,
   UseGuards,
 } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import type { Request } from 'express';
-import { twiml } from 'twilio';
-import { AiService } from '../ai/ai.service';
-import { RELAY_PATH } from './relay.server';
-import { TwilioWebhookGuard } from './twilio-signature';
+import { TelnyxWebhookGuard } from '../telnyx/telnyx-signature';
+import { CallSessionsService } from './call-sessions.service';
+import type { TelnyxEvent } from './call-sessions.service';
 
 @Controller()
 export class VoiceController {
-  constructor(
-    private readonly config: ConfigService,
-    private readonly ai: AiService,
-  ) {}
+  private readonly logger = new Logger(VoiceController.name);
+
+  constructor(private readonly calls: CallSessionsService) {}
 
   @Get('health')
   health() {
-    return { status: 'ok' };
+    return { status: 'ok', activeCalls: this.calls.activeCalls };
   }
 
   /**
-   * Webhook "A call comes in" del número de Twilio.
-   * Responde TwiML que conecta la llamada con nuestro WebSocket vía ConversationRelay:
-   * Twilio transcribe al cliente (STT) y convierte nuestro texto en voz (TTS).
+   * Webhook de la Call Control Application de Telnyx.
+   * Se contesta 200 de inmediato y el evento se procesa aparte: Telnyx reintenta
+   * si tardamos, y los comandos (speak, transfer…) los mandamos nosotros por la API.
    */
-  @Post('voice/incoming')
+  @Post('telnyx/webhook')
   @HttpCode(200)
-  @Header('Content-Type', 'text/xml')
-  @UseGuards(TwilioWebhookGuard)
-  incoming(@Req() req: Request): string {
-    const publicBaseUrl =
-      this.config.get<string>('publicBaseUrl') ||
-      `https://${req.header('x-forwarded-host') ?? req.header('host')}`;
-
-    const ttsProvider = this.config.get<string>('voice.ttsProvider');
-    const voice = this.config.get<string>('voice.ttsVoice');
-
-    const response = new twiml.VoiceResponse();
-    response.connect().conversationRelay({
-      url: publicBaseUrl.replace(/^http/, 'ws') + RELAY_PATH,
-      welcomeGreeting: this.ai.greeting,
-      language: this.config.getOrThrow<string>('voice.language'),
-      ...(ttsProvider ? { ttsProvider } : {}),
-      ...(voice ? { voice } : {}),
+  @UseGuards(TelnyxWebhookGuard)
+  webhook(@Body() event: TelnyxEvent) {
+    void this.calls.handle(event).catch((error) => {
+      this.logger.error(
+        `${event?.data?.event_type ?? 'evento'}: ${(error as Error).message}`,
+      );
     });
-    return response.toString();
+    return { received: true };
   }
 }

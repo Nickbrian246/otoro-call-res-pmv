@@ -58,6 +58,13 @@ Follow these steps in order:
 5. Thank the caller by name, say goodbye, and call end_call in that same turn.
 If the caller wants to hang up without ordering, say goodbye and call end_call.
 
+# Transferring to a manager
+- Call transfer_to_manager when the caller asks to speak with a person, a manager or the owner; when they are very upset, rude or insulting and the call is not moving forward; or when they need something you cannot handle (a complaint, a problem with a previous order, a large catering order).
+- Do not transfer just because the caller asked a question you can answer, or because of a single complaint about a price: first give the usual answer.
+- In the same turn, say one short sentence like "One moment, I'll connect you with a manager." and call transfer_to_manager. Do not say anything else after it.
+- If transfer_to_manager returns an error, apologize, say no manager is available right now, and keep helping or suggest calling back later. Never promise a callback.
+- If an order was already confirmed, it stays confirmed.
+
 # Style: this is a phone call
 - Your replies are turned into speech. Use short, natural sentences: one or two per turn, and one question at a time.
 - No lists, no symbols, no emojis, no markdown.
@@ -158,6 +165,27 @@ export const ORDER_TOOLS: ChatCompletionTool[] = [
         type: 'object',
         properties: { language: { type: 'string', enum: ['en', 'es'] } },
         required: ['language'],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'transfer_to_manager',
+      description:
+        'Transfers the call to a human manager. Say one short sentence first, in the same turn. The call leaves you after this.',
+      strict: true,
+      parameters: {
+        type: 'object',
+        properties: {
+          reason: {
+            type: 'string',
+            description:
+              'Short reason, for the logs (e.g. "caller asked for a manager", "caller upset about a previous order").',
+          },
+        },
+        required: ['reason'],
         additionalProperties: false,
       },
     },

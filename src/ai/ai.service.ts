@@ -30,7 +30,7 @@ export class AiService {
     this.restaurantName = config.getOrThrow<string>('restaurantName');
   }
 
-  /** Saludo inicial. Lo pronuncia Twilio (welcomeGreeting) y se siembra en el historial. */
+  /** Saludo inicial. Se dice al contestar la llamada y se siembra en el historial. */
   get greeting(): string {
     return `${this.restaurantName}, what can I get you?`;
   }

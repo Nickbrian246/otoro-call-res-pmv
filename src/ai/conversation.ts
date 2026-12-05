@@ -22,18 +22,25 @@ const FAREWELL: Record<CallLanguage, string> = {
   es: 'Muchas gracias por llamar. ¡Que tenga un excelente día!',
 };
 
+const TRANSFER_NOTICE: Record<CallLanguage, string> = {
+  en: "One moment, please. I'll connect you with a manager.",
+  es: 'Un momento, por favor. Le comunico con un gerente.',
+};
+
 const text = (value: unknown): string =>
   typeof value === 'string' ? value : '';
 
 export interface CallContext {
-  callSid: string;
+  callId: string;
   customerPhone: string;
+  /** true si hay un gerente activo al que se pueda transferir la llamada. */
+  transferAvailable?: boolean;
 }
 
 export interface ReplyHandlers {
   /** Texto para voz, conforme llega (streaming). */
   onToken: (token: string) => void;
-  /** La IA cambió el idioma de la llamada: hay que avisarle a Twilio antes de seguir hablando. */
+  /** La IA cambió el idioma de la llamada: hay que cambiar STT y voz antes de seguir hablando. */
   onLanguage: (language: CallLanguage) => void;
 }
 
@@ -42,6 +49,8 @@ export interface ReplyResult {
   spoken: string;
   /** true si hay que colgar al terminar de hablar. */
   endCall: boolean;
+  /** true si hay que transferir la llamada a un gerente al terminar de hablar. */
+  transfer: boolean;
 }
 
 /** Estado e inteligencia de UNA llamada: historial, orden en curso y ciclo de tools. */
@@ -68,7 +77,7 @@ export class Conversation {
 
   /**
    * Genera la respuesta a lo que dijo el cliente, emitiendo el texto por `onToken`
-   * conforme llega (streaming) para que Twilio empiece a hablar cuanto antes.
+   * conforme llega (streaming) para empezar a hablar cuanto antes.
    */
   async reply(
     userText: string,
@@ -78,7 +87,7 @@ export class Conversation {
     if (++this.userTurns > MAX_USER_TURNS) {
       const farewell = FAREWELL[this.language];
       onToken(farewell);
-      return { spoken: farewell, endCall: true };
+      return { spoken: farewell, endCall: true, transfer: false };
     }
 
     this.history.push({
@@ -89,8 +98,13 @@ export class Conversation {
 
     let spoken = '';
     let endCall = false;
+    let transfer = false;
 
-    for (let round = 0; round < MAX_TOOL_ROUNDS && !endCall; round++) {
+    for (
+      let round = 0;
+      round < MAX_TOOL_ROUNDS && !endCall && !transfer;
+      round++
+    ) {
       let content = '';
       const toolCalls: ChatCompletionMessageToolCall[] = [];
 
@@ -138,7 +152,7 @@ export class Conversation {
 
       if (toolCalls.length === 0) {
         this.history.push({ role: 'assistant', content });
-        return { spoken, endCall };
+        return { spoken, endCall, transfer };
       }
 
       // El mensaje con tool_calls y sus resultados se agregan juntos para no dejar el historial a medias.
@@ -155,6 +169,12 @@ export class Conversation {
           onLanguage,
         );
         if (call.function.name === 'end_call') endCall = true;
+        if (
+          call.function.name === 'transfer_to_manager' &&
+          (result as { ok?: boolean }).ok
+        ) {
+          transfer = true;
+        }
         this.history.push({
           role: 'tool',
           tool_call_id: call.id,
@@ -163,12 +183,13 @@ export class Conversation {
       }
     }
 
-    if (endCall && !spoken.trim()) {
-      spoken = FAREWELL[this.language];
+    if ((endCall || transfer) && !spoken.trim()) {
+      spoken = (transfer ? TRANSFER_NOTICE : FAREWELL)[this.language];
       onToken(spoken);
       this.history.push({ role: 'assistant', content: spoken });
     }
-    return { spoken, endCall };
+    // Si se pidió transferir, eso gana: no se cuelga.
+    return { spoken, endCall: endCall && !transfer, transfer };
   }
 
   /** El cliente interrumpió: deja en el historial solo lo que realmente alcanzó a escuchar. */
@@ -190,7 +211,7 @@ export class Conversation {
   ): unknown {
     try {
       const args = JSON.parse(rawArgs || '{}') as Record<string, unknown>;
-      this.logger.log(`[${this.call.callSid}] tool ${name} ${rawArgs}`);
+      this.logger.log(`[${this.call.callId}] tool ${name} ${rawArgs}`);
 
       switch (name) {
         case 'set_order_item':
@@ -224,6 +245,17 @@ export class Conversation {
         case 'end_call':
           return { ok: true };
 
+        case 'transfer_to_manager':
+          if (!this.call.transferAvailable) {
+            throw new Error(
+              'No manager is available to take the call right now. Apologize, keep helping with the order if you can, or suggest calling back later.',
+            );
+          }
+          this.logger.log(
+            `[${this.call.callId}] transferencia a gerente: ${text(args.reason).slice(0, 200)}`,
+          );
+          return { ok: true };
+
         default:
           return { ok: false, error: `Unknown tool: ${name}` };
       }
@@ -252,7 +284,7 @@ export class Conversation {
     const snapshot = this.draft.snapshot();
     this.orders.submit({
       ...snapshot,
-      callSid: this.call.callSid,
+      callId: this.call.callId,
       customerPhone: this.call.customerPhone,
       customerName: customerName.slice(0, 100),
       confirmedAt: new Date().toISOString(),

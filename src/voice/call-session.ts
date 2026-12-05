@@ -1,0 +1,286 @@
+import type {
+  CallContext,
+  CallLanguage,
+  ReplyHandlers,
+  ReplyResult,
+} from '../ai/conversation';
+import type { VoiceLanguageConfig } from '../config/env';
+import type { CallCommands } from '../telnyx/call-commands';
+import { encodeClientState } from '../telnyx/client-state';
+import { SentenceChunker } from './sentence-chunker';
+
+const APOLOGY: Record<CallLanguage, string> = {
+  en: 'Sorry, I had a technical problem. Could you say that again, please?',
+  es: 'Disculpe, tuve un problema técnico. ¿Me puede repetir lo que dijo, por favor?',
+};
+
+const TRANSFER_FAILED: Record<CallLanguage, string> = {
+  en: "Sorry, I couldn't reach a manager right now. I can keep helping you with your order.",
+  es: 'Disculpe, no pude comunicarme con un gerente en este momento. Puedo seguir ayudándole con su pedido.',
+};
+
+/** Lo que la sesión necesita de la conversación con la IA (ver ai/conversation.ts). */
+export interface ConversationLike {
+  language: CallLanguage;
+  reply(
+    userText: string,
+    handlers: ReplyHandlers,
+    signal: AbortSignal,
+  ): Promise<ReplyResult>;
+}
+
+export interface CallSessionDeps {
+  commands: CallCommands;
+  startConversation: (call: CallContext) => Promise<ConversationLike>;
+  greeting: string;
+  voice: Record<CallLanguage, VoiceLanguageConfig>;
+  stt: { engine: string; model: string };
+  /** Teléfono del gerente al que se transfiere, o null si no hay ninguno activo. */
+  transferTarget: () => Promise<string | null>;
+  log: (message: string) => void;
+  error: (message: string) => void;
+}
+
+export interface CallInfo {
+  callControlId: string;
+  /** Teléfono del cliente. */
+  from: string;
+  /** Nuestro número de Telnyx. */
+  to: string;
+}
+
+/** Estado que viaja en client_state de la pierna del gerente para reconocerla en sus webhooks. */
+export interface TransferLegState {
+  transferOf: string;
+}
+
+/**
+ * Una llamada atendida por la IA con Telnyx Call Control:
+ * Telnyx transcribe al cliente (call.transcription) y nosotros respondemos con comandos speak.
+ * Todo el menú, la orden y la IA viven aquí; Telnyx solo pone la voz y el oído.
+ */
+export class CallSession {
+  private conversation?: ConversationLike;
+  private language: CallLanguage = 'en';
+  /** Cola: los eventos se procesan en orden para que el historial nunca se mezcle. */
+  private queue: Promise<void> = Promise.resolve();
+  private current?: AbortController;
+  /** Comandos speak enviados cuyo call.speak.ended aún no llega. */
+  private pendingSpeech = 0;
+  /** El siguiente speak debe cortar lo que se esté diciendo (el cliente habló encima). */
+  private interruptNext = false;
+  private after?: 'hangup' | 'transfer';
+  private afterTimer?: NodeJS.Timeout;
+  private transferring = false;
+  private ended = false;
+
+  constructor(
+    readonly call: CallInfo,
+    private readonly deps: CallSessionDeps,
+  ) {}
+
+  private get id() {
+    return this.call.callControlId;
+  }
+
+  /** call.answered: arranca la conversación, saluda y empieza a escuchar. */
+  onAnswered(): void {
+    this.enqueue(async () => {
+      const transferAvailable = (await this.deps.transferTarget()) !== null;
+      this.conversation = await this.deps.startConversation({
+        callId: this.id,
+        customerPhone: this.call.from,
+        transferAvailable,
+      });
+      await this.speak(this.deps.greeting);
+      await this.startListening();
+    });
+  }
+
+  /** call.transcription: el cliente terminó de decir algo. */
+  onTranscript(text: string, isFinal: boolean): void {
+    const said = text.trim();
+    if (!isFinal || !said || this.ended || this.transferring) return;
+    // Si el cliente habla mientras la IA responde o cuelga, se cancela eso y se le atiende.
+    clearTimeout(this.afterTimer);
+    this.after = undefined;
+    if (this.current || this.pendingSpeech > 0) this.interruptNext = true;
+    this.current?.abort();
+    this.enqueue(() => this.respond(said));
+  }
+
+  /** call.speak.ended */
+  onSpeakEnded(): void {
+    this.pendingSpeech = Math.max(0, this.pendingSpeech - 1);
+    if (this.pendingSpeech === 0 && this.after) this.runAfter();
+  }
+
+  /** call.bridged en nuestra pierna mientras transferíamos: el gerente contestó. */
+  onBridged(): void {
+    if (!this.transferring) return;
+    this.deps.log(`[${this.id}] transferida al gerente`);
+    this.dispose();
+  }
+
+  /** call.hangup de la pierna del gerente antes de conectar: no contestó o falló. */
+  onTransferFailed(): void {
+    if (!this.transferring || this.ended) return;
+    this.transferring = false;
+    this.deps.log(`[${this.id}] el gerente no contestó`);
+    this.enqueue(async () => {
+      this.interruptNext = true;
+      await this.speak(TRANSFER_FAILED[this.language]);
+      await this.startListening();
+    });
+  }
+
+  /** call.hangup en nuestra pierna. */
+  dispose(): void {
+    this.ended = true;
+    clearTimeout(this.afterTimer);
+    this.current?.abort();
+  }
+
+  get isEnded() {
+    return this.ended;
+  }
+
+  private async respond(text: string): Promise<void> {
+    if (!this.conversation || this.ended) return;
+    this.deps.log(`[${this.id}] cliente: ${text}`);
+    const controller = (this.current = new AbortController());
+    const sentences: string[] = [];
+    const chunker = new SentenceChunker((sentence) => sentences.push(sentence));
+    let sent = Promise.resolve();
+    const drain = () => {
+      while (sentences.length) {
+        const sentence = sentences.shift()!;
+        sent = sent.then(() =>
+          controller.signal.aborted ? undefined : this.speak(sentence),
+        );
+      }
+    };
+    try {
+      const result = await this.conversation.reply(
+        text,
+        {
+          onToken: (token) => {
+            chunker.push(token);
+            drain();
+          },
+          onLanguage: (language) => {
+            // Lo que ya se dijo va en el idioma anterior; lo que sigue, en el nuevo.
+            chunker.end();
+            drain();
+            sent = sent.then(() => this.switchLanguage(language));
+          },
+        },
+        controller.signal,
+      );
+      chunker.end();
+      drain();
+      await sent;
+      this.deps.log(`[${this.id}] asistente: ${result.spoken}`);
+      if (result.transfer) this.scheduleAfter('transfer', result.spoken);
+      else if (result.endCall) this.scheduleAfter('hangup', result.spoken);
+    } catch (error) {
+      if (controller.signal.aborted) return; // el cliente habló encima: no es un error
+      this.deps.error(`[${this.id}] ${(error as Error).message}`);
+      await this.speak(APOLOGY[this.language]).catch(() => undefined);
+    } finally {
+      if (this.current === controller) this.current = undefined;
+    }
+  }
+
+  private async speak(text: string): Promise<void> {
+    if (this.ended) return;
+    const voice = this.deps.voice[this.language];
+    const stop = this.interruptNext ? 'all' : undefined;
+    this.interruptNext = false;
+    // Con stop=all Telnyx descarta la cola: solo queda pendiente este speak.
+    this.pendingSpeech = stop ? 1 : this.pendingSpeech + 1;
+    try {
+      await this.deps.commands.speak(this.id, text, {
+        voice: voice.ttsVoice,
+        language: voice.ttsLanguage,
+        stop,
+      });
+    } catch (error) {
+      this.pendingSpeech = Math.max(0, this.pendingSpeech - 1);
+      throw error;
+    }
+  }
+
+  private async startListening(): Promise<void> {
+    if (this.ended) return;
+    await this.deps.commands.startTranscription(this.id, {
+      engine: this.deps.stt.engine,
+      model: this.deps.stt.model,
+      language: this.deps.voice[this.language].sttLanguage,
+    });
+  }
+
+  private async switchLanguage(language: CallLanguage): Promise<void> {
+    if (language === this.language) return;
+    this.language = language;
+    this.deps.log(`[${this.id}] idioma → ${language}`);
+    // El reconocimiento de voz se reinicia con el idioma nuevo.
+    await this.deps.commands.stopTranscription(this.id).catch(() => undefined);
+    await this.startListening();
+  }
+
+  /** Cuelga o transfiere cuando termine de decirse lo pendiente (con tope por si no llega el evento). */
+  private scheduleAfter(action: 'hangup' | 'transfer', spoken: string): void {
+    this.after = action;
+    if (this.pendingSpeech === 0) return this.runAfter();
+    const ms = Math.min(15_000, 2_000 + spoken.length * 75);
+    this.afterTimer = setTimeout(() => this.runAfter(), ms);
+  }
+
+  private runAfter(): void {
+    const action = this.after;
+    this.after = undefined;
+    clearTimeout(this.afterTimer);
+    if (!action || this.ended) return;
+    this.enqueue(async () => {
+      if (action === 'hangup') {
+        await this.deps.commands.hangup(this.id);
+        return;
+      }
+      const target = await this.deps.transferTarget();
+      if (!target) {
+        this.transferring = true;
+        return this.onTransferFailed();
+      }
+      this.transferring = true;
+      this.deps.log(`[${this.id}] transfiriendo a ${target}`);
+      await this.deps.commands
+        .stopTranscription(this.id)
+        .catch(() => undefined);
+      try {
+        await this.deps.commands.transfer(this.id, {
+          to: target,
+          from: this.call.to,
+          timeoutSecs: 30,
+          targetLegClientState: encodeClientState({
+            transferOf: this.id,
+          } satisfies TransferLegState),
+        });
+      } catch (error) {
+        this.deps.error(`[${this.id}] ${(error as Error).message}`);
+        this.onTransferFailed();
+      }
+    });
+  }
+
+  private enqueue(task: () => Promise<void>): void {
+    this.queue = this.queue.then(task).catch((error) => {
+      this.deps.error(`[${this.id}] ${(error as Error).message}`);
+    });
+  }
+
+  /** Para pruebas: espera a que se procese todo lo encolado. */
+  idle(): Promise<void> {
+    return this.queue;
+  }
+}

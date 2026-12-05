@@ -42,7 +42,7 @@ const menu = [
   { id: 2, displayName: 'Noodles', price: 2.5 },
 ] as MenuItem[];
 
-function setup(script: Turn[]) {
+function setup(script: Turn[], transferAvailable = false) {
   const { client, create } = scriptedOpenAI(script);
   const submit = jest.fn();
   const conversation = new Conversation(
@@ -51,7 +51,7 @@ function setup(script: Turn[]) {
     'system',
     new OrderDraft(menu),
     { submit },
-    { callSid: 'CA1', customerPhone: '+10000000000' },
+    { callId: 'CA1', customerPhone: '+10000000000', transferAvailable },
     'Otoro Hibachi Leeds, what can I get you?',
   );
   const languages: CallLanguage[] = [];
@@ -148,5 +148,23 @@ describe('Conversation', () => {
     const last = await say('nada, gracias');
     expect(last.endCall).toBe(true);
     expect(last.heard).toMatch(/Muchas gracias/);
+  });
+
+  it('transfiere a un gerente solo si hay uno disponible', async () => {
+    const without = setup([
+      { tools: [['transfer_to_manager', { reason: 'asked for manager' }]] },
+      { say: 'Sorry, no manager is available right now.' },
+    ]);
+    const first = await without.say('manager now');
+    expect(first).toMatchObject({ transfer: false, endCall: false });
+    expect(without.toolResults()[0].error).toMatch(/No manager/);
+
+    const withManager = setup(
+      [{ tools: [['transfer_to_manager', { reason: 'upset caller' }]] }],
+      true,
+    );
+    const second = await withManager.say('this is ridiculous, get me a person');
+    expect(second).toMatchObject({ transfer: true, endCall: false });
+    expect(second.heard).toMatch(/manager/);
   });
 });

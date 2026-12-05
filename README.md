@@ -1,18 +1,22 @@
-# Otoro — toma de pedidos por teléfono con IA
+# Otoro — toma de pedidos por teléfono con IA (Telnyx Call Control)
 
-Recibe llamadas de Twilio Voice, conversa con el cliente usando OpenAI y toma su pedido con base en el menú guardado en Postgres. Por ahora la orden confirmada solo se imprime en consola.
+Recibe llamadas en un número de Telnyx, conversa con el cliente usando OpenAI y toma su pedido con base en el menú guardado en Postgres. Si el cliente pide hablar con alguien (o se pone difícil), la IA transfiere la llamada a un gerente. Por ahora la orden confirmada solo se imprime en consola.
+
+Nosotros manejamos el menú, la orden y la IA. Telnyx solo pone el oído y la voz: transcribe al cliente (STT) y dice en la llamada el texto que le mandamos (TTS).
 
 ## Cómo funciona
 
 ```
-Cliente ──llamada──▶ Twilio ──POST /voice/incoming──▶ NestJS (responde TwiML <ConversationRelay>)
-                       │
-                       └──WebSocket /voice/relay──▶ NestJS ──▶ OpenAI (chat + tools, streaming)
-                          Twilio hace voz↔texto                 │
-                                                                └─▶ OrdersService.submit() → console.log
+Cliente ──llamada──▶ Telnyx ──webhooks──▶ POST /telnyx/webhook (NestJS)
+                       ▲                     │  call.initiated   → answer
+                       │                     │  call.answered    → speak(saludo) + transcription_start
+                       │                     │  call.transcription → OpenAI (chat + tools, streaming)
+                       └──── comandos ◀──────┘  speak por oración · transfer al gerente · hangup
 ```
 
-- `src/voice` — webhook TwiML, servidor WebSocket de ConversationRelay y validación de firma de Twilio.
+- `src/voice` — webhook de Telnyx, sesión por llamada (`call-session.ts`) y chat de prueba por texto.
+- `src/telnyx` — cliente de la API de Call Control y verificación de firma Ed25519 de los webhooks.
+- `src/managers` — teléfonos de gerentes (CRUD) a los que se transfiere la llamada.
 - `src/ai` — system prompt con las restricciones, definición de tools y el ciclo de conversación por llamada.
 - `src/orders` — orden en curso (precios y totales calculados por el servidor) y `OrdersService.submit`.
 - `src/menu` — entidad del menú y lectura con caché en memoria. Los datos viven en `db/menu_items.sql` (`npm run db:seed` los recarga).
@@ -22,8 +26,8 @@ Cliente ──llamada──▶ Twilio ──POST /voice/incoming──▶ NestJS
 ```bash
 npm install
 npm run db:up        # Postgres 17 + pgvector en localhost:5433
-npm run start:dev    # crea la tabla y carga el menú si está vacía
-npm run simulate     # en otra terminal: conversa por texto, sin Twilio (requiere OPENAI_API_KEY)
+npm run start:dev    # crea las tablas y carga el menú si está vacío
+npm run simulate     # en otra terminal: conversa por texto, sin Telnyx (requiere OPENAI_API_KEY)
 ```
 
 ## Credenciales (`.env`)
@@ -31,15 +35,36 @@ npm run simulate     # en otra terminal: conversa por texto, sin Twilio (requier
 | Variable | De dónde sale |
 | --- | --- |
 | `OPENAI_API_KEY` | https://platform.openai.com/api-keys |
-| `PUBLIC_BASE_URL` | URL https pública del servidor (en local: `ngrok http 3000`) |
-| `TWILIO_AUTH_TOKEN` | Twilio Console → Account Info → Auth Token |
-| `TWILIO_VALIDATE_SIGNATURE` | `true` cuando las dos anteriores estén puestas (obligatorio en producción) |
+| `TELNYX_API_KEY` | Mission Control → API Keys |
+| `TELNYX_PUBLIC_KEY` | Mission Control → API Keys → Public Key |
+| `TELNYX_VALIDATE_SIGNATURE` | `true` cuando tengas la llave pública (obligatorio en producción) |
+| `ADMIN_API_KEY` | Una cadena larga al azar; protege `/managers` |
 
-El resto de variables tiene valores por defecto; ver `.env.example`.
+Voz, idioma y motor de transcripción tienen valores por defecto; ver `.env.example`.
 
-## Configurar Twilio
+## Configurar Telnyx
 
-1. Compra un número con capacidad de voz.
-2. Acepta el "Predictive and Generative AI/ML Features Addendum" (Voice → Settings → Privacy & Security). ConversationRelay no funciona sin esto.
-3. En el número, "A call comes in" → Webhook → `POST https://<PUBLIC_BASE_URL>/voice/incoming`.
+1. En Mission Control → Voice → Programmable Voice, crea una **Call Control Application** con webhook `POST https://<tu-servidor>/telnyx/webhook` (en local: `ngrok http 3000`).
+2. Asigna tu número a esa aplicación (Numbers → tu número → Voice → Call Control Application). Si el número está conectado a un AI Assistant de Telnyx, quítalo de ahí: un número atiende con uno u otro.
+3. Agrega al menos un gerente (abajo) para que funcione la transferencia.
 4. Llama al número.
+
+## Gerentes (transferencia a un humano)
+
+La IA transfiere la llamada cuando el cliente pide hablar con una persona, está muy molesto o necesita algo que ella no resuelve. Llama al gerente activo con menor `priority`; si no contesta en 30 s, la IA retoma la llamada y se disculpa.
+
+```bash
+# Header x-api-key: ADMIN_API_KEY (en desarrollo, sin ADMIN_API_KEY, no se pide)
+curl -X POST localhost:3000/managers -H 'Content-Type: application/json' -H "x-api-key: $ADMIN_API_KEY" \
+  -d '{"name":"Ana","phone":"(205) 555-0100","priority":0}'
+curl localhost:3000/managers -H "x-api-key: $ADMIN_API_KEY"
+curl -X PATCH localhost:3000/managers/1 -H 'Content-Type: application/json' -H "x-api-key: $ADMIN_API_KEY" -d '{"active":false}'
+curl -X DELETE localhost:3000/managers/1 -H "x-api-key: $ADMIN_API_KEY"
+```
+
+`phone` acepta `(205) 555-0100`, `205-555-0100` o `+12055550100` y se guarda en E.164. Campos: `name`, `phone`, `active` (default `true`), `priority` (default `0`).
+
+## Límites conocidos
+
+- Las sesiones de llamada viven en memoria: corre **un solo proceso**. Para varios procesos (PM2 cluster) o varias instancias, el estado de la llamada tiene que pasar a Redis.
+- Telnyx manda la transcripción cuando el cliente termina de hablar; si habla encima de la IA, la siguiente respuesta corta el audio pendiente (`stop: all`).

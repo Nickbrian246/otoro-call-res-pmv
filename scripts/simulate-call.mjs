@@ -1,9 +1,9 @@
-// Simula una llamada de Twilio ConversationRelay desde la terminal (sin Twilio ni teléfono).
+// Chatea por texto con la misma IA de las llamadas (sin Telnyx ni teléfono).
 // Uso: npm run simulate   (con el servidor corriendo y OPENAI_API_KEY configurada)
 import readline from 'node:readline';
 import WebSocket from 'ws';
 
-const url = process.argv[2] ?? 'ws://localhost:3000/voice/relay';
+const url = process.argv[2] ?? 'ws://localhost:3000/dev/chat';
 const ws = new WebSocket(url);
 const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
 rl.pause();
@@ -26,9 +26,7 @@ ws.on('open', () => {
   ws.send(
     JSON.stringify({
       type: 'setup',
-      callSid: `SIM${Date.now()}`,
       from: '+5215500000000',
-      to: '+5215511111111',
     }),
   );
   console.log(`Conectado a ${url}. Escribe como si hablaras por teléfono (Ctrl+C para colgar).`);
@@ -46,7 +44,10 @@ ws.on('message', (raw) => {
       rl.prompt();
     }
   } else if (message.type === 'language') {
-    process.stdout.write(`[idioma → ${message.ttsLanguage}] `);
+    process.stdout.write(`[idioma → ${message.language}] `);
+  } else if (message.type === 'transfer') {
+    console.log('\n[La IA transfirió la llamada a un gerente]');
+    process.exit(0);
   } else if (message.type === 'end') {
     console.log('\n[La IA colgó la llamada]');
     process.exit(0);

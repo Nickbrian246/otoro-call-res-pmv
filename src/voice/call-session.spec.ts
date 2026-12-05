@@ -1,0 +1,215 @@
+import type {
+  CallLanguage,
+  ReplyHandlers,
+  ReplyResult,
+} from '../ai/conversation';
+import { decodeClientState } from '../telnyx/client-state';
+import type { CallCommands } from '../telnyx/call-commands';
+import { CallSession, ConversationLike } from './call-session';
+import { SentenceChunker } from './sentence-chunker';
+
+type Step = {
+  tokens: string[];
+  result?: Partial<ReplyResult>;
+  language?: CallLanguage;
+};
+
+function setup(script: Step[], transferTarget: string | null = '+12055550100') {
+  const calls: [string, ...unknown[]][] = [];
+  const commands: CallCommands = {
+    answer: (...args) => (calls.push(['answer', ...args]), Promise.resolve()),
+    speak: (...args) => (calls.push(['speak', ...args]), Promise.resolve()),
+    startTranscription: (...args) => (
+      calls.push(['startTranscription', ...args]),
+      Promise.resolve()
+    ),
+    stopTranscription: (...args) => (
+      calls.push(['stopTranscription', ...args]),
+      Promise.resolve()
+    ),
+    transfer: (...args) => (
+      calls.push(['transfer', ...args]),
+      Promise.resolve()
+    ),
+    hangup: (...args) => (calls.push(['hangup', ...args]), Promise.resolve()),
+  };
+  const conversation: ConversationLike = {
+    language: 'en',
+    reply(_text: string, handlers: ReplyHandlers): Promise<ReplyResult> {
+      const step = script.shift();
+      if (!step) throw new Error('guion agotado');
+      if (step.language) handlers.onLanguage(step.language);
+      step.tokens.forEach((token) => handlers.onToken(token));
+      return Promise.resolve({
+        spoken: step.tokens.join(''),
+        endCall: false,
+        transfer: false,
+        ...step.result,
+      });
+    },
+  };
+  const voice = (lang: string) => ({
+    sttLanguage: lang,
+    ttsLanguage: `${lang}-US`,
+    ttsVoice: `Voice.${lang}`,
+  });
+  const session = new CallSession(
+    { callControlId: 'v3:abc', from: '+12055551111', to: '+12055552222' },
+    {
+      commands,
+      startConversation: () => Promise.resolve(conversation),
+      greeting: 'Otoro, what can I get you?',
+      voice: { en: voice('en'), es: voice('es') },
+      stt: { engine: 'Deepgram', model: 'deepgram/nova-3' },
+      transferTarget: () => Promise.resolve(transferTarget),
+      log: () => undefined,
+      error: () => undefined,
+    },
+  );
+  const spoken = () =>
+    calls.filter(([name]) => name === 'speak').map(([, , text]) => text);
+  const names = () => calls.map(([name]) => name);
+  return { session, calls, spoken, names };
+}
+
+describe('CallSession', () => {
+  it('saluda, escucha y habla por oraciones', async () => {
+    const { session, spoken, calls } = setup([
+      { tokens: ['Two California ', 'Rolls. Anything ', 'else?'] },
+    ]);
+    session.onAnswered();
+    await session.idle();
+    expect(spoken()).toEqual(['Otoro, what can I get you?']);
+    expect(calls[1]).toEqual([
+      'startTranscription',
+      'v3:abc',
+      { engine: 'Deepgram', model: 'deepgram/nova-3', language: 'en' },
+    ]);
+
+    session.onTranscript('uh', false); // resultado parcial: se ignora
+    session.onTranscript('two california rolls', true);
+    await session.idle();
+    expect(spoken().slice(1)).toEqual([
+      'Two California Rolls.',
+      'Anything else?',
+    ]);
+  });
+
+  it('cuelga hasta que Telnyx termina de decir la despedida', async () => {
+    const { session, names } = setup([
+      { tokens: ['Thanks, bye!'], result: { endCall: true } },
+    ]);
+    session.onAnswered();
+    await session.idle();
+    session.onSpeakEnded(); // terminó el saludo
+    session.onTranscript("that's all", true);
+    await session.idle();
+    expect(names()).not.toContain('hangup');
+
+    session.onSpeakEnded();
+    await session.idle();
+    expect(names().at(-1)).toBe('hangup');
+  });
+
+  it('cambia STT y voz al pasar a español', async () => {
+    const { session, calls } = setup([
+      { tokens: ['Claro, ¿qué le gustaría?'], language: 'es' },
+    ]);
+    session.onAnswered();
+    await session.idle();
+    session.onTranscript('español por favor', true);
+    await session.idle();
+    expect(calls.slice(2).map(([name, , arg]) => [name, arg])).toEqual([
+      ['stopTranscription', undefined],
+      [
+        'startTranscription',
+        { engine: 'Deepgram', model: 'deepgram/nova-3', language: 'es' },
+      ],
+      ['speak', 'Claro, ¿qué le gustaría?'],
+    ]);
+    const lastSpeak = calls.at(-1)!;
+    expect(lastSpeak[3]).toMatchObject({
+      voice: 'Voice.es',
+      language: 'es-US',
+    });
+  });
+
+  it('transfiere al gerente al terminar de hablar y retoma si no contesta', async () => {
+    const { session, calls, names, spoken } = setup([
+      {
+        tokens: ["One moment, I'll connect you with a manager."],
+        result: { transfer: true },
+      },
+    ]);
+    session.onAnswered();
+    await session.idle();
+    session.onSpeakEnded();
+    session.onTranscript('let me talk to a manager', true);
+    await session.idle();
+    session.onSpeakEnded();
+    await session.idle();
+
+    const transfer = calls.find(([name]) => name === 'transfer')!;
+    expect(transfer[2]).toMatchObject({
+      to: '+12055550100',
+      from: '+12055552222',
+    });
+    const state = decodeClientState<{ transferOf: string }>(
+      (transfer[2] as { targetLegClientState: string }).targetLegClientState,
+    );
+    expect(state).toEqual({ transferOf: 'v3:abc' });
+    expect(names()).toContain('stopTranscription');
+
+    // Mientras se transfiere, lo que se oiga no lo contesta la IA.
+    session.onTranscript('hello?', true);
+    await session.idle();
+
+    session.onTransferFailed();
+    await session.idle();
+    expect(spoken().at(-1)).toMatch(/couldn't reach a manager/);
+    expect(names().at(-1)).toBe('startTranscription');
+  });
+
+  it('si el cliente habla encima, la siguiente respuesta corta el audio pendiente', async () => {
+    const { session, calls } = setup([
+      { tokens: ['We have sushi, bowls and combos. '] },
+      { tokens: ['Sure.'] },
+    ]);
+    session.onAnswered();
+    await session.idle();
+    session.onTranscript('what do you have', true);
+    await session.idle();
+    session.onTranscript('sushi', true); // la respuesta anterior sigue sonando
+    await session.idle();
+    expect(calls.at(-1)?.[3]).toMatchObject({ stop: 'all' });
+  });
+});
+
+describe('SentenceChunker', () => {
+  it('corta en fin de oración y entrega el resto al final', () => {
+    const out: string[] = [];
+    const chunker = new SentenceChunker((s) => out.push(s));
+    for (const token of ['Hi', ' there! Six', ' dollars', ' fifty', '. Name'])
+      chunker.push(token);
+    expect(out).toEqual(['Hi there!', 'Six dollars fifty.']);
+    chunker.push('?');
+    chunker.end();
+    expect(out).toEqual(['Hi there!', 'Six dollars fifty.', 'Name?']);
+  });
+
+  it('no corta "2.50" ni textos largos a la mitad de una palabra', () => {
+    const out: string[] = [];
+    const chunker = new SentenceChunker((s) => out.push(s));
+    chunker.push('It is 2.50 total');
+    chunker.push(' word'.repeat(60));
+    chunker.end();
+    expect(out[0].startsWith('It is 2.50 total')).toBe(true);
+    expect(
+      out
+        .join(' ')
+        .split(' ')
+        .every((w) => w.length > 0),
+    ).toBe(true);
+    expect(out.length).toBeGreaterThan(1);
+  });
+});

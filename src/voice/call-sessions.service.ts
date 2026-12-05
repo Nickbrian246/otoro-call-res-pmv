@@ -1,0 +1,156 @@
+import { Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { AiService } from '../ai/ai.service';
+import type { VoiceLanguageConfig } from '../config/env';
+import { ManagersService } from '../managers/managers.service';
+import { decodeClientState, encodeClientState } from '../telnyx/client-state';
+import { TelnyxClient } from '../telnyx/telnyx.client';
+import { CallSession, TransferLegState } from './call-session';
+
+/** Webhook de Telnyx Call Control (solo los campos que usamos). */
+export interface TelnyxEvent {
+  data?: {
+    id?: string;
+    event_type?: string;
+    payload?: {
+      call_control_id?: string;
+      direction?: 'incoming' | 'outgoing';
+      from?: string;
+      to?: string;
+      client_state?: string;
+      transcription_data?: { transcript?: string; is_final?: boolean };
+    };
+  };
+}
+
+/** Marca que ponemos al contestar para reconocer las llamadas que atiende la IA. */
+interface AnsweredState {
+  otoro: 'ai';
+}
+
+/** Cuántos ids de webhook recordamos para ignorar reintentos duplicados de Telnyx. */
+const SEEN_EVENTS_LIMIT = 2_000;
+
+/**
+ * Recibe los webhooks de Telnyx y los reparte a la sesión de cada llamada.
+ * Las sesiones viven en memoria: con varias instancias del servidor, todas las llamadas
+ * de un número deben llegar a la misma (o hay que mover este estado a Redis).
+ */
+@Injectable()
+export class CallSessionsService implements OnApplicationShutdown {
+  private readonly logger = new Logger('Call');
+  private readonly sessions = new Map<string, CallSession>();
+  private readonly seen = new Set<string>();
+
+  constructor(
+    private readonly telnyx: TelnyxClient,
+    private readonly ai: AiService,
+    private readonly managers: ManagersService,
+    private readonly config: ConfigService,
+  ) {}
+
+  get activeCalls(): number {
+    return this.sessions.size;
+  }
+
+  async handle(event: TelnyxEvent): Promise<void> {
+    const data = event.data;
+    const payload = data?.payload;
+    const id = payload?.call_control_id;
+    if (!data?.event_type || !payload || !id) return;
+    if (data.id) {
+      if (this.seen.has(data.id)) return;
+      this.seen.add(data.id);
+      if (this.seen.size > SEEN_EVENTS_LIMIT) {
+        const oldest = this.seen.values().next();
+        if (!oldest.done) this.seen.delete(oldest.value);
+      }
+    }
+
+    const transferLeg = decodeClientState<TransferLegState>(
+      payload.client_state,
+    );
+
+    switch (data.event_type) {
+      case 'call.initiated':
+        // Solo contestamos las llamadas que entran; la pierna saliente del gerente no.
+        if (payload.direction !== 'incoming') return;
+        this.logger.log(`[${id}] llamada de ${payload.from}`);
+        this.sessions.set(
+          id,
+          new CallSession(
+            {
+              callControlId: id,
+              from: payload.from ?? '',
+              to: payload.to ?? '',
+            },
+            this.sessionDeps(),
+          ),
+        );
+        await this.telnyx.answer(
+          id,
+          encodeClientState({ otoro: 'ai' } satisfies AnsweredState),
+        );
+        return;
+
+      case 'call.answered':
+        this.sessions.get(id)?.onAnswered();
+        return;
+
+      case 'call.transcription': {
+        const t = payload.transcription_data;
+        this.sessions
+          .get(id)
+          ?.onTranscript(t?.transcript ?? '', t?.is_final ?? true);
+        return;
+      }
+
+      case 'call.speak.ended':
+        this.sessions.get(id)?.onSpeakEnded();
+        return;
+
+      case 'call.bridged':
+        this.sessions.get(id)?.onBridged();
+        return;
+
+      case 'call.hangup':
+        if (transferLeg?.transferOf) {
+          // Colgó la pierna del gerente: si nunca se conectó, la sesión retoma la llamada.
+          this.sessions.get(transferLeg.transferOf)?.onTransferFailed();
+          return;
+        }
+        this.sessions.get(id)?.dispose();
+        if (this.sessions.delete(id))
+          this.logger.log(`[${id}] llamada terminada`);
+        return;
+
+      default:
+        return;
+    }
+  }
+
+  onApplicationShutdown() {
+    for (const session of this.sessions.values()) session.dispose();
+    this.sessions.clear();
+  }
+
+  private sessionDeps() {
+    return {
+      commands: this.telnyx,
+      startConversation: (call) => this.ai.startConversation(call),
+      greeting: this.ai.greeting,
+      voice: {
+        en: this.config.getOrThrow<VoiceLanguageConfig>('voice.en'),
+        es: this.config.getOrThrow<VoiceLanguageConfig>('voice.es'),
+      },
+      stt: {
+        engine: this.config.getOrThrow<string>('telnyx.sttEngine'),
+        model: this.config.get<string>('telnyx.sttModel') ?? '',
+      },
+      transferTarget: async () =>
+        (await this.managers.transferTarget())?.phone ?? null,
+      log: (message) => this.logger.log(message),
+      error: (message) => this.logger.error(message),
+    } satisfies ConstructorParameters<typeof CallSession>[1];
+  }
+}

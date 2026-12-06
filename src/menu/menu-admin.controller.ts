@@ -54,7 +54,7 @@ export class MenuAdminController {
     @Body() body: MenuItemInput & { locationId?: unknown },
     @Headers('x-changed-by') changedBy?: string,
   ) {
-    return this.admin.create(body ?? {}, changedBy ?? '');
+    return this.admin.create(body ?? {}, decodeHeader(changedBy));
   }
 
   /** PATCH /admin/menu/:id — cualquier campo; { status: "inactive" } lo quita del menú de la IA. */
@@ -64,6 +64,16 @@ export class MenuAdminController {
     @Body() body: MenuItemInput,
     @Headers('x-changed-by') changedBy?: string,
   ) {
-    return this.admin.update(id, body ?? {}, changedBy ?? '');
+    return this.admin.update(id, body ?? {}, decodeHeader(changedBy));
+  }
+}
+
+/** x-changed-by llega con encodeURIComponent (los headers no admiten acentos). */
+function decodeHeader(value?: string): string {
+  if (!value) return '';
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
   }
 }

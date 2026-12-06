@@ -8,7 +8,7 @@ Hay tres tipos de clientes, y cada uno usa una forma distinta de autenticarse:
 | **Tableta / teléfono del restaurante** (app Flutter) | `Authorization: Bearer <token de la tableta>` | `/devices/*` y el WebSocket `/devices/ws` |
 | **Telnyx** | Firma Ed25519 del webhook | `POST /telnyx/webhook` |
 
-Además, `x-changed-by: <nombre>` (opcional, solo para Staff Manager) queda anotado en el histórico de precios.
+Además, `x-changed-by: <nombre>` (opcional, solo para Staff Manager, con `encodeURIComponent` si lleva acentos) queda anotado en el histórico de precios.
 
 Los errores siempre llegan como `{ "statusCode": 400, "message": "texto en español", "error": "Bad Request" }`.
 

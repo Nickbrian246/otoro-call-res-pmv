@@ -9,6 +9,7 @@ export const MENU_CATEGORIES = [
   'sushi',
   'combos',
   'dinners',
+  'bento',
 ] as const;
 export type MenuCategoryName = (typeof MENU_CATEGORIES)[number];
 
@@ -19,12 +20,17 @@ export const MENU_STATUSES = ['active', 'inactive'] as const;
 export type MenuStatus = (typeof MENU_STATUSES)[number];
 
 @Entity('menu_items')
-@Index(['status', 'categoryName'])
+@Index(['locationId', 'status', 'categoryName'])
+@Index(['locationId', 'displayName'], { unique: true })
 export class MenuItem {
   @PrimaryGeneratedColumn()
   id: number;
 
-  @Column({ name: 'display_name', unique: true })
+  /** Sucursal (locations.id). Las filas de antes de haber sucursales quedan en la 1, la principal. */
+  @Column({ name: 'location_id', type: 'int', default: 1 })
+  locationId: number;
+
+  @Column({ name: 'display_name' })
   displayName: string;
 
   /** Precio en dólares (USD). */

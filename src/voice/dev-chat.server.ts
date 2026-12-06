@@ -6,16 +6,22 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { HttpAdapterHost } from '@nestjs/core';
-import type { Server } from 'http';
+import type { IncomingMessage, Server } from 'http';
+import type { Duplex } from 'stream';
 import { WebSocket, WebSocketServer } from 'ws';
 import { AiService } from '../ai/ai.service';
 import { Conversation } from '../ai/conversation';
+import { LocationsService } from '../locations/locations.service';
 import { ManagersService } from '../managers/managers.service';
 
 export const DEV_CHAT_PATH = '/dev/chat';
 
+export const pathOf = (req: IncomingMessage) =>
+  new URL(req.url ?? '/', 'http://x').pathname;
+
 type DevMessage =
-  { type: 'setup'; from?: string } | { type: 'prompt'; voicePrompt: string };
+  | { type: 'setup'; from?: string; to?: string }
+  | { type: 'prompt'; voicePrompt: string };
 
 /**
  * Chat por texto con la misma IA de las llamadas, para probar sin teléfono (npm run simulate).
@@ -33,16 +39,26 @@ export class DevChatServer
     private readonly ai: AiService,
     private readonly managers: ManagersService,
     private readonly config: ConfigService,
+    private readonly locations: LocationsService,
   ) {}
 
   onApplicationBootstrap() {
     if (this.config.get<boolean>('isProduction')) return;
-    this.wss = new WebSocketServer({
-      server: this.adapterHost.httpAdapter.getHttpServer() as Server,
-      path: DEV_CHAT_PATH,
+    // noServer + filtro por ruta: así convive con el WebSocket de dispositivos en el mismo servidor HTTP.
+    const wss = (this.wss = new WebSocketServer({
+      noServer: true,
       maxPayload: 64 * 1024,
-    });
-    this.wss.on('connection', (ws) => this.handle(ws));
+    }));
+    wss.on('connection', (ws) => this.handle(ws));
+    (this.adapterHost.httpAdapter.getHttpServer() as Server).on(
+      'upgrade',
+      (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+        if (pathOf(req) !== DEV_CHAT_PATH) return;
+        wss.handleUpgrade(req, socket, head, (ws) =>
+          wss.emit('connection', ws, req),
+        );
+      },
+    );
     this.logger.log(`Chat de prueba en ws://localhost${DEV_CHAT_PATH}`);
   }
 
@@ -67,12 +83,18 @@ export class DevChatServer
       queue = queue
         .then(async () => {
           if (message.type === 'setup') {
-            conversation = await this.ai.startConversation({
-              callId: `DEV${Date.now()}`,
-              customerPhone: message.from ?? '+10000000000',
-              transferAvailable:
-                (await this.managers.transferTarget()) !== null,
-            });
+            const location = await this.locations.forCalledNumber(
+              message.to ?? '',
+            );
+            conversation = await this.ai.startConversation(
+              {
+                callId: `DEV${Date.now()}`,
+                customerPhone: message.from ?? '+10000000000',
+                transferAvailable:
+                  (await this.managers.transferTarget(location.id)) !== null,
+              },
+              location,
+            );
             return;
           }
           if (message.type !== 'prompt' || !conversation) return;

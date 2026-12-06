@@ -22,8 +22,11 @@ export interface AppConfig {
     sttModel: string;
   };
   voice: { en: VoiceLanguageConfig; es: VoiceLanguageConfig };
-  /** Llave para los endpoints de administración (números de gerentes). */
+  /** Llave de Staff Manager para /admin/*, /managers, /orders y /customers (de servidor a servidor). */
   adminApiKey: string;
+  /** Ancho del ticket en caracteres: 32 (papel de 58 mm) o 42/48 (80 mm). */
+  printTicketWidth: number;
+  /** Nombre de la primera sucursal, solo cuando la base está vacía. Luego cada sucursal tiene su nombre. */
   restaurantName: string;
   db: {
     host: string;
@@ -67,6 +70,10 @@ export default (): AppConfig => {
       },
     },
     adminApiKey: env.ADMIN_API_KEY ?? '',
+    printTicketWidth: Math.min(
+      64,
+      Math.max(24, Number(env.PRINT_TICKET_WIDTH) || 32),
+    ),
     restaurantName: env.RESTAURANT_NAME || 'Otoro Hibachi Leeds',
     db: {
       host: env.DB_HOST || 'localhost',

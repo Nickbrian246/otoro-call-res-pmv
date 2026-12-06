@@ -5,13 +5,15 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { QueryFailedError, Repository } from 'typeorm';
+import { IsNull, QueryFailedError, Repository } from 'typeorm';
 import { ManagerContact } from './manager-contact.entity';
 import { normalizePhone } from './phone';
 
 export interface ManagerInput {
   name?: unknown;
   phone?: unknown;
+  /** Sucursal; null u omitido = gerente de todas. */
+  locationId?: unknown;
   active?: unknown;
   priority?: unknown;
 }
@@ -27,10 +29,13 @@ export class ManagersService {
     return this.managers.find({ order: { priority: 'ASC', id: 'ASC' } });
   }
 
-  /** Gerente al que se transfiere: el activo de menor prioridad. */
-  async transferTarget(): Promise<ManagerContact | null> {
+  /** Gerente al que se transfiere: el activo de menor prioridad de la sucursal (o uno de todas). */
+  async transferTarget(locationId: number): Promise<ManagerContact | null> {
     return this.managers.findOne({
-      where: { active: true },
+      where: [
+        { active: true, locationId },
+        { active: true, locationId: IsNull() },
+      ],
       order: { priority: 'ASC', id: 'ASC' },
     });
   }
@@ -39,6 +44,7 @@ export class ManagersService {
     const manager = this.managers.create({
       name: this.parseName(input.name),
       phone: normalizePhone(input.phone),
+      locationId: parseLocationId(input.locationId),
       active: input.active === undefined ? true : this.parseBool(input.active),
       priority:
         input.priority === undefined ? 0 : this.parsePriority(input.priority),
@@ -50,6 +56,8 @@ export class ManagersService {
     const manager = await this.get(id);
     if (input.name !== undefined) manager.name = this.parseName(input.name);
     if (input.phone !== undefined) manager.phone = normalizePhone(input.phone);
+    if (input.locationId !== undefined)
+      manager.locationId = parseLocationId(input.locationId);
     if (input.active !== undefined)
       manager.active = this.parseBool(input.active);
     if (input.priority !== undefined) {
@@ -113,4 +121,14 @@ export class ManagersService {
     }
     return value as number;
   }
+}
+
+function parseLocationId(value: unknown): number | null {
+  if (value === undefined || value === null) return null;
+  if (!Number.isInteger(value) || (value as number) < 1) {
+    throw new BadRequestException(
+      'locationId debe ser el id de una sucursal o null.',
+    );
+  }
+  return value as number;
 }

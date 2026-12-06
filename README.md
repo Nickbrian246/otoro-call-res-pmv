@@ -19,7 +19,11 @@ Cliente ──llamada──▶ Telnyx ──webhooks──▶ POST /telnyx/webho
 - `src/managers` — teléfonos de gerentes (CRUD) a los que se transfiere la llamada.
 - `src/ai` — system prompt con las restricciones, definición de tools y el ciclo de conversación por llamada.
 - `src/orders` — orden en curso (precios y totales calculados por el servidor) y `OrdersService.submit`.
-- `src/menu` — entidad del menú y lectura con caché en memoria. Los datos viven en `db/menu_items.sql` (`npm run db:seed` los recarga).
+- `src/menu` — menú por sucursal con caché en memoria y `/admin/menu` para Staff Manager (con histórico de precios). Ejemplo en `db/menu_items.sql`.
+- `src/locations` — sucursales: cada una con su menú, sus números de Telnyx, gerentes, pedidos, tickets y tabletas.
+- `src/devices` — app de la tableta: inicio de sesión por QR o usuario, pedidos, cola de tickets para imprimir y WebSocket `/devices/ws`.
+
+**Referencia completa de la API:** [`docs/api.md`](docs/api.md). **Plan de la app de la tableta:** [`docs/app-tableta.md`](docs/app-tableta.md).
 
 ## Arranque
 
@@ -38,9 +42,22 @@ npm run simulate     # en otra terminal: conversa por texto, sin Telnyx (requier
 | `TELNYX_API_KEY` | Mission Control → API Keys |
 | `TELNYX_PUBLIC_KEY` | Mission Control → API Keys → Public Key |
 | `TELNYX_VALIDATE_SIGNATURE` | `true` cuando tengas la llave pública (obligatorio en producción) |
-| `ADMIN_API_KEY` | Una cadena larga al azar; protege `/managers` |
+| `ADMIN_API_KEY` | Una cadena larga al azar (`openssl rand -hex 32`). La misma se pega en Staff Manager. Protege `/admin/*`, `/managers`, `/orders` y `/customers` |
+| `PRINT_TICKET_WIDTH` | `32` para papel de 58 mm, `42`/`48` para 80 mm |
+| `DB_*` | Base `otoro_calls` (en producción, en el RDS de Menu Studio) |
 
 Voz, idioma y motor de transcripción tienen valores por defecto; ver `.env.example`.
+
+## Base de datos en producción
+
+En producción no se usa `synchronize`. Para una base nueva:
+
+```bash
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/20261206_esquema.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/20261206_menu_otoro_precios.sql
+```
+
+Luego, a la sucursal 1 se le ponen sus números de Telnyx (`PATCH /admin/locations/1 {"phoneNumbers":["+1205…"]}`).
 
 ## Configurar Telnyx
 

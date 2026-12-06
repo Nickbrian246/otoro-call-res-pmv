@@ -5,6 +5,7 @@ import { formatMenuForPrompt, MenuService } from '../menu/menu.service';
 import { OrderDraft } from '../orders/order-draft';
 import { CustomersService } from '../customers/customers.service';
 import { OrdersService } from '../orders/orders.service';
+import type { Location } from '../locations/location.entity';
 import { CallContext, Conversation } from './conversation';
 import { buildSystemPrompt } from './prompt';
 
@@ -13,7 +14,6 @@ export class AiService {
   private readonly logger = new Logger(AiService.name);
   private readonly openai: OpenAI;
   private readonly model: string;
-  private readonly restaurantName: string;
 
   constructor(
     config: ConfigService,
@@ -29,34 +29,38 @@ export class AiService {
     }
     this.openai = new OpenAI({ apiKey: apiKey || 'missing', maxRetries: 1 });
     this.model = config.getOrThrow<string>('openai.model');
-    this.restaurantName = config.getOrThrow<string>('restaurantName');
   }
 
-  /** Saludo inicial. Se dice al contestar la llamada y se siembra en el historial. */
-  get greeting(): string {
-    return `${this.restaurantName}, what can I get you?`;
+  /** Saludo inicial de la sucursal. Se dice al contestar la llamada y se siembra en el historial. */
+  greeting(location: Pick<Location, 'name'>): string {
+    return `${location.name}, what can I get you?`;
   }
 
-  async startConversation(call: CallContext): Promise<Conversation> {
-    const items = await this.menu.getActiveItems();
+  async startConversation(
+    call: Omit<CallContext, 'locationId'>,
+    location: Location,
+  ): Promise<Conversation> {
+    const items = await this.menu.getActiveItems(location.id);
     // Si la base falla, la llamada sigue sin el perfil del cliente.
     const caller =
       call.caller !== undefined
         ? call.caller
-        : await this.customers.profile(call.customerPhone).catch((error) => {
-            this.logger.error(
-              `Perfil de ${call.customerPhone}: ${(error as Error).message}`,
-            );
-            return null;
-          });
+        : await this.customers
+            .profile(call.customerPhone, location.id)
+            .catch((error) => {
+              this.logger.error(
+                `Perfil de ${call.customerPhone}: ${(error as Error).message}`,
+              );
+              return null;
+            });
     return new Conversation(
       this.openai,
       this.model,
-      buildSystemPrompt(this.restaurantName, formatMenuForPrompt(items)),
+      buildSystemPrompt(location.name, formatMenuForPrompt(items)),
       new OrderDraft(items),
       this.orders,
-      { ...call, caller },
-      this.greeting,
+      { ...call, caller, locationId: location.id },
+      this.greeting(location),
     );
   }
 }

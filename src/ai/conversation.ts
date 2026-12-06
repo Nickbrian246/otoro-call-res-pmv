@@ -33,6 +33,8 @@ const text = (value: unknown): string =>
 
 export interface CallContext {
   callId: string;
+  /** Sucursal de la llamada (por el número marcado). */
+  locationId: number;
   customerPhone: string;
   /** true si hay un gerente activo al que se pueda transferir la llamada. */
   transferAvailable?: boolean;
@@ -296,6 +298,7 @@ export class Conversation {
     const saved = (await this.orders.submit({
       ...snapshot,
       callId: this.call.callId,
+      locationId: this.call.locationId,
       customerPhone: this.call.customerPhone,
       customerName: customerName.slice(0, 100),
       confirmedAt: new Date().toISOString(),

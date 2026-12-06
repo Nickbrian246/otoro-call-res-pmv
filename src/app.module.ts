@@ -2,6 +2,8 @@ import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import env from './config/env';
+import { DevicesModule } from './devices/devices.module';
+import { LocationsModule } from './locations/locations.module';
 import { VoiceModule } from './voice/voice.module';
 
 @Module({
@@ -21,7 +23,9 @@ import { VoiceModule } from './voice/voice.module';
         synchronize: !config.get<boolean>('isProduction'),
       }),
     }),
+    LocationsModule,
     VoiceModule,
+    DevicesModule,
   ],
 })
 export class AppModule {}

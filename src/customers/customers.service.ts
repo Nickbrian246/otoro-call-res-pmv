@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Not, Repository } from 'typeorm';
+import { OrderEvents } from '../orders/order-events';
 import { MenuService } from '../menu/menu.service';
 import {
   PHONE_ORDER_STATUSES,
@@ -34,10 +35,14 @@ export class CustomersService {
     @InjectRepository(PhoneOrder)
     private readonly orders: Repository<PhoneOrder>,
     private readonly menu: MenuService,
+    private readonly events: OrderEvents,
   ) {}
 
   /** Lo que la IA debe saber de quien llama. null si nunca ha llamado. */
-  async profile(phone: string): Promise<CallerProfile | null> {
+  async profile(
+    phone: string,
+    locationId: number,
+  ): Promise<CallerProfile | null> {
     if (!phone) return null;
     const customer = await this.customers.findOneBy({ phone });
     const recent = await this.orders.find({
@@ -46,7 +51,9 @@ export class CustomersService {
       take: RECENT_ORDERS,
     });
     if (!customer && !recent.length) return null;
-    const active = new Set((await this.menu.getActiveItems()).map((i) => i.id));
+    const active = new Set(
+      (await this.menu.getActiveItems(locationId)).map((i) => i.id),
+    );
     return {
       name: customer?.name ?? recent[0]?.customerName ?? '',
       list: customer?.list ?? 'none',
@@ -54,21 +61,25 @@ export class CustomersService {
     };
   }
 
-  listOrders(status?: string, limit = 50) {
+  /** Pedidos por estado; con locationId solo los de esa sucursal. */
+  listOrders(status?: string, limit = 50, locationId?: number) {
     const statuses = (status ?? 'pending')
       .split(',')
       .filter((s): s is PhoneOrderStatus =>
         (PHONE_ORDER_STATUSES as readonly string[]).includes(s),
       );
     return this.orders.find({
-      where: { status: In(statuses.length ? statuses : ['pending']) },
+      where: {
+        status: In(statuses.length ? statuses : ['pending']),
+        ...(locationId ? { locationId } : {}),
+      },
       order: { createdAt: 'DESC' },
       take: Math.min(Math.max(limit, 1), 200),
     });
   }
 
   /** Cierra un pedido (recogido / no vino / cancelado) y aplica las reglas de listas. */
-  async setOrderStatus(id: number, status: unknown) {
+  async setOrderStatus(id: number, status: unknown, locationId?: number) {
     if (
       typeof status !== 'string' ||
       !(PHONE_ORDER_STATUSES as readonly string[]).includes(status) ||
@@ -79,7 +90,9 @@ export class CustomersService {
       );
     }
     const order = await this.orders.findOneBy({ id });
-    if (!order) throw new NotFoundException('Pedido no encontrado.');
+    if (!order || (locationId && order.locationId !== locationId)) {
+      throw new NotFoundException('Pedido no encontrado.');
+    }
     if (order.status !== 'pending') {
       throw new BadRequestException('Ese pedido ya estaba cerrado.');
     }
@@ -108,6 +121,7 @@ export class CustomersService {
       }
       customer = await this.customers.save(customer);
     }
+    this.events.emit({ type: 'order.updated', order });
     return { order, customer };
   }
 
@@ -132,7 +146,13 @@ export class CustomersService {
       order: { createdAt: 'DESC' },
       take: 20,
     });
-    return { customer, orders, profile: await this.profile(phone) };
+    // El "pedido habitual" se calcula con el menú de la sucursal de su último pedido.
+    const locationId = orders[0]?.locationId ?? 1;
+    return {
+      customer,
+      orders,
+      profile: await this.profile(phone, locationId),
+    };
   }
 
   /** Una persona pone o quita al cliente de una lista. Desde entonces las reglas automáticas no lo mueven. */

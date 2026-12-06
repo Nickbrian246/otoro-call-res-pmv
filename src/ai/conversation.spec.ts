@@ -55,7 +55,13 @@ function setup(
     'system',
     new OrderDraft(menu),
     { submit },
-    { callId: 'CA1', customerPhone: '+10000000000', transferAvailable, caller },
+    {
+      callId: 'CA1',
+      locationId: 1,
+      customerPhone: '+10000000000',
+      transferAvailable,
+      caller,
+    },
     'Otoro Hibachi Leeds, what can I get you?',
   );
   const languages: CallLanguage[] = [];

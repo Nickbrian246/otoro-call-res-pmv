@@ -31,7 +31,10 @@ export interface ConversationLike {
 
 export interface CallSessionDeps {
   commands: CallCommands;
-  startConversation: (call: CallContext) => Promise<ConversationLike>;
+  /** La sucursal ya la eligió quien crea la sesión (por el número marcado). */
+  startConversation: (
+    call: Omit<CallContext, 'locationId'>,
+  ) => Promise<ConversationLike>;
   greeting: string;
   voice: Record<CallLanguage, VoiceLanguageConfig>;
   stt: { engine: string; model: string };

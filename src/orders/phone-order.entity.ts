@@ -27,9 +27,14 @@ export interface PhoneOrderLine {
 @Entity('phone_orders')
 @Index(['customerPhone', 'createdAt'])
 @Index(['status', 'createdAt'])
+@Index(['locationId', 'status', 'createdAt'])
 export class PhoneOrder {
   @PrimaryGeneratedColumn()
   id: number;
+
+  /** Sucursal (locations.id). Las filas de antes de haber sucursales quedan en la 1, la principal. */
+  @Column({ name: 'location_id', type: 'int', default: 1 })
+  locationId: number;
 
   @Column({ name: 'call_id', length: 200 })
   callId: string;

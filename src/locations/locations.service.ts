@@ -1,0 +1,154 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { normalizePhone } from '../managers/phone';
+import { Location } from './location.entity';
+
+export interface LocationInput {
+  name?: unknown;
+  phoneNumbers?: unknown;
+  externalRef?: unknown;
+  active?: unknown;
+}
+
+/** Sucursales. Si no hay ninguna, crea la primera con RESTAURANT_NAME para que todo funcione desde el inicio. */
+@Injectable()
+export class LocationsService {
+  private readonly defaultName: string;
+
+  constructor(
+    @InjectRepository(Location) private readonly repo: Repository<Location>,
+    config: ConfigService,
+  ) {
+    this.defaultName = config.get<string>('restaurantName') ?? 'Otoro Hibachi';
+  }
+
+  list(): Promise<Location[]> {
+    return this.repo.find({ order: { id: 'ASC' } });
+  }
+
+  async get(id: number): Promise<Location> {
+    const loc = Number.isInteger(id) ? await this.repo.findOneBy({ id }) : null;
+    if (!loc) throw new NotFoundException('Sucursal no encontrada.');
+    return loc;
+  }
+
+  /** locationId obligatorio en los endpoints de admin (número entero de una sucursal existente). */
+  async require(raw: unknown): Promise<Location> {
+    const id = typeof raw === 'string' ? Number(raw) : raw;
+    if (!Number.isInteger(id)) {
+      throw new BadRequestException('locationId es obligatorio.');
+    }
+    return this.get(id as number);
+  }
+
+  /** La sucursal de una llamada: la que tiene el número marcado; si ninguna, la principal. */
+  async forCalledNumber(to: string): Promise<Location> {
+    let number = '';
+    try {
+      number = normalizePhone(to);
+    } catch {
+      /* número raro: va a la principal */
+    }
+    if (number) {
+      const found = await this.repo
+        .createQueryBuilder('l')
+        .where(':n = ANY(l.phone_numbers)', { n: number })
+        .andWhere('l.active = true')
+        .orderBy('l.id', 'ASC')
+        .getOne();
+      if (found) return found;
+    }
+    return this.main();
+  }
+
+  /** La sucursal principal (la primera). La crea si la base está vacía. */
+  async main(): Promise<Location> {
+    const first = await this.repo.findOne({ where: {}, order: { id: 'ASC' } });
+    if (first) return first;
+    return this.repo.save(this.repo.create({ name: this.defaultName }));
+  }
+
+  async create(input: LocationInput): Promise<Location> {
+    return this.save(
+      this.repo.create({
+        name: parseName(input.name),
+        phoneNumbers: parsePhones(input.phoneNumbers ?? []),
+        externalRef: parseRef(input.externalRef),
+        active: input.active === undefined ? true : parseBool(input.active),
+      }),
+    );
+  }
+
+  async update(id: number, input: LocationInput): Promise<Location> {
+    const loc = await this.get(id);
+    if (input.name !== undefined) loc.name = parseName(input.name);
+    if (input.phoneNumbers !== undefined)
+      loc.phoneNumbers = parsePhones(input.phoneNumbers);
+    if (input.externalRef !== undefined)
+      loc.externalRef = parseRef(input.externalRef);
+    if (input.active !== undefined) loc.active = parseBool(input.active);
+    return this.save(loc);
+  }
+
+  private async save(loc: Location): Promise<Location> {
+    for (const n of loc.phoneNumbers) {
+      const other = await this.repo
+        .createQueryBuilder('l')
+        .where(':n = ANY(l.phone_numbers)', { n })
+        .andWhere('l.id <> :id', { id: loc.id ?? 0 })
+        .getOne();
+      if (other) {
+        throw new ConflictException(`El número ${n} ya es de ${other.name}.`);
+      }
+    }
+    try {
+      return await this.repo.save(loc);
+    } catch (e) {
+      if (
+        (e as { driverError?: { code?: string } }).driverError?.code === '23505'
+      ) {
+        throw new ConflictException(
+          'Esa sucursal de Staff Manager ya está ligada.',
+        );
+      }
+      throw e;
+    }
+  }
+}
+
+function parseName(v: unknown): string {
+  const name = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '';
+  if (!name || name.length > 120) {
+    throw new BadRequestException('name es obligatorio (máx. 120 caracteres).');
+  }
+  return name;
+}
+
+function parsePhones(v: unknown): string[] {
+  if (!Array.isArray(v) || v.length > 10) {
+    throw new BadRequestException('phoneNumbers debe ser una lista (máx. 10).');
+  }
+  return [...new Set(v.map((p) => normalizePhone(p)))];
+}
+
+function parseRef(v: unknown): string | null {
+  if (v === null || v === undefined || v === '') return null;
+  if (typeof v !== 'string' && typeof v !== 'number') {
+    throw new BadRequestException('externalRef debe ser texto.');
+  }
+  return String(v).trim().slice(0, 100) || null;
+}
+
+function parseBool(v: unknown): boolean {
+  if (typeof v !== 'boolean') {
+    throw new BadRequestException('active debe ser true o false.');
+  }
+  return v;
+}

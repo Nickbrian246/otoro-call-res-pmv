@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { readFile } from 'fs/promises';
 import { join } from 'path';
 import { Repository } from 'typeorm';
+import { LocationsService } from '../locations/locations.service';
 import { MENU_CATEGORIES, MenuCategoryName, MenuItem } from './menu.entities';
 
 /** Datos del menú. Se cargan solos si la tabla está vacía; `npm run db:seed` los recarga. */
@@ -14,49 +15,59 @@ const CACHE_TTL_MS = 60_000;
 @Injectable()
 export class MenuService implements OnApplicationBootstrap {
   private readonly logger = new Logger(MenuService.name);
-  private cache?: { items: MenuItem[]; expiresAt: number };
+  /** Un caché por sucursal. */
+  private readonly cache = new Map<
+    number,
+    { items: MenuItem[]; expiresAt: number }
+  >();
 
   constructor(
     @InjectRepository(MenuItem)
     private readonly items: Repository<MenuItem>,
+    private readonly locations: LocationsService,
   ) {}
 
   async onApplicationBootstrap() {
+    // La sucursal principal (id 1) tiene que existir antes de cargar el menú de ejemplo, que va a ella.
+    const main = await this.locations.main();
     if ((await this.items.count()) === 0) {
       await this.items.query(await readFile(SEED_FILE, 'utf8'));
       this.logger.log(`Menú cargado desde ${SEED_FILE}`);
     }
-    await this.getActiveItems(); // deja el caché caliente antes de la primera llamada
+    await this.getActiveItems(main.id); // deja el caché caliente antes de la primera llamada
   }
 
   /**
-   * Platillos activos. Se sirven desde memoria (sin tocar la red ni la DB) y se
+   * Platillos activos de una sucursal. Se sirven desde memoria (sin tocar la red ni la DB) y se
    * refrescan de Postgres como máximo una vez por minuto.
    */
-  async getActiveItems(): Promise<MenuItem[]> {
-    if (this.cache && this.cache.expiresAt > Date.now()) {
-      return this.cache.items;
-    }
+  async getActiveItems(locationId: number): Promise<MenuItem[]> {
+    const cached = this.cache.get(locationId);
+    if (cached && cached.expiresAt > Date.now()) return cached.items;
     try {
       const items = await this.items.find({
-        where: { status: 'active' },
+        where: { status: 'active', locationId },
         order: { id: 'ASC' },
       });
-      this.cache = { items, expiresAt: Date.now() + CACHE_TTL_MS };
+      this.cache.set(locationId, {
+        items,
+        expiresAt: Date.now() + CACHE_TTL_MS,
+      });
       return items;
     } catch (error) {
       // Si Postgres falla a media operación, seguimos atendiendo con el último menú conocido.
-      if (!this.cache) throw error;
+      if (!cached) throw error;
       this.logger.error(
         `No se pudo refrescar el menú: ${(error as Error).message}`,
       );
-      return this.cache.items;
+      return cached.items;
     }
   }
 
-  /** Fuerza la relectura en la siguiente consulta (para cuando se edite el menú desde la app). */
-  invalidateCache(): void {
-    this.cache = undefined;
+  /** Fuerza la relectura en la siguiente consulta (cuando se edita el menú desde Staff Manager). */
+  invalidateCache(locationId?: number): void {
+    if (locationId === undefined) this.cache.clear();
+    else this.cache.delete(locationId);
   }
 }
 
@@ -66,6 +77,7 @@ const CATEGORY_TITLES: Record<MenuCategoryName, string> = {
   bowls: 'Bowls',
   combos: 'Combos',
   dinners: 'Dinners',
+  bento: 'Bento Box',
   wings: 'Wings',
   sides_appetizers: 'Sides & Appetizers',
   drinks: 'Drinks',

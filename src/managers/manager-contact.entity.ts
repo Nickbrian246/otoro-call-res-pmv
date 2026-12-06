@@ -12,6 +12,10 @@ export class ManagerContact {
   @PrimaryGeneratedColumn()
   id: number;
 
+  /** Sucursal a la que contesta; null = gerente de todas las sucursales. */
+  @Column({ name: 'location_id', type: 'int', nullable: true })
+  locationId: number | null;
+
   @Column({ length: 100 })
   name: string;
 

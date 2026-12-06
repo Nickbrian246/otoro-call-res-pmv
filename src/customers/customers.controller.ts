@@ -20,10 +20,18 @@ import { CustomersService } from './customers.service';
 export class CustomersController {
   constructor(private readonly customers: CustomersService) {}
 
-  /** GET /orders?status=pending,picked_up&limit=50 */
+  /** GET /orders?status=pending,picked_up&limit=50&locationId=1 (sin locationId: todas las sucursales) */
   @Get('orders')
-  orders(@Query('status') status?: string, @Query('limit') limit?: string) {
-    return this.customers.listOrders(status, Number(limit) || 50);
+  orders(
+    @Query('status') status?: string,
+    @Query('limit') limit?: string,
+    @Query('locationId') locationId?: string,
+  ) {
+    return this.customers.listOrders(
+      status,
+      Number(limit) || 50,
+      Number(locationId) || undefined,
+    );
   }
 
   /** PATCH /orders/:id { status: picked_up | no_show | cancelled } */

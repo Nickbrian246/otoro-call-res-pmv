@@ -2,6 +2,8 @@ import { Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AiService } from '../ai/ai.service';
 import type { VoiceLanguageConfig } from '../config/env';
+import type { Location } from '../locations/location.entity';
+import { LocationsService } from '../locations/locations.service';
 import { ManagersService } from '../managers/managers.service';
 import { decodeClientState, encodeClientState } from '../telnyx/client-state';
 import { TelnyxClient } from '../telnyx/telnyx.client';
@@ -47,6 +49,7 @@ export class CallSessionsService implements OnApplicationShutdown {
     private readonly ai: AiService,
     private readonly managers: ManagersService,
     private readonly config: ConfigService,
+    private readonly locations: LocationsService,
   ) {}
 
   get activeCalls(): number {
@@ -76,17 +79,24 @@ export class CallSessionsService implements OnApplicationShutdown {
         // Solo contestamos las llamadas que entran; la pierna saliente del gerente no.
         if (payload.direction !== 'incoming') return;
         this.logger.log(`[${id}] llamada de ${payload.from}`);
-        this.sessions.set(
-          id,
-          new CallSession(
-            {
-              callControlId: id,
-              from: payload.from ?? '',
-              to: payload.to ?? '',
-            },
-            this.sessionDeps(),
-          ),
-        );
+        {
+          // La sucursal sale del número marcado; si no se encuentra, contesta la principal.
+          const location = await this.locations
+            .forCalledNumber(payload.to ?? '')
+            .catch(() => this.locations.main());
+          this.logger.log(`[${id}] sucursal ${location.name}`);
+          this.sessions.set(
+            id,
+            new CallSession(
+              {
+                callControlId: id,
+                from: payload.from ?? '',
+                to: payload.to ?? '',
+              },
+              this.sessionDeps(location),
+            ),
+          );
+        }
         await this.telnyx.answer(
           id,
           encodeClientState({ otoro: 'ai' } satisfies AnsweredState),
@@ -134,11 +144,11 @@ export class CallSessionsService implements OnApplicationShutdown {
     this.sessions.clear();
   }
 
-  private sessionDeps() {
+  private sessionDeps(location: Location) {
     return {
       commands: this.telnyx,
-      startConversation: (call) => this.ai.startConversation(call),
-      greeting: this.ai.greeting,
+      startConversation: (call) => this.ai.startConversation(call, location),
+      greeting: this.ai.greeting(location),
       voice: {
         en: this.config.getOrThrow<VoiceLanguageConfig>('voice.en'),
         es: this.config.getOrThrow<VoiceLanguageConfig>('voice.es'),
@@ -148,7 +158,7 @@ export class CallSessionsService implements OnApplicationShutdown {
         model: this.config.get<string>('telnyx.sttModel') ?? '',
       },
       transferTarget: async () =>
-        (await this.managers.transferTarget())?.phone ?? null,
+        (await this.managers.transferTarget(location.id))?.phone ?? null,
       log: (message) => this.logger.log(message),
       error: (message) => this.logger.error(message),
     } satisfies ConstructorParameters<typeof CallSession>[1];

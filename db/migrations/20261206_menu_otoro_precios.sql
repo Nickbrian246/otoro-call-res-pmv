@@ -2,10 +2,10 @@
 -- Migración: menú de Otoro Hibachi con precios actualizados
 -- Fecha: 2026-12-06
 --
--- Fuente: el menú del asistente telefónico de Telnyx
---   ("Otoro Hibachi Hoover - Pedidos por telefono"), que es la versión
---   más completa y reciente. Ingredientes de sushi completados con
---   otoro_menu_items.sql (fotos del menú).
+-- Fuente: los menús de las pantallas de Otoro en Menu Studio, las versiones
+--   que están en producción (Proposal 2 v9: Specials/Combos/Bento/Bowl/Drinks,
+--   Proposal 7 v7: Appetizers/Sides/Wings, Proposal 8 v7: Sushi).
+--   Los Dinners no están en las pantallas: vienen del asistente de Telnyx.
 -- Precios en USD, antes de impuestos.
 --
 -- 88 platillos: specials 8, combos 9, dinners 16, bento 7, bowls 6, sides_appetizers 21, wings 2, sushi 18, drinks 1
@@ -50,7 +50,7 @@ VALUES
     ('Chicken & Scallops', 16.00, NULL, 'Cooked to order / may contain raw ingredients.', 'combos', 'hot', NULL, 'active'),
     ('Steak & Chicken', 15.00, NULL, 'Cooked to order / may contain raw ingredients.', 'combos', 'hot', NULL, 'active'),
     ('Steak & Shrimp', 16.00, NULL, 'Cooked to order / may contain raw ingredients.', 'combos', 'hot', NULL, 'active'),
-    ('Steak & Shrimp or Salmon', 17.00, NULL, 'Cooked to order / may contain raw ingredients.', 'combos', 'hot', NULL, 'active'),
+    ('Steak, Salmon & Shrimp', 21.00, NULL, 'Cooked to order / may contain raw ingredients.', 'combos', 'hot', NULL, 'active'),
     ('Filet Mignon & Shrimp', 17.00, NULL, 'Cooked to order / may contain raw ingredients.', 'combos', 'hot', NULL, 'active'),
     ('Filet Mignon & Chicken', 16.00, NULL, 'Cooked to order / may contain raw ingredients.', 'combos', 'hot', NULL, 'active'),
     ('Salmon & Shrimp', 16.00, NULL, 'Cooked to order / may contain raw ingredients.', 'combos', 'hot', NULL, 'active'),
@@ -102,7 +102,7 @@ VALUES
     ('Sesame Chicken', 7.00, NULL, NULL, 'sides_appetizers', 'hot', NULL, 'active'),
     ('Side Salad with OTORO dressing', 4.00, NULL, 'Comes with OTORO dressing', 'sides_appetizers', 'cold', NULL, 'active'),
     ('Side Steamed Rice', 3.00, NULL, NULL, 'sides_appetizers', 'hot', NULL, 'active'),
-    ('Side Fried Rice', 4.50, NULL, 'Egg only', 'sides_appetizers', 'hot', NULL, 'active'),
+    ('Side Fried Rice', 4.00, NULL, 'Egg only', 'sides_appetizers', 'hot', NULL, 'active'),
     ('Side Fries', 3.00, NULL, NULL, 'sides_appetizers', 'hot', NULL, 'active'),
     ('Noodles', 4.00, NULL, NULL, 'sides_appetizers', 'hot', NULL, 'active'),
     ('Wings 5 pcs', 8.00, NULL, '5 pieces; flavors: Teriyaki, Sweet Chili or Hot & Sweet Sriracha; comes with fried rice (egg only) or steamed rice. Ask flavor and rice.', 'wings', 'hot', NULL, 'active'),

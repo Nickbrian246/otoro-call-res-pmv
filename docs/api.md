@@ -126,6 +126,7 @@ Mensajes del servidor (JSON, todos con `type`):
 | `order.updated` | Se cerró un pedido (desde otra tableta o desde Staff Manager) | `{ order }` |
 | `print.job` | Hay un ticket nuevo por imprimir (pedido nuevo o reimpresión) | `{ job }` |
 
+- Si revocan la tableta (o cierra sesión), el servidor cierra su WebSocket con el código **4401**; al reconectar recibe 401.
 - El servidor manda un ping cada 25 s y cierra la conexión si no recibe el pong. La app tiene que reconectar sola, con espera creciente.
 - Al reconectar llega otro `hello` con todo lo pendiente, así que nada se pierde aunque se haya caído el Wi-Fi.
 - El WebSocket solo avisa: imprimir y confirmar se hace por REST (`/devices/print-jobs/:id/ack`).

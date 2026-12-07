@@ -115,6 +115,15 @@ export class DevicesGateway
 
   /** Cada tableta solo recibe lo de su sucursal. */
   private broadcast(event: OrderEvent) {
+    if (event.type === 'device.revoked') {
+      // Cierre 4401: la app entiende que debe volver a iniciar sesión (y su siguiente intento recibe 401).
+      for (const ws of this.wss?.clients ?? []) {
+        if (this.devices.get(ws)?.id === event.deviceId) {
+          ws.close(4401, 'revoked');
+        }
+      }
+      return;
+    }
     const locationId =
       event.type === 'print.job'
         ? event.job.locationId

@@ -6,7 +6,9 @@ import type { PrintJob } from './print-job.entity';
 export type OrderEvent =
   | { type: 'order.created'; order: PhoneOrder }
   | { type: 'order.updated'; order: PhoneOrder }
-  | { type: 'print.job'; job: PrintJob };
+  | { type: 'print.job'; job: PrintJob }
+  /** Interno: una tableta fue revocada o cerró sesión; su WebSocket se cierra. No se manda a las tabletas. */
+  | { type: 'device.revoked'; deviceId: number };
 
 /** Avisos en memoria de pedidos nuevos/cerrados y tickets por imprimir (los escucha el WebSocket de dispositivos). */
 @Injectable()

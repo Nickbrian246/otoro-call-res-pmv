@@ -17,6 +17,7 @@ import {
 } from 'crypto';
 import { IsNull, LessThan, Repository } from 'typeorm';
 import { LocationsService } from '../locations/locations.service';
+import { OrderEvents } from '../orders/order-events';
 import { DevicePairing, DeviceSession, DeviceUser } from './device.entities';
 
 const scryptAsync = (password: string, salt: Buffer, keylen: number) =>
@@ -96,6 +97,7 @@ export class DevicesAuthService {
     @InjectRepository(DeviceUser)
     private readonly users: Repository<DeviceUser>,
     private readonly locations: LocationsService,
+    private readonly events: OrderEvents,
   ) {}
 
   // ───────── QR ─────────
@@ -301,6 +303,7 @@ export class DevicesAuthService {
       s.revokedAt = new Date();
       await this.sessions.save(s);
     }
+    this.events.emit({ type: 'device.revoked', deviceId: s.id });
     return view(s);
   }
 

@@ -157,7 +157,11 @@ export class CallSessionsService implements OnApplicationShutdown {
         engine: this.config.getOrThrow<string>('telnyx.sttEngine'),
         model: this.config.get<string>('telnyx.sttModel') ?? '',
         utteranceEndMs: this.config.get<number>('telnyx.sttUtteranceEndMs'),
-        keyterms: () => this.ai.menuKeyterms(location.id),
+        // Desactivado: con keyterms Telnyx dejó de mandar transcripciones (llamadas sordas). Solo con
+        // TELNYX_STT_KEYTERMS=true, para probarlo aparte.
+        ...(process.env.TELNYX_STT_KEYTERMS === 'true'
+          ? { keyterms: () => this.ai.menuKeyterms(location.id) }
+          : {}),
       },
       replyDelayMs: this.config.get<number>('callReplyDelayMs') ?? 1_500,
       silenceMs: this.config.get<number>('callSilenceMs') ?? 10_000,

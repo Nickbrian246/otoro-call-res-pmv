@@ -55,6 +55,9 @@ export class TelnyxClient implements CallCommands {
         ...(options.engine === 'Deepgram'
           ? {
               interim_results: options.interimResults ?? false,
+              ...(options.keyterms?.length && /nova-3|flux/.test(options.model)
+                ? { keyterms: options.keyterms.slice(0, 100) }
+                : {}),
               ...(options.utteranceEndMs && !options.model.includes('flux')
                 ? { utterance_end_ms: options.utteranceEndMs }
                 : {}),

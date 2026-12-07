@@ -5,7 +5,12 @@ import type {
 } from '../ai/conversation';
 import { decodeClientState } from '../telnyx/client-state';
 import type { CallCommands } from '../telnyx/call-commands';
-import { CallSession, ConversationLike } from './call-session';
+import {
+  CallSession,
+  ConversationLike,
+  isFiller,
+  looksUnfinished,
+} from './call-session';
 import { SentenceChunker } from './sentence-chunker';
 
 type Step = {
@@ -19,6 +24,7 @@ function setup(
   transferTarget: string | null = '+12055550100',
   silenceMs = 0,
   pauseMs = 0,
+  replyDelayMs = 0,
 ) {
   const received: string[] = [];
   const calls: [string, ...unknown[]][] = [];
@@ -74,6 +80,7 @@ function setup(
       },
       silenceMs,
       pauseMs,
+      replyDelayMs,
       transferTarget: () => Promise.resolve(transferTarget),
       log: () => undefined,
       error: () => undefined,
@@ -264,6 +271,24 @@ describe('CallSession: silencio', () => {
     expect(received).toEqual(['a chicken bowl', '[pause]']);
   });
 
+  it('junta los pedazos de una frase y contesta una vez cuando se calla', async () => {
+    const { session, received } = setup(
+      [{ tokens: ['Got it.'] }],
+      null,
+      0,
+      0,
+      30,
+    );
+    session.onAnswered();
+    await session.idle();
+    session.onTranscript('Can I get,', true);
+    session.onTranscript('uh', true); // muletilla: sigue pensando
+    session.onTranscript('a sesame chicken', true);
+    await wait(150);
+    await session.idle();
+    expect(received).toEqual(['Can I get, a sesame chicken']);
+  });
+
   it('con silenceMs 0 nunca pregunta', async () => {
     const { session, received } = setup([], null, 0);
     session.onAnswered();
@@ -300,5 +325,20 @@ describe('SentenceChunker', () => {
         .every((w) => w.length > 0),
     ).toBe(true);
     expect(out.length).toBeGreaterThan(1);
+  });
+});
+
+describe('muletillas y frases a medias', () => {
+  it('reconoce muletillas', () => {
+    expect(isFiller('uh')).toBe(true);
+    expect(isFiller('Um...')).toBe(true);
+    expect(isFiller('eh')).toBe(true);
+    expect(isFiller('uh chicken')).toBe(false);
+  });
+  it('detecta frases que se quedaron a medias', () => {
+    expect(looksUnfinished('Yeah. Can I get,')).toBe(true);
+    expect(looksUnfinished('a chicken bowl with')).toBe(true);
+    expect(looksUnfinished('can I get')).toBe(true);
+    expect(looksUnfinished('Sesame chicken.')).toBe(false);
   });
 });

@@ -37,7 +37,18 @@ export interface CallSessionDeps {
   ) => Promise<ConversationLike>;
   greeting: string;
   voice: Record<CallLanguage, VoiceLanguageConfig>;
-  stt: { engine: string; model: string; utteranceEndMs?: number };
+  stt: {
+    engine: string;
+    model: string;
+    utteranceEndMs?: number;
+    /** Palabras a reconocer mejor (nombres del menú). */
+    keyterms?: () => Promise<string[]>;
+  };
+  /**
+   * Espera (ms) sin que llegue nada del cliente antes de contestar. Deepgram parte una frase en
+   * varios "finales" ("Can I get," … "a steak and shrimp"): se juntan hasta que de verdad se calle.
+   */
+  replyDelayMs?: number;
   /** Silencio del cliente (ms) tras el que la IA hace una última pregunta ("Is that all?"). 0 = nunca. */
   silenceMs?: number;
   /** Pausa corta (ms) tras un "Got it." antes de preguntar "Anything else?". 0 = nunca. */
@@ -71,6 +82,32 @@ export const SILENCE_MARK = '[silence]';
 /** Lo que recibe la IA tras una pausa corta después de confirmar un platillo sin preguntar nada. */
 export const PAUSE_MARK = '[pause]';
 
+/** Muletillas de cuando alguien piensa en voz alta. */
+const FILLER = /^(?:u+h+|u+m+|h?m+|e+h+|a+h+|e+r+|e+m+|e+|a+|o+h+)$/i;
+export function isFiller(text: string): boolean {
+  const words = text
+    .toLowerCase()
+    .replace(/[^a-záéíóúñ\s]/gi, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+  return words.length > 0 && words.every((w) => FILLER.test(w));
+}
+
+/** Frase que se quedó a medias: termina en coma, "and", "with", "can I get", una muletilla, etc. */
+export function looksUnfinished(text: string): boolean {
+  const t = text.trim().toLowerCase();
+  if (!t) return false;
+  if (/[,\-–—]$/.test(t)) return true;
+  const last = t
+    .replace(/[.?!]+$/, '')
+    .split(/\s+/)
+    .slice(-3)
+    .join(' ');
+  return /(?:^|\s)(?:and|with|or|a|an|the|some|of|no|extra|can i get|i want|i'?d like|y|con|sin|de|un|una|uh|um|eh)$/.test(
+    last,
+  );
+}
+
 export class CallSession {
   private conversation?: ConversationLike;
   private language: CallLanguage = 'en';
@@ -90,6 +127,9 @@ export class CallSession {
   private silencePrompts = 0;
   /** La última respuesta de la IA terminó en pregunta (entonces se espera el silencio largo). */
   private askedQuestion = true;
+  /** Lo que el cliente lleva dicho y aún no se contesta (ver replyDelayMs). */
+  private heard: string[] = [];
+  private replyTimer?: NodeJS.Timeout;
 
   constructor(
     readonly call: CallInfo,
@@ -118,10 +158,19 @@ export class CallSession {
   onTranscript(text: string, isFinal: boolean): void {
     const said = text.trim();
     if (!said || this.ended || this.transferring) return;
+    // "uh", "um", "eh": está pensando. Cuenta como que sigue hablando (aplaza la respuesta y el
+    // silencio), pero no se le manda a la IA ni corta lo que esté diciendo.
+    if (isFiller(said)) {
+      clearTimeout(this.silenceTimer);
+      if (this.heard.length) this.scheduleReply();
+      return;
+    }
     // El cliente está hablando: se reinicia la espera de silencio.
     clearTimeout(this.silenceTimer);
     this.silencePrompts = 0;
     if (!isFinal) {
+      // Sigue hablando: se aplaza la respuesta a lo que ya dijo.
+      if (this.heard.length) this.scheduleReply();
       // Parcial: el cliente empezó a hablar mientras la IA contesta. Se deja de generar y de encolar
       // frases ya; la respuesta nueva (con la frase final) corta lo que se esté diciendo.
       // Tres palabras o más, para no cortar por un "mm", ruido o eco de la línea.
@@ -139,7 +188,24 @@ export class CallSession {
     this.after = undefined;
     if (this.current || this.pendingSpeech > 0) this.interruptNext = true;
     this.current?.abort();
-    this.enqueue(() => this.respond(said));
+    this.heard.push(said);
+    this.scheduleReply();
+  }
+
+  /** Contesta cuando el cliente lleva replyDelayMs sin decir nada (cada palabra reinicia la espera). */
+  private scheduleReply(): void {
+    clearTimeout(this.replyTimer);
+    const base = this.deps.replyDelayMs ?? 0;
+    // Si se quedó a media frase ("Can I get,", "with", "uh"), está pensando: se le da el doble.
+    const ms = base && looksUnfinished(this.heard.join(' ')) ? base * 2 : base;
+    const fire = () => {
+      const text = this.heard.join(' ').replace(/\s+/g, ' ').trim();
+      this.heard = [];
+      if (text && !this.ended && !this.transferring)
+        this.enqueue(() => this.respond(text));
+    };
+    if (ms > 0) this.replyTimer = setTimeout(fire, ms);
+    else fire();
   }
 
   /** call.speak.ended */
@@ -193,6 +259,7 @@ export class CallSession {
   dispose(): void {
     this.ended = true;
     clearTimeout(this.silenceTimer);
+    clearTimeout(this.replyTimer);
     clearTimeout(this.afterTimer);
     this.current?.abort();
   }
@@ -276,6 +343,7 @@ export class CallSession {
       model: this.deps.stt.model,
       utteranceEndMs: this.deps.stt.utteranceEndMs,
       interimResults: true,
+      keyterms: await this.deps.stt.keyterms?.().catch(() => []),
       language: this.deps.voice[this.language].sttLanguage,
     });
   }

@@ -13,6 +13,8 @@ export interface TranscriptionOptions {
   utteranceEndMs?: number;
   /** Manda también resultados parciales (para cortar la voz en cuanto el cliente habla). */
   interimResults?: boolean;
+  /** Palabras que el reconocimiento debe favorecer (Deepgram nova-3/flux, máx. 100). */
+  keyterms?: string[];
 }
 
 export interface TransferOptions {

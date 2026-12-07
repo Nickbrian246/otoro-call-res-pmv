@@ -40,6 +40,13 @@ export class AiService {
     return `${spokenRestaurantName(this.brand, location.name)}. What can I get you?`;
   }
 
+  /** Nombres del menú para que el reconocimiento de voz los entienda mejor ("Sesame Chicken"). */
+  async menuKeyterms(locationId: number): Promise<string[]> {
+    const items = await this.menu.getActiveItems(locationId);
+    const names = items.map((i) => i.displayName.replace(/\s+/g, ' ').trim());
+    return [...new Set(names)].filter((n) => n.length <= 50).slice(0, 100);
+  }
+
   async startConversation(
     call: Omit<CallContext, 'locationId'>,
     location: Location,

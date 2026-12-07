@@ -35,6 +35,8 @@ export interface AppConfig {
   callSilenceMs: number;
   /** Pausa tras "Got it." antes de "Anything else?" (CALL_PAUSE_MS). */
   callPauseMs: number;
+  /** Silencio (ms) que se espera, juntando lo dicho, antes de contestar (CALL_REPLY_DELAY_MS). */
+  callReplyDelayMs: number;
   db: {
     host: string;
     port: number;
@@ -68,7 +70,7 @@ export default (): AppConfig => {
       /** Silencio (ms) que da por terminada una frase del cliente. Menos = responde antes. */
       sttUtteranceEndMs: Math.min(
         5000,
-        Math.max(300, Number(env.TELNYX_STT_UTTERANCE_END_MS) || 3000),
+        Math.max(300, Number(env.TELNYX_STT_UTTERANCE_END_MS) || 1000),
       ),
     },
     voice: {
@@ -92,6 +94,10 @@ export default (): AppConfig => {
     restaurantBrand: env.RESTAURANT_BRAND ?? 'Otoro Hibachi',
     callSilenceMs: Math.max(0, Number(env.CALL_SILENCE_MS ?? 10_000) || 0),
     callPauseMs: Math.max(0, Number(env.CALL_PAUSE_MS ?? 3_000) || 0),
+    callReplyDelayMs: Math.max(
+      0,
+      Number(env.CALL_REPLY_DELAY_MS ?? 1_500) || 0,
+    ),
     db: {
       host: env.DB_HOST || 'localhost',
       port: Number(env.DB_PORT ?? 5433),

@@ -157,7 +157,9 @@ export class CallSessionsService implements OnApplicationShutdown {
         engine: this.config.getOrThrow<string>('telnyx.sttEngine'),
         model: this.config.get<string>('telnyx.sttModel') ?? '',
         utteranceEndMs: this.config.get<number>('telnyx.sttUtteranceEndMs'),
+        keyterms: () => this.ai.menuKeyterms(location.id),
       },
+      replyDelayMs: this.config.get<number>('callReplyDelayMs') ?? 1_500,
       silenceMs: this.config.get<number>('callSilenceMs') ?? 10_000,
       pauseMs: this.config.get<number>('callPauseMs') ?? 3_000,
       transferTarget: async () =>

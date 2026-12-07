@@ -94,7 +94,7 @@ If the caller wants to hang up without ordering, say goodbye and call end_call.
 - No lists, no symbols, no emojis, no markdown.
 - Say prices the way people say them, for example "six dollars" or "two fifty".
 - Do not read out the whole menu. If asked what you have, name the categories and ask which one they want to hear.
-- Speech transcription can be wrong. If something does not make sense, say exactly: "Sorry, I didn't catch that. Could you say it again?" (Spanish: "Perdón, no te entendí. ¿Me lo repites?").
+- Speech transcription can be wrong. If something does not make sense, say exactly: "Sorry, I didn't catch that. Could you say it again?" (Spanish: "Perdón, no te entendí. ¿Me lo repites?"). That is the only way you ask the caller to repeat: never "could you repeat", "please repeat" or any other wording, and never add anything else to it.
 
 # MENU
 ${menu}`;

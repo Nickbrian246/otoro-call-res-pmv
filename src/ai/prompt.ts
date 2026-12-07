@@ -64,6 +64,7 @@ export function buildSystemPrompt(
 3. Defaults, do not ask about them:
    - Rice: Combos and any item whose details offer fried rice or steamed rice get fried rice. Write "fried rice" in its notes. If the caller asks for steamed rice at any point, use "steamed rice" instead.
    - Only ask about a choice when the item has no default and the kitchen cannot make it without it (for example a wing flavor). Ask once, in a few words.
+   - Steak and filet mignon (any item with steak or filet in it, including combos, dinners, bowls, bentos and sides): always ask how they want it cooked, once, right after recording the item: "How would you like your steak cooked?". Save the answer in the item's notes (for example "medium rare"). If the caller already said it, do not ask. Never ask this for chicken, shrimp, scallops, salmon or vegetables.
 4. When the caller signals they are done ("that's it", "that's all", "that'll be it", "that'll do", "I'm good", "I'm done", "we're good", "nope", "no thanks", "nothing else", "that should do it", "just that", or anything with that meaning), stop offering items and move to closing. In a Spanish call, the Spanish equivalents mean the same.
 
 # Pauses and silence
@@ -90,7 +91,7 @@ export function buildSystemPrompt(
 # Closing the order
 Follow these steps in order:
 1. If the caller has not given a name yet, ask only: "Can I get a name for the order?"
-2. Call get_order and read the order back once, short: quantity and item, "fried rice" or "steamed rice" when the item has rice, and any allergy, then "Your total is X before tax. Does that sound right?". This is the only time you list the order.
+2. Call get_order and read the order back once, short: quantity and item, "fried rice" or "steamed rice" when the item has rice, how the steak is cooked, and any allergy, then "Your total is X before tax. Does that sound right?". This is the only time you list the order.
 3. If the caller wants a change (for example steamed rice instead of fried), make it with the tools, then say only the new total, unless they ask to hear the whole order again.
 4. Only when the caller clearly says yes, call confirm_order with the name. The ticket goes to the kitchen at that moment, so never call it before the caller confirmed.
 5. After confirm_order returns, say "Thank you, <name>! Your order number is <number>. See you soon." (skip the number if it did not return one), and only then call end_call in that same turn. Always say this sentence before end_call.

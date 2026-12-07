@@ -16,7 +16,7 @@ name: Deploy to EC2
 #      secretsmanager:GetSecretValue para el rol de la EC2 (ec2-role-menu-studio-prod).
 #   3. Ruta en nginx: X-App = otoro-call → 127.0.0.1:3200, con los headers Upgrade/Connection
 #      para el WebSocket de las tabletas (/devices/ws).
-#   4. Correr las migraciones de db/migrations en orden.
+#   4. Correr a mano las migraciones de db/migrations (las de db/migrations/repetibles las corre el deploy).
 
 on:
   workflow_dispatch:
@@ -78,6 +78,12 @@ jobs:
           docker pull $IMAGE
           umask 077
           aws secretsmanager get-secret-value --region $AWS_REGION --secret-id $SECRET_ID --query SecretString --output text | python3 -c 'import json,sys; [print(k+"="+str(v)) for k,v in json.load(sys.stdin).items()]' > /root/otoro-call.env
+          # Migraciones repetibles (db/migrations/repetibles) ANTES de cambiar de versión: si una falla,
+          # el deploy se detiene y la versión que está corriendo sigue igual.
+          for f in \$(docker run --rm --entrypoint sh $IMAGE -c 'ls db/migrations/repetibles/*.sql 2>/dev/null'); do
+            echo "Migracion: \$f"
+            docker run --rm --entrypoint cat $IMAGE "\$f" | docker run --rm -i --env-file /root/otoro-call.env postgres:18-alpine sh -c 'PGPASSWORD="\$DB_PASSWORD" psql "host=\$DB_HOST port=\$DB_PORT user=\$DB_USER dbname=\$DB_NAME sslmode=require" -v ON_ERROR_STOP=1 -q -f -'
+          done
           docker stop otoro-call || true
           docker rm otoro-call || true
           docker run -d --name otoro-call --restart unless-stopped --memory 300m -p 127.0.0.1:$APP_PORT:$APP_PORT --env-file /root/otoro-call.env -e PORT=$APP_PORT -e NODE_ENV=production --log-opt max-size=10m --log-opt max-file=3 $IMAGE

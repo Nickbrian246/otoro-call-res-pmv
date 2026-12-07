@@ -40,7 +40,7 @@ Cada sucursal tiene su menú, sus números de Telnyx, sus gerentes, sus pedidos,
 
 - `header` / `footer`: hasta 4 renglones de 48 caracteres, centrados (dirección, teléfono, "Thank you!"…).
 - `width`: 24–64 caracteres; `null` = `PRINT_TICKET_WIDTH` del servidor.
-- Se aplica a los tickets nuevos y a las reimpresiones. Requiere la migración `db/migrations/20261207_ticket_por_sucursal.sql`.
+- Se aplica a los tickets nuevos y a las reimpresiones. La columna la crea el deploy (`db/migrations/repetibles/20261207_ticket_por_sucursal.sql`).
 
 ## Menú y precios — `/admin/menu`
 

@@ -1,0 +1,107 @@
+name: Deploy to EC2
+
+# Despliega otoro-call en la EC2 compartida de Norte de Virginia (menu-studio-prod),
+# igual que staff-manager:
+#   CloudFront E1HPLC25M35VQO (https://d13xgh37041hty.cloudfront.net) agrega el header X-App: otoro-call,
+#   nginx (en la instancia, /opt/edge) enruta ese header a 127.0.0.1:3200,
+#   la app solo escucha en 127.0.0.1:3200.
+#
+# Por ahora SOLO se lanza a mano (Actions → Deploy to EC2 → Run workflow).
+# Cuando ya esté en producción se puede agregar "push: branches: [main]".
+#
+# Antes del primer despliegue:
+#   1. Rol IAM github-actions-otoro-call (OIDC, como github-actions-staff-manager) con push a ECR otoro-call
+#      y ssm:SendCommand sobre la instancia.
+#   2. Secreto otoro-call/prod en Secrets Manager (JSON con las variables de docs/variables) y permiso
+#      secretsmanager:GetSecretValue para el rol de la EC2 (ec2-role-menu-studio-prod).
+#   3. Ruta en nginx: X-App = otoro-call → 127.0.0.1:3200, con los headers Upgrade/Connection
+#      para el WebSocket de las tabletas (/devices/ws).
+#   4. Correr las migraciones de db/migrations en orden.
+
+on:
+  workflow_dispatch:
+
+# Un despliegue a la vez
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+# OIDC: GitHub obtiene credenciales temporales de AWS (sin access keys)
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  AWS_ROLE_ARN: arn:aws:iam::041525319995:role/github-actions-otoro-call
+  ECR_REPOSITORY: otoro-call
+  INSTANCE_ID: i-07507c87df94ee746
+  SECRET_ID: otoro-call/prod
+  APP_PORT: "3200"
+  IMAGE_TAG: ${{ github.sha }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout código
+        uses: actions/checkout@v7
+
+      - name: Configurar credenciales AWS (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login a Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build y push de imagen Docker
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: |
+          docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG .
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+          echo "IMAGE=$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" >> $GITHUB_ENV
+          echo "ECR_REGISTRY=$ECR_REGISTRY" >> $GITHUB_ENV
+
+      - name: Desplegar en EC2 vía SSM
+        run: |
+          # Las variables salen del secreto (JSON) a un archivo temporal que solo lee root
+          # y se borra al terminar (trap), salga bien o mal.
+          COMMAND_ID=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name "AWS-RunShellScript" \
+            --comment "otoro-call ${IMAGE_TAG::12}" \
+            --parameters commands="[
+              'set -e',
+              'trap "rm -f /root/otoro-call.env" EXIT',
+              'aws ecr get-login-password --region $AWS_REGION | docker login --username AWS --password-stdin $ECR_REGISTRY',
+              'docker pull $IMAGE',
+              'umask 077; aws secretsmanager get-secret-value --region $AWS_REGION --secret-id $SECRET_ID --query SecretString --output text | python3 -c \"import json,sys; [print(k+chr(61)+str(v)) for k,v in json.load(sys.stdin).items()]\" > /root/otoro-call.env',
+              'docker stop otoro-call || true',
+              'docker rm otoro-call || true',
+              'docker run -d --name otoro-call --restart unless-stopped --memory 300m -p 127.0.0.1:$APP_PORT:$APP_PORT --env-file /root/otoro-call.env -e PORT=$APP_PORT -e NODE_ENV=production --log-opt max-size=10m --log-opt max-file=3 $IMAGE',
+              'for i in \$(seq 1 45); do curl -fsS -o /dev/null http://127.0.0.1:$APP_PORT/health && echo OK && docker image prune -f >/dev/null && exit 0; sleep 2; done; docker logs --tail 80 otoro-call; exit 1'
+            ]" \
+            --region $AWS_REGION \
+            --query "Command.CommandId" --output text)
+
+          echo "Comando SSM: $COMMAND_ID"
+
+          # Espera a que la EC2 termine; si algún comando falla, el job falla también
+          aws ssm wait command-executed \
+            --command-id "$COMMAND_ID" \
+            --instance-id "$INSTANCE_ID" \
+            --region $AWS_REGION || true
+
+          aws ssm get-command-invocation \
+            --command-id "$COMMAND_ID" \
+            --instance-id "$INSTANCE_ID" \
+            --region $AWS_REGION \
+            --query "{Estado:Status,Salida:StandardOutputContent,Errores:StandardErrorContent}" \
+            --output yaml > ssm-result.yml
+          cat ssm-result.yml
+          grep -q "Estado: Success" ssm-result.yml

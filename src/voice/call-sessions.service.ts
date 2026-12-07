@@ -163,7 +163,7 @@ export class CallSessionsService implements OnApplicationShutdown {
           ? { keyterms: () => this.ai.menuKeyterms(location.id) }
           : {}),
       },
-      replyDelayMs: this.config.get<number>('callReplyDelayMs') ?? 2_000,
+      replyDelayMs: this.config.get<number>('callReplyDelayMs') ?? 1_500,
       silenceMs: this.config.get<number>('callSilenceMs') ?? 10_000,
       pauseMs: this.config.get<number>('callPauseMs') ?? 3_000,
       transferTarget: async () =>

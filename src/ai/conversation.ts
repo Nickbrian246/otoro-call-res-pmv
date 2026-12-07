@@ -28,6 +28,18 @@ const TRANSFER_NOTICE: Record<CallLanguage, string> = {
   es: 'Un momento, por favor. Le comunico con un gerente.',
 };
 
+/** Despedida tras confirmar, con nombre y número de pedido (si la IA colgó sin decirla). */
+function confirmedFarewell(
+  language: CallLanguage,
+  name: string,
+  orderNumber?: number,
+): string {
+  if (language === 'es') {
+    return `¡Gracias${name ? `, ${name}` : ''}!${orderNumber ? ` Su número de pedido es ${orderNumber}.` : ''} ¡Lo esperamos!`;
+  }
+  return `Thank you${name ? `, ${name}` : ''}!${orderNumber ? ` Your order number is ${orderNumber}.` : ''} See you soon!`;
+}
+
 const text = (value: unknown): string =>
   typeof value === 'string' ? value : '';
 
@@ -64,6 +76,9 @@ export class Conversation {
   private history: ChatCompletionMessageParam[] = [];
   private userTurns = 0;
   private confirmed = false;
+  /** Número y nombre del pedido confirmado (para la despedida si la IA no la dice). */
+  private orderNumber?: number;
+  private orderName = '';
   /** true si la orden se leyó (get_order) después de su último cambio. */
   private reviewed = false;
   language: CallLanguage = 'en';
@@ -197,7 +212,11 @@ export class Conversation {
     }
 
     if ((endCall || transfer) && !spoken.trim()) {
-      spoken = (transfer ? TRANSFER_NOTICE : FAREWELL)[this.language];
+      spoken = transfer
+        ? TRANSFER_NOTICE[this.language]
+        : this.confirmed
+          ? confirmedFarewell(this.language, this.orderName, this.orderNumber)
+          : FAREWELL[this.language];
       onToken(spoken);
       this.history.push({ role: 'assistant', content: spoken });
     }
@@ -306,6 +325,8 @@ export class Conversation {
       confirmedAt: new Date().toISOString(),
     })) as { id?: number } | undefined;
     this.confirmed = true;
+    this.orderNumber = saved?.id;
+    this.orderName = customerName.slice(0, 100);
     return {
       ok: true,
       total: snapshot.total,

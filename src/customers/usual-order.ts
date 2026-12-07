@@ -69,7 +69,7 @@ export function callerContext(profile: CallerProfile | null): string | null {
   }
   if (profile.name) {
     parts.push(
-      `The caller has ordered before under the name "${profile.name}". Greet them by name in your first reply and confirm the name for this order instead of asking for it again.`,
+      `The caller has ordered before under the name "${profile.name}". Do not greet them again or add small talk. At closing, instead of asking for a name, ask "Is this under ${profile.name}?" and use the name they confirm.`,
     );
   }
   if (profile.list === 'whitelist') {
@@ -85,7 +85,7 @@ export function callerContext(profile: CallerProfile | null): string | null {
       )
       .join('; ');
     parts.push(
-      `They often order the same thing (${profile.usual.times} times): ${items}. Early in the call, offer it in one short sentence ("Would you like your usual?"). If they say yes, add those items with set_order_item, then continue as usual.`,
+      `They often order the same thing (${profile.usual.times} times): ${items}. Only if the caller asks for "the usual" or "same as last time", add those items with set_order_item and say "Got it." Do not offer it yourself.`,
     );
   }
   return parts.length ? `# Caller\n${parts.join('\n')}` : null;

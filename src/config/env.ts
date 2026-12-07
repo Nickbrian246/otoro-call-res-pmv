@@ -34,6 +34,8 @@ export interface AppConfig {
     user: string;
     password: string;
     name: string;
+    /** Conexión cifrada (RDS la exige). */
+    ssl: boolean;
   };
 }
 
@@ -81,6 +83,7 @@ export default (): AppConfig => {
       user: env.DB_USER || 'otoro',
       password: env.DB_PASSWORD || 'otoro',
       name: env.DB_NAME || 'otoro',
+      ssl: env.DB_SSL === 'true',
     },
   };
 };

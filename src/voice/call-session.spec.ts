@@ -200,7 +200,7 @@ describe('CallSession', () => {
     expect(calls.at(-1)?.[3]).toMatchObject({ stop: 'all' });
   });
 
-  it('un parcial de 2+ palabras mientras habla marca el corte; uno de 1 palabra no', async () => {
+  it('un parcial de 3+ palabras mientras habla marca el corte; uno de 1 palabra no', async () => {
     const { session, calls } = setup([
       { tokens: ['We have sushi, bowls and combos. '] },
       { tokens: ['Sure.'] },
@@ -210,7 +210,7 @@ describe('CallSession', () => {
     session.onTranscript('what do you have', true);
     await session.idle();
     session.onTranscript('mm', false); // ruido: no corta
-    session.onTranscript('can I get', false); // empezó a hablar: corta
+    session.onTranscript('can I get', false); // empezó a hablar (3 palabras): corta
     session.onTranscript('can I get sushi', true);
     await session.idle();
     expect(calls.at(-1)?.[3]).toMatchObject({ stop: 'all' });

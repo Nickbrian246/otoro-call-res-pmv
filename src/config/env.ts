@@ -64,7 +64,7 @@ export default (): AppConfig => {
       /** Silencio (ms) que da por terminada una frase del cliente. Menos = responde antes. */
       sttUtteranceEndMs: Math.min(
         5000,
-        Math.max(300, Number(env.TELNYX_STT_UTTERANCE_END_MS) || 700),
+        Math.max(300, Number(env.TELNYX_STT_UTTERANCE_END_MS) || 2000),
       ),
     },
     voice: {

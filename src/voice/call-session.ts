@@ -107,9 +107,9 @@ export class CallSession {
     if (!isFinal) {
       // Parcial: el cliente empezó a hablar mientras la IA contesta. Se deja de generar y de encolar
       // frases ya; la respuesta nueva (con la frase final) corta lo que se esté diciendo.
-      // Dos palabras o más, para no cortar por un "mm" o ruido.
+      // Tres palabras o más, para no cortar por un "mm", ruido o eco de la línea.
       if (
-        said.split(/\s+/).length >= 2 &&
+        said.split(/\s+/).length >= 3 &&
         (this.current || this.pendingSpeech > 0)
       ) {
         this.interruptNext = true;

@@ -9,6 +9,10 @@ export interface TranscriptionOptions {
   engine: string;
   model: string;
   language: string;
+  /** Silencio (ms) que cierra una frase del cliente (Deepgram). */
+  utteranceEndMs?: number;
+  /** Manda también resultados parciales (para cortar la voz en cuanto el cliente habla). */
+  interimResults?: boolean;
 }
 
 export interface TransferOptions {

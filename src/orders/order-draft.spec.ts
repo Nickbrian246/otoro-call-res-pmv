@@ -1,5 +1,5 @@
 import { MenuItem } from '../menu/menu.entities';
-import { OrderDraft } from './order-draft';
+import { OrderDraft, ticketName } from './order-draft';
 
 const menu = [
   { id: 1, displayName: 'California Roll', price: 145 },
@@ -38,5 +38,22 @@ describe('OrderDraft', () => {
     draft.removeItem(1);
     expect(draft.isEmpty).toBe(true);
     expect(() => draft.removeItem(1)).toThrow(/not in the order/);
+  });
+});
+
+describe('ticketName', () => {
+  it('agrega "Combo" a los combos, y solo a ellos', () => {
+    expect(
+      ticketName({ displayName: 'Chicken & Shrimp', categoryName: 'combos' }),
+    ).toBe('Chicken & Shrimp Combo');
+    expect(
+      ticketName({ displayName: 'Steak Combo', categoryName: 'combos' }),
+    ).toBe('Steak Combo');
+    expect(
+      ticketName({
+        displayName: 'Chicken & Shrimp Dinner',
+        categoryName: 'dinners',
+      }),
+    ).toBe('Chicken & Shrimp Dinner');
   });
 });

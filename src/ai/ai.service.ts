@@ -33,7 +33,7 @@ export class AiService {
 
   /** Saludo inicial de la sucursal. Se dice al contestar la llamada y se siembra en el historial. */
   greeting(location: Pick<Location, 'name'>): string {
-    return `${location.name}, what can I get you?`;
+    return `Thanks for calling ${location.name}! What can I get you today?`;
   }
 
   async startConversation(

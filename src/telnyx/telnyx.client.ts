@@ -51,6 +51,15 @@ export class TelnyxClient implements CallCommands {
         transcription_engine: options.engine,
         language: options.language,
         ...(options.model ? { transcription_model: options.model } : {}),
+        // Solo Deepgram acepta estos campos (los demás motores rechazan campos desconocidos).
+        ...(options.engine === 'Deepgram'
+          ? {
+              interim_results: options.interimResults ?? false,
+              ...(options.utteranceEndMs && !options.model.includes('flux')
+                ? { utterance_end_ms: options.utteranceEndMs }
+                : {}),
+            }
+          : {}),
       },
       transcription_tracks: 'inbound',
     });

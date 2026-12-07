@@ -20,6 +20,7 @@ export interface AppConfig {
     validateSignature: boolean;
     sttEngine: string;
     sttModel: string;
+    sttUtteranceEndMs: number;
   };
   voice: { en: VoiceLanguageConfig; es: VoiceLanguageConfig };
   /** Llave de Staff Manager para /admin/*, /managers, /orders y /customers (de servidor a servidor). */
@@ -58,6 +59,11 @@ export default (): AppConfig => {
       validateSignature: env.TELNYX_VALIDATE_SIGNATURE === 'true',
       sttEngine: env.TELNYX_STT_ENGINE || 'Deepgram',
       sttModel: env.TELNYX_STT_MODEL ?? 'deepgram/nova-3',
+      /** Silencio (ms) que da por terminada una frase del cliente. Menos = responde antes. */
+      sttUtteranceEndMs: Math.min(
+        5000,
+        Math.max(300, Number(env.TELNYX_STT_UTTERANCE_END_MS) || 700),
+      ),
     },
     voice: {
       en: {

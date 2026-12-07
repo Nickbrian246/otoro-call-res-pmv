@@ -60,7 +60,11 @@ function setup(script: Step[], transferTarget: string | null = '+12055550100') {
       startConversation: () => Promise.resolve(conversation),
       greeting: 'Otoro, what can I get you?',
       voice: { en: voice('en'), es: voice('es') },
-      stt: { engine: 'Deepgram', model: 'deepgram/nova-3' },
+      stt: {
+        engine: 'Deepgram',
+        model: 'deepgram/nova-3',
+        utteranceEndMs: 700,
+      },
       transferTarget: () => Promise.resolve(transferTarget),
       log: () => undefined,
       error: () => undefined,
@@ -83,7 +87,13 @@ describe('CallSession', () => {
     expect(calls[1]).toEqual([
       'startTranscription',
       'v3:abc',
-      { engine: 'Deepgram', model: 'deepgram/nova-3', language: 'en' },
+      {
+        engine: 'Deepgram',
+        model: 'deepgram/nova-3',
+        language: 'en',
+        utteranceEndMs: 700,
+        interimResults: true,
+      },
     ]);
 
     session.onTranscript('uh', false); // resultado parcial: se ignora
@@ -123,7 +133,13 @@ describe('CallSession', () => {
       ['stopTranscription', undefined],
       [
         'startTranscription',
-        { engine: 'Deepgram', model: 'deepgram/nova-3', language: 'es' },
+        {
+          engine: 'Deepgram',
+          model: 'deepgram/nova-3',
+          language: 'es',
+          utteranceEndMs: 700,
+          interimResults: true,
+        },
       ],
       ['speak', 'Claro, ¿qué le gustaría?'],
     ]);
@@ -180,6 +196,22 @@ describe('CallSession', () => {
     session.onTranscript('what do you have', true);
     await session.idle();
     session.onTranscript('sushi', true); // la respuesta anterior sigue sonando
+    await session.idle();
+    expect(calls.at(-1)?.[3]).toMatchObject({ stop: 'all' });
+  });
+
+  it('un parcial de 2+ palabras mientras habla marca el corte; uno de 1 palabra no', async () => {
+    const { session, calls } = setup([
+      { tokens: ['We have sushi, bowls and combos. '] },
+      { tokens: ['Sure.'] },
+    ]);
+    session.onAnswered();
+    await session.idle();
+    session.onTranscript('what do you have', true);
+    await session.idle();
+    session.onTranscript('mm', false); // ruido: no corta
+    session.onTranscript('can I get', false); // empezó a hablar: corta
+    session.onTranscript('can I get sushi', true);
     await session.idle();
     expect(calls.at(-1)?.[3]).toMatchObject({ stop: 'all' });
   });

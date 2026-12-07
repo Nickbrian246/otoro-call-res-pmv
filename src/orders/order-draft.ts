@@ -1,5 +1,19 @@
 import { MenuItem } from '../menu/menu.entities';
 
+/**
+ * Nombre del platillo en el pedido y el ticket. Los combos se llaman igual que otros platillos
+ * ("Chicken & Shrimp" es combo, "Chicken & Shrimp Dinner" es cena): en cocina se agrega "Combo".
+ */
+export function ticketName(
+  item: Pick<MenuItem, 'displayName' | 'categoryName'>,
+): string {
+  const name = item.displayName.trim();
+  if (item.categoryName === 'combos' && !/\bcombo\b/i.test(name)) {
+    return `${name} Combo`;
+  }
+  return name;
+}
+
 export const MAX_QUANTITY_PER_ITEM = 20;
 
 export interface OrderLine {
@@ -46,7 +60,7 @@ export class OrderDraft {
     }
     const line: OrderLine = {
       itemId,
-      name: item.displayName,
+      name: ticketName(item),
       unitPrice: item.price,
       quantity,
       notes: notes.slice(0, 200),

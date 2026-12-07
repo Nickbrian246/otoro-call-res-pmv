@@ -37,7 +37,7 @@ export interface CallSessionDeps {
   ) => Promise<ConversationLike>;
   greeting: string;
   voice: Record<CallLanguage, VoiceLanguageConfig>;
-  stt: { engine: string; model: string };
+  stt: { engine: string; model: string; utteranceEndMs?: number };
   /** Teléfono del gerente al que se transfiere, o null si no hay ninguno activo. */
   transferTarget: () => Promise<string | null>;
   log: (message: string) => void;
@@ -103,7 +103,20 @@ export class CallSession {
   /** call.transcription: el cliente terminó de decir algo. */
   onTranscript(text: string, isFinal: boolean): void {
     const said = text.trim();
-    if (!isFinal || !said || this.ended || this.transferring) return;
+    if (!said || this.ended || this.transferring) return;
+    if (!isFinal) {
+      // Parcial: el cliente empezó a hablar mientras la IA contesta. Se deja de generar y de encolar
+      // frases ya; la respuesta nueva (con la frase final) corta lo que se esté diciendo.
+      // Dos palabras o más, para no cortar por un "mm" o ruido.
+      if (
+        said.split(/\s+/).length >= 2 &&
+        (this.current || this.pendingSpeech > 0)
+      ) {
+        this.interruptNext = true;
+        this.current?.abort();
+      }
+      return;
+    }
     // Si el cliente habla mientras la IA responde o cuelga, se cancela eso y se le atiende.
     clearTimeout(this.afterTimer);
     this.after = undefined;
@@ -219,6 +232,8 @@ export class CallSession {
     await this.deps.commands.startTranscription(this.id, {
       engine: this.deps.stt.engine,
       model: this.deps.stt.model,
+      utteranceEndMs: this.deps.stt.utteranceEndMs,
+      interimResults: true,
       language: this.deps.voice[this.language].sttLanguage,
     });
   }

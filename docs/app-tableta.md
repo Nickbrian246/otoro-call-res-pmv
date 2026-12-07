@@ -56,6 +56,12 @@ Flutter es buena elección, no hay que cambiar de lenguaje:
    - Solo **un** dispositivo por sucursal debería imprimir. Si hay dos tabletas, en la otra se apaga la impresión automática.
 5. **Ajustes**: nombre de la tableta, URL del servidor y **Cerrar sesión** (`POST /devices/logout` y borra el token).
 
+## La impresora que hay hoy
+
+- **Epson TM-U220B** en la cocina, etiquetada "Network Printer 1", con IP **192.168.213.201** en la red local, puerto **9100**. Es de **impacto** (matriz de puntos, papel de 76 mm, unas 40–42 columnas): ESC/POS solo en texto, sin imágenes, logos ni QR. Usa el modo de red (socket TCP a IP:9100), no Bluetooth.
+- La IP se configura **por sucursal** en la app (pantalla Impresora), no en el código.
+- En el servidor, la sucursal debe tener `PRINT_TICKET_WIDTH=42` (o 40 si se corta).
+
 ## Tiempo real e impresión
 
 ```

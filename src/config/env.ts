@@ -29,6 +29,8 @@ export interface AppConfig {
   printTicketWidth: number;
   /** Nombre de la primera sucursal, solo cuando la base está vacía. Luego cada sucursal tiene su nombre. */
   restaurantName: string;
+  /** Marca que la IA dice antes de la sucursal (RESTAURANT_BRAND). */
+  restaurantBrand: string;
   db: {
     host: string;
     port: number;
@@ -83,6 +85,7 @@ export default (): AppConfig => {
       Math.max(24, Number(env.PRINT_TICKET_WIDTH) || 32),
     ),
     restaurantName: env.RESTAURANT_NAME || 'Otoro Hibachi Leeds',
+    restaurantBrand: env.RESTAURANT_BRAND ?? 'Otoro Hibachi',
     db: {
       host: env.DB_HOST || 'localhost',
       port: Number(env.DB_PORT ?? 5433),

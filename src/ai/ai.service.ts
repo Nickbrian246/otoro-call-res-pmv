@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
 import { formatMenuForPrompt, MenuService } from '../menu/menu.service';
+import { spokenRestaurantName } from './restaurant-name';
 import { OrderDraft } from '../orders/order-draft';
 import { CustomersService } from '../customers/customers.service';
 import { OrdersService } from '../orders/orders.service';
@@ -14,6 +15,8 @@ export class AiService {
   private readonly logger = new Logger(AiService.name);
   private readonly openai: OpenAI;
   private readonly model: string;
+  /** Marca que va antes del nombre de la sucursal: "Otoro Hibachi, Hoover". */
+  private readonly brand: string;
 
   constructor(
     config: ConfigService,
@@ -29,11 +32,12 @@ export class AiService {
     }
     this.openai = new OpenAI({ apiKey: apiKey || 'missing', maxRetries: 1 });
     this.model = config.getOrThrow<string>('openai.model');
+    this.brand = config.get<string>('restaurantBrand') ?? 'Otoro Hibachi';
   }
 
   /** Saludo inicial de la sucursal. Se dice al contestar la llamada y se siembra en el historial. */
   greeting(location: Pick<Location, 'name'>): string {
-    return `Thanks for calling ${location.name}! What can I get you today?`;
+    return `Thanks for calling ${spokenRestaurantName(this.brand, location.name)}! What can I get you today?`;
   }
 
   async startConversation(
@@ -56,7 +60,10 @@ export class AiService {
     return new Conversation(
       this.openai,
       this.model,
-      buildSystemPrompt(location.name, formatMenuForPrompt(items)),
+      buildSystemPrompt(
+        spokenRestaurantName(this.brand, location.name),
+        formatMenuForPrompt(items),
+      ),
       new OrderDraft(items),
       this.orders,
       { ...call, caller, locationId: location.id },

@@ -69,23 +69,29 @@ jobs:
 
       - name: Desplegar en EC2 vía SSM
         run: |
-          # Las variables salen del secreto (JSON) a un archivo temporal que solo lee root
-          # y se borra al terminar (trap), salga bien o mal.
+          # El script se arma aquí y se manda como JSON (file://) para no pelear con comillas.
+          # Las variables salen del secreto a un archivo que solo lee root y se borra al terminar (trap).
+          cat > deploy-remote.sh <<EOF
+          set -e
+          trap 'rm -f /root/otoro-call.env' EXIT
+          aws ecr get-login-password --region $AWS_REGION | docker login --username AWS --password-stdin $ECR_REGISTRY
+          docker pull $IMAGE
+          umask 077
+          aws secretsmanager get-secret-value --region $AWS_REGION --secret-id $SECRET_ID --query SecretString --output text | python3 -c 'import json,sys; [print(k+"="+str(v)) for k,v in json.load(sys.stdin).items()]' > /root/otoro-call.env
+          docker stop otoro-call || true
+          docker rm otoro-call || true
+          docker run -d --name otoro-call --restart unless-stopped --memory 300m -p 127.0.0.1:$APP_PORT:$APP_PORT --env-file /root/otoro-call.env -e PORT=$APP_PORT -e NODE_ENV=production --log-opt max-size=10m --log-opt max-file=3 $IMAGE
+          for i in \$(seq 1 45); do if curl -fsS -o /dev/null http://127.0.0.1:$APP_PORT/health; then echo OK; docker image prune -f >/dev/null; exit 0; fi; sleep 2; done
+          docker logs --tail 80 otoro-call
+          exit 1
+          EOF
+          python3 -c 'import json; print(json.dumps({"commands": open("deploy-remote.sh").read().splitlines()}))' > ssm-params.json
+
           COMMAND_ID=$(aws ssm send-command \
             --instance-ids "$INSTANCE_ID" \
             --document-name "AWS-RunShellScript" \
             --comment "otoro-call ${IMAGE_TAG::12}" \
-            --parameters commands="[
-              'set -e',
-              'trap "rm -f /root/otoro-call.env" EXIT',
-              'aws ecr get-login-password --region $AWS_REGION | docker login --username AWS --password-stdin $ECR_REGISTRY',
-              'docker pull $IMAGE',
-              'umask 077; aws secretsmanager get-secret-value --region $AWS_REGION --secret-id $SECRET_ID --query SecretString --output text | python3 -c \"import json,sys; [print(k+chr(61)+str(v)) for k,v in json.load(sys.stdin).items()]\" > /root/otoro-call.env',
-              'docker stop otoro-call || true',
-              'docker rm otoro-call || true',
-              'docker run -d --name otoro-call --restart unless-stopped --memory 300m -p 127.0.0.1:$APP_PORT:$APP_PORT --env-file /root/otoro-call.env -e PORT=$APP_PORT -e NODE_ENV=production --log-opt max-size=10m --log-opt max-file=3 $IMAGE',
-              'for i in \$(seq 1 45); do curl -fsS -o /dev/null http://127.0.0.1:$APP_PORT/health && echo OK && docker image prune -f >/dev/null && exit 0; sleep 2; done; docker logs --tail 80 otoro-call; exit 1'
-            ]" \
+            --parameters file://ssm-params.json \
             --region $AWS_REGION \
             --query "Command.CommandId" --output text)
 

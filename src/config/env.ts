@@ -96,7 +96,7 @@ export default (): AppConfig => {
     callPauseMs: Math.max(0, Number(env.CALL_PAUSE_MS ?? 3_000) || 0),
     callReplyDelayMs: Math.max(
       0,
-      Number(env.CALL_REPLY_DELAY_MS ?? 1_500) || 0,
+      Number(env.CALL_REPLY_DELAY_MS ?? 2_000) || 0,
     ),
     db: {
       host: env.DB_HOST || 'localhost',

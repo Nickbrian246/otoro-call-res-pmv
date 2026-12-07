@@ -1,3 +1,4 @@
+import { promptDetails } from './prompt-details';
 import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { readFile } from 'fs/promises';
@@ -94,7 +95,7 @@ export function formatMenuForPrompt(items: MenuItem[]): string {
         `- [id ${item.id}] ${item.displayName}: $${item.price.toFixed(2)}`,
         item.categoryTemperature,
         item.description && `ingredients: ${item.description}`,
-        item.details && `details: ${item.details}`,
+        item.details && `details: ${promptDetails(item.details)}`,
         category === 'sushi' && `sauces: ${item.extras ?? 'none'}`,
       ]
         .filter(Boolean)

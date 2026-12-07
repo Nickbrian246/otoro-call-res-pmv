@@ -126,6 +126,8 @@ export class Conversation {
                 ? [{ role: 'system' as const, content: this.callerNote }]
                 : []),
               ...this.history,
+              // Estado real de la llamada en cada turno: la IA no depende de recordar lo que agregó.
+              { role: 'system' as const, content: this.stateNote() },
             ],
             tools: ORDER_TOOLS,
             max_completion_tokens: MAX_REPLY_TOKENS,
@@ -329,6 +331,26 @@ export class Conversation {
   }
 
   /** Recorta el historial sin separar un tool_call de su resultado: siempre empieza en un mensaje del cliente. */
+  /** Pedido actual y si hay gerente, tal como los tiene el servidor (ver "Call state" en el prompt). */
+  private stateNote(): string {
+    const order = this.draft.snapshot();
+    const lines = order.lines.length
+      ? order.lines
+          .map(
+            (l) =>
+              `- ${l.quantity} x ${l.name} [id ${l.itemId}]${l.notes ? ` (notes: ${l.notes})` : ''}`,
+          )
+          .join('\n')
+      : '- (empty)';
+    return [
+      '# Call state (live, from the system)',
+      `Current order:\n${lines}`,
+      `Order total before tax: $${order.total.toFixed(2)}`,
+      `Order confirmed: ${this.confirmed ? 'yes' : 'no'}`,
+      `Manager available for transfer: ${this.call.transferAvailable ? 'yes' : 'no'}`,
+    ].join('\n');
+  }
+
   private trimHistory(): void {
     if (this.history.length <= MAX_HISTORY_MESSAGES) return;
     let start = this.history.length - MAX_HISTORY_MESSAGES;

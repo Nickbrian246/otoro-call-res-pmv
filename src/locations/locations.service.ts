@@ -9,12 +9,19 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { normalizePhone } from '../managers/phone';
 import { Location } from './location.entity';
+import {
+  parseTicketSettings,
+  TicketSettingsError,
+  type TicketSettings,
+} from '../orders/ticket-settings';
 
 export interface LocationInput {
   name?: unknown;
   phoneNumbers?: unknown;
   externalRef?: unknown;
   active?: unknown;
+  /** Configuración del ticket (ver orders/ticket-settings.ts); null = la de siempre. */
+  ticket?: unknown;
 }
 
 /** Sucursales. Si no hay ninguna, crea la primera con RESTAURANT_NAME para que todo funcione desde el inicio. */
@@ -94,6 +101,7 @@ export class LocationsService {
     if (input.externalRef !== undefined)
       loc.externalRef = parseRef(input.externalRef);
     if (input.active !== undefined) loc.active = parseBool(input.active);
+    if (input.ticket !== undefined) loc.ticket = parseTicket(input.ticket);
     return this.save(loc);
   }
 
@@ -144,6 +152,18 @@ function parseRef(v: unknown): string | null {
     throw new BadRequestException('externalRef debe ser texto.');
   }
   return String(v).trim().slice(0, 100) || null;
+}
+
+/** Valida la configuración del ticket; los errores son 400 con mensaje para el usuario. */
+export function parseTicket(v: unknown): TicketSettings | null {
+  try {
+    return parseTicketSettings(v);
+  } catch (e) {
+    if (e instanceof TicketSettingsError) {
+      throw new BadRequestException(e.message);
+    }
+    throw e;
+  }
 }
 
 function parseBool(v: unknown): boolean {

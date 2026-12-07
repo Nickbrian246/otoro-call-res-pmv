@@ -1,4 +1,8 @@
 import type { PhoneOrder } from './phone-order.entity';
+import {
+  DEFAULT_TICKET_SETTINGS,
+  type TicketSettings,
+} from './ticket-settings';
 
 /** Ancho en caracteres: 32 para papel de 58 mm, 42/48 para 80 mm. */
 export const DEFAULT_TICKET_WIDTH = 32;
@@ -39,49 +43,89 @@ function row(left: string, right: string, width: number): string[] {
   return [...lines, last.padEnd(room) + ' ' + right];
 }
 
-/** Ticket de cocina en texto plano, sin acentos raros: lo imprime cualquier impresora térmica. */
+const LABELS = {
+  en: {
+    title: 'PHONE ORDER - PICKUP',
+    reprint: '** REPRINT **',
+    order: 'Order',
+    name: 'Name',
+    phone: 'Phone',
+    time: 'Time',
+    total: 'TOTAL (before tax)',
+  },
+  es: {
+    title: 'PEDIDO POR TELEFONO - RECOGER',
+    reprint: '** REIMPRESION **',
+    order: 'Pedido',
+    name: 'Nombre',
+    phone: 'Tel',
+    time: 'Hora',
+    total: 'TOTAL (antes de impuestos)',
+  },
+} as const;
+
+/**
+ * Ticket de cocina en texto plano, sin acentos raros: lo imprime cualquier impresora térmica.
+ * `settings` es la configuración de la sucursal (encabezado, pie, qué mostrar, ancho, idioma).
+ */
 export function renderTicket(
   order: PhoneOrder,
   restaurantName: string,
-  width = DEFAULT_TICKET_WIDTH,
+  defaultWidth = DEFAULT_TICKET_WIDTH,
   reprint = false,
+  settings: TicketSettings = DEFAULT_TICKET_SETTINGS,
 ): string {
+  const width = settings.width ?? defaultWidth;
+  const t = LABELS[settings.language] ?? LABELS.en;
   const rule = '-'.repeat(width);
-  const center = (t: string) =>
-    t.length >= width
-      ? t.slice(0, width)
-      : ' '.repeat(Math.floor((width - t.length) / 2)) + t;
-  const when = order.createdAt.toLocaleString('en-US', {
-    timeZone: 'America/Chicago',
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
+  const center = (text: string) =>
+    text.length >= width
+      ? text.slice(0, width)
+      : ' '.repeat(Math.floor((width - text.length) / 2)) + text;
+  const centered = (text: string) => wrap(text, width).map(center);
+  const when = order.createdAt.toLocaleString(
+    settings.language === 'es' ? 'es-MX' : 'en-US',
+    {
+      timeZone: 'America/Chicago',
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    },
+  );
   const lines = [
-    center(restaurantName),
-    center('PHONE ORDER - PICKUP'),
-    ...(reprint ? [center('** REPRINT **')] : []),
+    ...centered(restaurantName),
+    ...settings.header.flatMap(centered),
+    center(t.title),
+    ...(reprint ? [center(t.reprint)] : []),
     rule,
-    `Order #${order.id}`,
-    `Name: ${order.customerName}`,
-    `Phone: ${order.customerPhone || '-'}`,
-    `Time: ${when}`,
+    `${t.order} #${order.id}`,
+    ...wrap(`${t.name}: ${order.customerName}`, width, '  '),
+    ...(settings.showPhone
+      ? [`${t.phone}: ${order.customerPhone || '-'}`]
+      : []),
+    `${t.time}: ${when}`,
     rule,
   ];
   for (const line of order.lines) {
+    const item = `${line.quantity} x ${line.name}`;
     lines.push(
-      ...row(`${line.quantity} x ${line.name}`, money(line.subtotal), width),
+      ...(settings.showPrices
+        ? row(item, money(line.subtotal), width)
+        : wrap(item, width, '  ')),
     );
-    if (line.notes)
+    if (line.notes && settings.showNotes)
       lines.push(...wrap(`* ${line.notes}`, width - 3).map((l) => `   ${l}`));
   }
-  lines.push(
-    rule,
-    ...row('TOTAL (before tax)', money(order.total), width),
-    rule,
-    '',
-    '',
-  );
-  return lines.map((l) => l.normalize('NFD').replace(/[̀-ͯ]/g, '')).join('\n');
+  lines.push(rule);
+  if (settings.showPrices) {
+    lines.push(...row(t.total, money(order.total), width), rule);
+  }
+  if (settings.footer.length) {
+    lines.push(...settings.footer.flatMap(centered));
+  }
+  lines.push('', '');
+  return lines
+    .map((l) => l.normalize('NFD').replace(/[\u0300-\u036f]/g, ''))
+    .join('\n');
 }

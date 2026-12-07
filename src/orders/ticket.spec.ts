@@ -1,5 +1,10 @@
 import type { PhoneOrder } from './phone-order.entity';
 import { renderTicket } from './ticket';
+import {
+  DEFAULT_TICKET_SETTINGS,
+  parseTicketSettings,
+  TicketSettingsError,
+} from './ticket-settings';
 
 const order = {
   id: 42,
@@ -44,5 +49,80 @@ describe('renderTicket', () => {
 
   it('marca las reimpresiones', () => {
     expect(renderTicket(order, 'Otoro', 42, true)).toContain('REPRINT');
+  });
+});
+
+describe('renderTicket con la configuración de la sucursal', () => {
+  const base = DEFAULT_TICKET_SETTINGS;
+
+  it('agrega encabezado y pie centrados, y respeta el ancho propio', () => {
+    const text = renderTicket(order, 'Otoro Hoover', 42, false, {
+      ...base,
+      header: ['123 Main St, Hoover AL', '(205) 555-0100'],
+      footer: ['Thank you!'],
+      width: 32,
+    });
+    const lines = text.split('\n');
+    for (const line of lines) expect(line.length).toBeLessThanOrEqual(32);
+    expect(lines[1].trim()).toBe('123 Main St, Hoover AL');
+    expect(text).toContain('Thank you!');
+    expect(lines[0].startsWith(' ')).toBe(true);
+  });
+
+  it('puede ocultar teléfono, precios y notas', () => {
+    const text = renderTicket(order, 'Otoro', 42, false, {
+      ...base,
+      showPhone: false,
+      showPrices: false,
+      showNotes: false,
+    });
+    expect(text).not.toContain('Phone:');
+    expect(text).not.toContain('$');
+    expect(text).not.toContain('yum yum');
+    expect(text).toContain('2 x Steak, Salmon & Shrimp');
+  });
+
+  it('en español', () => {
+    const text = renderTicket(order, 'Otoro', 42, true, {
+      ...base,
+      language: 'es',
+    });
+    expect(text).toContain('Pedido #42');
+    expect(text).toContain('REIMPRESION');
+    expect(text).toMatch(/TOTAL \(antes de impuestos\)\s+\$49\.00/);
+  });
+});
+
+describe('parseTicketSettings', () => {
+  it('limpia, valida y completa con los valores por defecto', () => {
+    expect(
+      parseTicketSettings({ header: 'Linea 1\n\n  Linea\t2  ', width: '40' }),
+    ).toEqual({
+      ...DEFAULT_TICKET_SETTINGS,
+      header: ['Linea 1', 'Linea 2'],
+      width: 40,
+    });
+    expect(parseTicketSettings(null)).toBeNull();
+  });
+
+  it('rechaza valores fuera de rango', () => {
+    expect(() => parseTicketSettings({ width: 10 })).toThrow(
+      TicketSettingsError,
+    );
+    expect(() =>
+      parseTicketSettings({ header: ['a', 'b', 'c', 'd', 'e'] }),
+    ).toThrow(TicketSettingsError);
+    expect(() => parseTicketSettings({ showPhone: 'yes' })).toThrow(
+      TicketSettingsError,
+    );
+    expect(() => parseTicketSettings({ language: 'fr' })).toThrow(
+      TicketSettingsError,
+    );
+  });
+
+  it('quita caracteres de control', () => {
+    expect(parseTicketSettings({ footer: ['Hola\u001b@'] })?.footer).toEqual([
+      'Hola@',
+    ]);
   });
 });

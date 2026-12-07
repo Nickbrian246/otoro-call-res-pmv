@@ -6,6 +6,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import type { TicketSettings } from '../orders/ticket-settings';
 
 /**
  * Sucursal. Cada una tiene su menú, sus números de teléfono (la llamada entra por uno de ellos y así se sabe de
@@ -36,6 +37,10 @@ export class Location {
 
   @Column({ default: true })
   active: boolean;
+
+  /** Cómo se ve su ticket de cocina (ver orders/ticket-settings.ts). null = valores por defecto. */
+  @Column({ type: 'jsonb', nullable: true })
+  ticket: TicketSettings | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;

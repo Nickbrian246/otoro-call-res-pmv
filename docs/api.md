@@ -24,10 +24,23 @@ Cada sucursal tiene su menú, sus números de Telnyx, sus gerentes, sus pedidos,
 | POST | `/admin/locations` | `{ name, phoneNumbers?: ["+1205…"], externalRef?: "<id de la sucursal en Staff Manager>", active? }` | `Location` |
 | PATCH | `/admin/locations/:id` | cualquiera de los anteriores | `Location` |
 
-`Location = { id, name, phoneNumbers: string[], externalRef: string|null, active, createdAt, updatedAt }`
+`Location = { id, name, phoneNumbers: string[], externalRef: string|null, active, ticket: TicketSettings|null, createdAt, updatedAt }`
 
 - `name` es lo que dice la IA al contestar ("Otoro Hibachi Hoover, what can I get you?") y lo que sale en el ticket.
 - Un mismo número no puede estar en dos sucursales (responde 409).
+
+### Ticket de cocina por sucursal
+
+| Método | Ruta | Body | Respuesta |
+| --- | --- | --- | --- |
+| PATCH | `/admin/locations/:id` | `{ ticket: TicketSettings \| null }` (`null` = el de siempre) | `Location` |
+| POST | `/admin/locations/:id/ticket-preview` | `{ ticket?: TicketSettings }` (sin `ticket`: la guardada) | `{ text, width }` |
+
+`TicketSettings = { header: string[], footer: string[], showPhone, showPrices, showNotes, width: number|null, language: "en"|"es" }`
+
+- `header` / `footer`: hasta 4 renglones de 48 caracteres, centrados (dirección, teléfono, "Thank you!"…).
+- `width`: 24–64 caracteres; `null` = `PRINT_TICKET_WIDTH` del servidor.
+- Se aplica a los tickets nuevos y a las reimpresiones. Requiere la migración `db/migrations/20261207_ticket_por_sucursal.sql`.
 
 ## Menú y precios — `/admin/menu`
 

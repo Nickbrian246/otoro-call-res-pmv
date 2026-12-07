@@ -14,6 +14,8 @@ import {
   PrintJobStatus,
 } from './print-job.entity';
 import { DEFAULT_TICKET_WIDTH, renderTicket } from './ticket';
+import { resolveTicketSettings, type TicketSettings } from './ticket-settings';
+import type { PhoneOrder as Order } from './phone-order.entity';
 import { LocationsService } from '../locations/locations.service';
 
 /** Cola de tickets para el teléfono/tableta que imprime (la impresora no tiene internet). */
@@ -48,11 +50,55 @@ export class PrintJobsService {
           location.name,
           this.width,
           kind === 'reprint',
+          resolveTicketSettings(location.ticket),
         ),
       }),
     );
     this.events.emit({ type: 'print.job', job });
     return job;
+  }
+
+  /**
+   * Vista previa del ticket con un pedido de ejemplo, para Staff Manager. Con `settings` usa esa configuración
+   * (lo que se está editando, aún sin guardar); sin ella, la guardada de la sucursal.
+   */
+  async preview(
+    locationId: number,
+    settings?: TicketSettings | null,
+  ): Promise<{ text: string; width: number }> {
+    const location = await this.locations.get(locationId);
+    const resolved = resolveTicketSettings(
+      settings === undefined ? location.ticket : settings,
+    );
+    const sample = {
+      id: 123,
+      customerName: 'Maria Lopez',
+      customerPhone: '+12055550123',
+      lines: [
+        {
+          itemId: 1,
+          name: 'Hibachi Chicken & Shrimp',
+          unitPrice: 19.95,
+          quantity: 2,
+          notes: 'fried rice, extra yum yum sauce',
+          subtotal: 39.9,
+        },
+        {
+          itemId: 2,
+          name: 'California Roll',
+          unitPrice: 7.5,
+          quantity: 1,
+          notes: '',
+          subtotal: 7.5,
+        },
+      ],
+      total: 47.4,
+      createdAt: new Date(),
+    } as unknown as Order;
+    return {
+      text: renderTicket(sample, location.name, this.width, false, resolved),
+      width: resolved.width ?? this.width,
+    };
   }
 
   /** Reimprimir un pedido (por ejemplo si se acabó el papel). */

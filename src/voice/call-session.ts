@@ -38,6 +38,10 @@ export interface CallSessionDeps {
   greeting: string;
   voice: Record<CallLanguage, VoiceLanguageConfig>;
   stt: { engine: string; model: string; utteranceEndMs?: number };
+  /** Silencio del cliente (ms) tras el que la IA hace una última pregunta ("Is that all?"). 0 = nunca. */
+  silenceMs?: number;
+  /** Pausa corta (ms) tras un "Got it." antes de preguntar "Anything else?". 0 = nunca. */
+  pauseMs?: number;
   /** Teléfono del gerente al que se transfiere, o null si no hay ninguno activo. */
   transferTarget: () => Promise<string | null>;
   log: (message: string) => void;
@@ -62,6 +66,11 @@ export interface TransferLegState {
  * Telnyx transcribe al cliente (call.transcription) y nosotros respondemos con comandos speak.
  * Todo el menú, la orden y la IA viven aquí; Telnyx solo pone la voz y el oído.
  */
+/** Lo que recibe la IA cuando el cliente se queda callado (ver "Silence" en ai/prompt.ts). */
+export const SILENCE_MARK = '[silence]';
+/** Lo que recibe la IA tras una pausa corta después de confirmar un platillo sin preguntar nada. */
+export const PAUSE_MARK = '[pause]';
+
 export class CallSession {
   private conversation?: ConversationLike;
   private language: CallLanguage = 'en';
@@ -76,6 +85,11 @@ export class CallSession {
   private afterTimer?: NodeJS.Timeout;
   private transferring = false;
   private ended = false;
+  private silenceTimer?: NodeJS.Timeout;
+  /** Avisos de silencio seguidos sin que el cliente hable (se dejan de mandar a los 2). */
+  private silencePrompts = 0;
+  /** La última respuesta de la IA terminó en pregunta (entonces se espera el silencio largo). */
+  private askedQuestion = true;
 
   constructor(
     readonly call: CallInfo,
@@ -104,6 +118,9 @@ export class CallSession {
   onTranscript(text: string, isFinal: boolean): void {
     const said = text.trim();
     if (!said || this.ended || this.transferring) return;
+    // El cliente está hablando: se reinicia la espera de silencio.
+    clearTimeout(this.silenceTimer);
+    this.silencePrompts = 0;
     if (!isFinal) {
       // Parcial: el cliente empezó a hablar mientras la IA contesta. Se deja de generar y de encolar
       // frases ya; la respuesta nueva (con la frase final) corta lo que se esté diciendo.
@@ -129,6 +146,28 @@ export class CallSession {
   onSpeakEnded(): void {
     this.pendingSpeech = Math.max(0, this.pendingSpeech - 1);
     if (this.pendingSpeech === 0 && this.after) this.runAfter();
+    else if (this.pendingSpeech === 0) this.armSilence();
+  }
+
+  /**
+   * Cuando la IA termina de hablar empieza a contar el silencio del cliente. Si pasa el tiempo sin
+   * que diga nada, la IA hace una pregunta corta ("Is that all?"); nunca toma el silencio como un sí.
+   */
+  private armSilence(): void {
+    clearTimeout(this.silenceTimer);
+    // Si la IA acaba de preguntar algo, se espera el silencio largo; si solo dijo "Got it.", la
+    // pausa corta para que el cliente agregue o cambie algo antes de "Anything else?".
+    const short = !this.askedQuestion;
+    const ms = short ? (this.deps.pauseMs ?? 0) : (this.deps.silenceMs ?? 0);
+    if (!ms || this.ended || this.transferring || this.after || this.current)
+      return;
+    if (this.silencePrompts >= 2) return;
+    this.silenceTimer = setTimeout(() => {
+      if (this.ended || this.transferring || this.after || this.current) return;
+      if (this.pendingSpeech > 0) return;
+      this.silencePrompts++;
+      this.enqueue(() => this.respond(short ? PAUSE_MARK : SILENCE_MARK));
+    }, ms);
   }
 
   /** call.bridged en nuestra pierna mientras transferíamos: el gerente contestó. */
@@ -153,6 +192,7 @@ export class CallSession {
   /** call.hangup en nuestra pierna. */
   dispose(): void {
     this.ended = true;
+    clearTimeout(this.silenceTimer);
     clearTimeout(this.afterTimer);
     this.current?.abort();
   }
@@ -197,6 +237,8 @@ export class CallSession {
       drain();
       await sent;
       this.deps.log(`[${this.id}] asistente: ${result.spoken}`);
+      this.askedQuestion =
+        !result.spoken.trim() || /[?¿]\s*$/.test(result.spoken.trim());
       if (result.transfer) this.scheduleAfter('transfer', result.spoken);
       else if (result.endCall) this.scheduleAfter('hangup', result.spoken);
     } catch (error) {

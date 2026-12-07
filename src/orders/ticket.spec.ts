@@ -1,5 +1,5 @@
 import type { PhoneOrder } from './phone-order.entity';
-import { renderTicket } from './ticket';
+import { isAllergyNote, renderTicket } from './ticket';
 import {
   DEFAULT_TICKET_SETTINGS,
   parseTicketSettings,
@@ -124,5 +124,30 @@ describe('parseTicketSettings', () => {
     expect(parseTicketSettings({ footer: ['Hola\u001b@'] })?.footer).toEqual([
       'Hola@',
     ]);
+  });
+});
+
+describe('alergias en el ticket', () => {
+  it('detecta notas de alergia en inglés y español', () => {
+    expect(isAllergyNote('ALLERGY: shellfish')).toBe(true);
+    expect(isAllergyNote('alergia a nueces')).toBe(true);
+    expect(isAllergyNote('steamed rice')).toBe(false);
+    expect(isAllergyNote('')).toBe(false);
+  });
+});
+
+describe('ticket con alergia', () => {
+  const withAllergy = {
+    ...order,
+    lines: [{ ...order.lines[1], notes: 'ALLERGY: shellfish' }],
+  };
+
+  it('avisa arriba y la imprime aunque las notas estén apagadas', () => {
+    const text = renderTicket(withAllergy, 'Otoro', 32, false, {
+      ...DEFAULT_TICKET_SETTINGS,
+      showNotes: false,
+    });
+    expect(text).toContain('*** ALLERGY ***');
+    expect(text).toContain('!! ALLERGY: SHELLFISH');
   });
 });

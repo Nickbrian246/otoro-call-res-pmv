@@ -14,7 +14,13 @@ type Step = {
   language?: CallLanguage;
 };
 
-function setup(script: Step[], transferTarget: string | null = '+12055550100') {
+function setup(
+  script: Step[],
+  transferTarget: string | null = '+12055550100',
+  silenceMs = 0,
+  pauseMs = 0,
+) {
+  const received: string[] = [];
   const calls: [string, ...unknown[]][] = [];
   const commands: CallCommands = {
     answer: (...args) => (calls.push(['answer', ...args]), Promise.resolve()),
@@ -35,7 +41,8 @@ function setup(script: Step[], transferTarget: string | null = '+12055550100') {
   };
   const conversation: ConversationLike = {
     language: 'en',
-    reply(_text: string, handlers: ReplyHandlers): Promise<ReplyResult> {
+    reply(text: string, handlers: ReplyHandlers): Promise<ReplyResult> {
+      received.push(text);
       const step = script.shift();
       if (!step) throw new Error('guion agotado');
       if (step.language) handlers.onLanguage(step.language);
@@ -65,6 +72,8 @@ function setup(script: Step[], transferTarget: string | null = '+12055550100') {
         model: 'deepgram/nova-3',
         utteranceEndMs: 700,
       },
+      silenceMs,
+      pauseMs,
       transferTarget: () => Promise.resolve(transferTarget),
       log: () => undefined,
       error: () => undefined,
@@ -73,7 +82,7 @@ function setup(script: Step[], transferTarget: string | null = '+12055550100') {
   const spoken = () =>
     calls.filter(([name]) => name === 'speak').map(([, , text]) => text);
   const names = () => calls.map(([name]) => name);
-  return { session, calls, spoken, names };
+  return { session, calls, spoken, names, received };
 }
 
 describe('CallSession', () => {
@@ -214,6 +223,54 @@ describe('CallSession', () => {
     session.onTranscript('can I get sushi', true);
     await session.idle();
     expect(calls.at(-1)?.[3]).toMatchObject({ stop: 'all' });
+  });
+});
+
+describe('CallSession: silencio', () => {
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  it('tras el silencio pregunta una vez; si el cliente habla, se reinicia', async () => {
+    const { session, received } = setup(
+      [{ tokens: ['Is that all for you?'] }, { tokens: ['Got it.'] }],
+      null,
+      30,
+    );
+    session.onAnswered();
+    await session.idle();
+    session.onSpeakEnded(); // terminó el saludo
+    await wait(50);
+    await session.idle();
+    expect(received).toEqual(['[silence]']);
+    session.onTranscript('one edamame', true); // habla antes de que se vuelva a cumplir
+    session.onSpeakEnded();
+    await session.idle();
+    expect(received).toEqual(['[silence]', 'one edamame']);
+  });
+
+  it('tras "Got it." espera la pausa corta y luego manda [pause]', async () => {
+    const { session, received } = setup(
+      [{ tokens: ['Got it.'] }, { tokens: ['Anything else?'] }],
+      null,
+      10_000,
+      30,
+    );
+    session.onAnswered();
+    await session.idle();
+    session.onTranscript('a chicken bowl', true);
+    await session.idle();
+    session.onSpeakEnded(); // terminó "Got it."
+    await wait(50);
+    await session.idle();
+    expect(received).toEqual(['a chicken bowl', '[pause]']);
+  });
+
+  it('con silenceMs 0 nunca pregunta', async () => {
+    const { session, received } = setup([], null, 0);
+    session.onAnswered();
+    await session.idle();
+    session.onSpeakEnded();
+    await wait(20);
+    expect(received).toEqual([]);
   });
 });
 

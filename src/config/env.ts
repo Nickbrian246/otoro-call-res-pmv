@@ -31,6 +31,10 @@ export interface AppConfig {
   restaurantName: string;
   /** Marca que la IA dice antes de la sucursal (RESTAURANT_BRAND). */
   restaurantBrand: string;
+  /** Silencio del cliente (ms) antes de la pregunta final "Is that all?" (CALL_SILENCE_MS). */
+  callSilenceMs: number;
+  /** Pausa tras "Got it." antes de "Anything else?" (CALL_PAUSE_MS). */
+  callPauseMs: number;
   db: {
     host: string;
     port: number;
@@ -64,7 +68,7 @@ export default (): AppConfig => {
       /** Silencio (ms) que da por terminada una frase del cliente. Menos = responde antes. */
       sttUtteranceEndMs: Math.min(
         5000,
-        Math.max(300, Number(env.TELNYX_STT_UTTERANCE_END_MS) || 2000),
+        Math.max(300, Number(env.TELNYX_STT_UTTERANCE_END_MS) || 3000),
       ),
     },
     voice: {
@@ -86,6 +90,8 @@ export default (): AppConfig => {
     ),
     restaurantName: env.RESTAURANT_NAME || 'Otoro Hibachi Leeds',
     restaurantBrand: env.RESTAURANT_BRAND ?? 'Otoro Hibachi',
+    callSilenceMs: Math.max(0, Number(env.CALL_SILENCE_MS ?? 10_000) || 0),
+    callPauseMs: Math.max(0, Number(env.CALL_PAUSE_MS ?? 3_000) || 0),
     db: {
       host: env.DB_HOST || 'localhost',
       port: Number(env.DB_PORT ?? 5433),

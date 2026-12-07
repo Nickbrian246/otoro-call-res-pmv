@@ -107,6 +107,9 @@ export function renderTicket(
     `${t.time}: ${when}`,
     rule,
   ];
+  // Alergias: siempre se imprimen (aunque las notas estén apagadas) y con aviso arriba.
+  const hasAllergy = order.lines.some((l) => isAllergyNote(l.notes));
+  if (hasAllergy) lines.push(center('*** ALLERGY ***'), rule);
   for (const line of order.lines) {
     const item = `${line.quantity} x ${line.name}`;
     lines.push(
@@ -114,8 +117,13 @@ export function renderTicket(
         ? row(item, money(line.subtotal), width)
         : wrap(item, width, '  ')),
     );
-    if (line.notes && settings.showNotes)
-      lines.push(...wrap(`* ${line.notes}`, width - 3).map((l) => `   ${l}`));
+    const allergy = isAllergyNote(line.notes);
+    if (line.notes && (settings.showNotes || allergy)) {
+      const note = allergy
+        ? `!! ${line.notes.toUpperCase()}`
+        : `* ${line.notes}`;
+      lines.push(...wrap(note, width - 3).map((l) => `   ${l}`));
+    }
   }
   lines.push(rule);
   if (settings.showPrices) {
@@ -128,4 +136,9 @@ export function renderTicket(
   return lines
     .map((l) => l.normalize('NFD').replace(/[\u0300-\u036f]/g, ''))
     .join('\n');
+}
+
+/** Nota de alergia ("ALLERGY: shellfish", "alergia a nueces"). */
+export function isAllergyNote(notes?: string | null): boolean {
+  return !!notes && /\balerg|\ballerg/i.test(notes);
 }

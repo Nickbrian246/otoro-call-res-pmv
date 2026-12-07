@@ -4,11 +4,14 @@ import { ManagersModule } from '../managers/managers.module';
 import { TelnyxModule } from '../telnyx/telnyx.module';
 import { CallSessionsService } from './call-sessions.service';
 import { DevChatServer } from './dev-chat.server';
+import { DevOrdersController } from './dev-orders.controller';
+import { MenuModule } from '../menu/menu.module';
+import { OrdersModule } from '../orders/orders.module';
 import { VoiceController } from './voice.controller';
 
 @Module({
-  imports: [AiModule, ManagersModule, TelnyxModule],
-  controllers: [VoiceController],
+  imports: [AiModule, ManagersModule, TelnyxModule, MenuModule, OrdersModule],
+  controllers: [VoiceController, DevOrdersController],
   providers: [CallSessionsService, DevChatServer],
 })
 export class VoiceModule {}

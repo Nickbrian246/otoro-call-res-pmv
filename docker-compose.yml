@@ -19,5 +19,23 @@ services:
       timeout: 3s
       retries: 10
 
+  # Backend en Docker, para pruebas con la tableta/teléfono: `docker compose --profile app up -d --build`.
+  # (Para programar se sigue usando `npm run db:up` + `npm run start:dev`, que solo levanta Postgres.)
+  calls:
+    profiles: ['app']
+    build: .
+    container_name: otoro-calls
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      NODE_ENV: ${CALLS_NODE_ENV:-development}
+      PORT: 3000
+      DB_HOST: postgres
+      DB_PORT: 5432
+    ports:
+      - '${CALLS_PORT:-3000}:3000'
+
 volumes:
   otoro_pgdata:

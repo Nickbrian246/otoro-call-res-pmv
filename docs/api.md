@@ -132,6 +132,12 @@ Mensajes del servidor (JSON, todos con `type`):
 
 ---
 
+## Solo en desarrollo
+
+- `POST /dev/orders { locationId?, count? }`: crea pedidos de prueba con platillos al azar del menú activo de la sucursal, sin llamar y sin OpenAI. Pasan por el mismo camino que uno real: se guardan, avisan por WebSocket y generan el ticket. En producción responde 404.
+- WebSocket `/dev/chat`: chat por texto con la IA (`npm run simulate`; requiere `OPENAI_API_KEY`).
+- Docker: `docker compose --profile app up -d --build` levanta Postgres y el backend en el puerto 3000. El paso a paso para probar con Staff Manager y el teléfono está en [`docs/pruebas-locales.md`](pruebas-locales.md).
+
 ## Base de datos
 
 En producción no se usa `synchronize`. Para crear la base:

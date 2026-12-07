@@ -23,7 +23,7 @@ Cliente ──llamada──▶ Telnyx ──webhooks──▶ POST /telnyx/webho
 - `src/locations` — sucursales: cada una con su menú, sus números de Telnyx, gerentes, pedidos, tickets y tabletas.
 - `src/devices` — app de la tableta: inicio de sesión por QR o usuario, pedidos, cola de tickets para imprimir y WebSocket `/devices/ws`.
 
-**Referencia completa de la API:** [`docs/api.md`](docs/api.md). **Plan de la app de la tableta:** [`docs/app-tableta.md`](docs/app-tableta.md).
+**Referencia completa de la API:** [`docs/api.md`](docs/api.md). **Plan de la app de la tableta:** [`docs/app-tableta.md`](docs/app-tableta.md). **Pruebas locales con Docker, Staff Manager y el teléfono:** [`docs/pruebas-locales.md`](docs/pruebas-locales.md).
 
 ## Arranque
 

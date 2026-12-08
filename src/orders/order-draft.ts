@@ -140,7 +140,13 @@ export class OrderDraft {
       .trim()
       .toLowerCase();
     if (!what) throw new Error('Say which allergy to remove.');
-    const matches = (a: string) => a.toLowerCase().includes(what);
+    // Coincidencia exacta: quitar "nut" no debe borrar "peanut".
+    const clean = (a: string) =>
+      a
+        .replace(/^ALLERGY:\s*/i, '')
+        .trim()
+        .toLowerCase();
+    const matches = (a: string) => clean(a) === what;
     for (let i = this.orderAllergies.length - 1; i >= 0; i--) {
       if (matches(this.orderAllergies[i])) this.orderAllergies.splice(i, 1);
     }

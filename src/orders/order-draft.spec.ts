@@ -108,6 +108,10 @@ describe('ticketName', () => {
     draft.setItem(1, 1, 'ALLERGY: shellfish; no onions');
     draft.addAllergy('peanuts');
     draft.removeAllergy('shellfish');
+    draft.addAllergy('nuts');
+    draft.removeAllergy('nut'); // no borra "nuts" ni "peanuts"
+    expect(draft.snapshot().allergies).toEqual(['peanuts', 'nuts']);
+    draft.removeAllergy('nuts');
     draft.removeAllergy('peanuts');
     const { lines, allergies } = draft.snapshot();
     expect(allergies).toEqual([]);

@@ -52,6 +52,17 @@ export function missingDoneness(
     .map((l) => l.name);
 }
 
+/** "Sí" claro del cliente (inglés o español), sin un "no", "wait" o cambio en la misma frase. */
+export function isAffirmative(said: string): boolean {
+  const t = said.toLowerCase();
+  if (/\b(no|nope|not|wrong|wait|change|actually|hold on|but)\b/.test(t)) {
+    return false;
+  }
+  return /\b(yes|yeah|yep|yup|ya|correct|right|sure|ok|okay|perfect|confirm|exactly|go ahead|sounds (good|great|right|perfect)|looks good|all good|that'?s (it|right|correct|all)|s[ií]|correcto|claro|perfecto|dale|est[aá] bien|as[ií] es)\b/.test(
+    t,
+  );
+}
+
 /** Tools que solo anotan: si salen bien y el modelo ya habló, no se le pide otra respuesta. */
 const QUICK_TOOLS = new Set([
   'get_order',
@@ -124,6 +135,8 @@ export class Conversation {
   private reviewed = false;
   /** Turno del cliente en que se leyó la orden: para confirmar, el cliente tiene que haber hablado después. */
   private reviewedAtTurn = -1;
+  /** El cliente dijo claramente que sí (o equivalente) después de la última lectura del pedido. */
+  private affirmed = false;
   language: CallLanguage = 'en';
   /** Resumen del pedido sin confirmar, para el log si la llamada se corta. Vacío si no hay nada abierto. */
   get openOrderSummary(): string {
@@ -160,7 +173,10 @@ export class Conversation {
     signal: AbortSignal,
   ): Promise<ReplyResult> {
     // "[pause]" y "[silence]" los manda el sistema, no el cliente: no cuentan como turno ni como un "sí".
-    if (!/^\[(?:pause|silence)\]$/.test(userText.trim())) this.userTurns++;
+    if (!/^\[(?:pause|silence)\]$/.test(userText.trim())) {
+      this.userTurns++;
+      this.noteAnswer(userText);
+    }
     const openOrder = !this.confirmed && !this.draft.isEmpty;
     if (
       this.userTurns >
@@ -348,8 +364,14 @@ export class Conversation {
   }
 
   /** El cliente terminó de hablar (un turno). Para exigir que conteste después de leer el pedido. */
-  noteCallerTurn(): void {
+  noteCallerTurn(said = ''): void {
     this.userTurns++;
+    this.noteAnswer(said);
+  }
+
+  /** Si ya se leyó el pedido y el cliente contesta que sí, queda listo para confirmar. */
+  private noteAnswer(said: string): void {
+    if (this.reviewed && isAffirmative(said)) this.affirmed = true;
   }
 
   /** Ejecuta una tool pedida por el modelo de voz. */
@@ -416,7 +438,10 @@ export class Conversation {
         case 'get_order':
           // Solo cuenta como lectura nueva si la orden cambió desde la última; releer en el turno del
           // "sí" no debe bloquear la confirmación.
-          if (!this.reviewed) this.reviewedAtTurn = this.userTurns;
+          if (!this.reviewed) {
+            this.reviewedAtTurn = this.userTurns;
+            this.affirmed = false;
+          }
           this.reviewed = true;
           return { ok: true, order: this.draft.snapshot() };
 
@@ -484,6 +509,11 @@ export class Conversation {
     if (this.reviewed && this.reviewedAtTurn === this.userTurns) {
       throw new Error(
         'The caller has not answered yet. Read the order and total, ask "Does that sound right?", and wait for the caller to say yes before confirming.',
+      );
+    }
+    if (this.reviewed && !this.affirmed) {
+      throw new Error(
+        'The caller has not clearly said yes to the read-back. Ask "Does that sound right?" and confirm only after a clear yes.',
       );
     }
     if (!this.reviewed) {

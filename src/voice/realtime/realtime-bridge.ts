@@ -19,6 +19,12 @@ const PCMU_BYTES_PER_SECOND = 8000;
 const AFTER_SPEECH_GRACE_MS = 2_000;
 /** Si la marca de Telnyx no llega, margen extra sobre lo calculado (el audio empieza a sonar con retraso). */
 const FALLBACK_EXTRA_MS = 3_000;
+/** Sin pedido a los 2 minutos: la IA pide amablemente el pedido o invita a llamar después. */
+const NO_ORDER_NUDGE_MS = 120_000;
+/** Duración máxima de una llamada (por si queda abierta sola). */
+const MAX_CALL_MS = 15 * 60_000;
+/** Lo que se espera a que llegue la transcripción del "sí" antes de confirmar. */
+const TRANSCRIPT_WAIT_MS = 2_500;
 
 export interface RealtimeConfig {
   apiKey: string;
@@ -62,6 +68,10 @@ export class RealtimeBridge {
    */
   private pendingMark = '';
   private markCount = 0;
+  /** Turnos del cliente cuya transcripción aún no llega. */
+  private pendingTranscripts = 0;
+  private nudgeTimer?: NodeJS.Timeout;
+  private maxTimer?: NodeJS.Timeout;
   private afterTimer?: NodeJS.Timeout;
 
   constructor(
@@ -93,7 +103,8 @@ export class RealtimeBridge {
 
   /** Telnyx terminó de reproducir hasta esta marca. */
   onMark(name: string): void {
-    if (name !== this.pendingMark) return;
+    // Una marca vieja (de una respuesta anterior) no cuenta si ya está sonando otra.
+    if (this.responding || name !== this.pendingMark) return;
     this.pendingMark = '';
     if (!this.after) return;
     clearTimeout(this.afterTimer);
@@ -112,6 +123,8 @@ export class RealtimeBridge {
     if (this.ended) return;
     this.ended = true;
     clearTimeout(this.afterTimer);
+    clearTimeout(this.nudgeTimer);
+    clearTimeout(this.maxTimer);
     this.openai?.close();
   }
 
@@ -139,6 +152,8 @@ export class RealtimeBridge {
             // semantic_vad: decide el fin de turno por lo que se dijo, no solo por silencio
             // (corta menos a quien hace pausas a media frase).
             turn_detection: { type: 'semantic_vad', eagerness: 'high' },
+            // Transcripción de lo que dice el cliente: para exigir un "sí" real antes de confirmar.
+            transcription: { model: 'gpt-4o-mini-transcribe' },
           },
           output: {
             format: { type: 'audio/pcmu' },
@@ -148,6 +163,14 @@ export class RealtimeBridge {
       },
     });
     this.addSystemNote(c.callState);
+    this.nudgeTimer = setTimeout(
+      () => this.nudgeIfNoOrder(),
+      NO_ORDER_NUDGE_MS,
+    ).unref();
+    this.maxTimer = setTimeout(() => {
+      this.deps.log(`[${this.id}] duración máxima: se cuelga`);
+      void this.deps.commands.hangup(this.id).catch(() => undefined);
+    }, MAX_CALL_MS).unref();
     // El saludo, tal cual.
     this.sendOpenAi({
       type: 'response.create',
@@ -177,6 +200,9 @@ export class RealtimeBridge {
 
       case 'response.created':
         this.responding = true;
+        // Empieza a hablar otra vez: el colgado se vuelve a contar al terminar esta respuesta.
+        clearTimeout(this.afterTimer);
+        this.pendingMark = '';
         return;
 
       case 'input_audio_buffer.speech_started':
@@ -191,7 +217,21 @@ export class RealtimeBridge {
         return;
 
       case 'input_audio_buffer.committed':
-        this.deps.conversation.noteCallerTurn();
+        this.pendingTranscripts++;
+        return;
+
+      case 'conversation.item.input_audio_transcription.completed': {
+        this.pendingTranscripts = Math.max(0, this.pendingTranscripts - 1);
+        const said = ((event.transcript as string) ?? '').trim();
+        if (said) {
+          this.deps.log(`[${this.id}] cliente: ${said}`);
+          this.deps.conversation.noteCallerTurn(said);
+        }
+        return;
+      }
+
+      case 'conversation.item.input_audio_transcription.failed':
+        this.pendingTranscripts = Math.max(0, this.pendingTranscripts - 1);
         return;
 
       case 'response.function_call_arguments.done':
@@ -219,6 +259,13 @@ export class RealtimeBridge {
 
   private async runTool(name: string, args: string, callId: string) {
     const c = this.deps.conversation;
+    // Antes de confirmar se espera a saber qué dijo el cliente (el "sí").
+    if (name === 'confirm_order') {
+      const until = Date.now() + TRANSCRIPT_WAIT_MS;
+      while (this.pendingTranscripts > 0 && Date.now() < until) {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
     const { result, endCall, transfer } = await c.executeTool(name, args);
     this.sendOpenAi({
       type: 'conversation.item.create',
@@ -297,6 +344,19 @@ export class RealtimeBridge {
     } catch (error) {
       this.deps.error(`[${this.id}] ${(error as Error).message}`);
     }
+  }
+
+  /** A los 2 minutos sin ningún platillo, pide el pedido con amabilidad o invita a llamar después. */
+  private nudgeIfNoOrder() {
+    if (this.ended || this.deps.conversation.hasItems) return;
+    if (this.responding) {
+      this.nudgeTimer = setTimeout(() => this.nudgeIfNoOrder(), 3_000);
+      return;
+    }
+    this.addSystemNote(
+      "This call has gone on for two minutes and nothing has been ordered yet. Kindly and professionally tell the caller you'll give them a moment to think about what they'd like and invite them to call back as soon as they're ready, for example: 'I'll give you a moment to look things over. Please give us a call back whenever you're ready, and we'll be happy to take your order!' If they start ordering right away, just take the order. Otherwise say goodbye and call end_call.",
+    );
+    this.sendOpenAi({ type: 'response.create' });
   }
 
   private addSystemNote(text: string) {

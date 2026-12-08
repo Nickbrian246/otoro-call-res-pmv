@@ -293,6 +293,7 @@ describe('missingDoneness', () => {
         { name: 'Chicken Dinner', notes: '' },
         { name: 'Steak Bowl', notes: 'well done' },
         { name: 'Steak Bento', notes: 'medium spicy' },
+        { name: 'Filet Mignon Dinner', notes: "chef's choice" },
       ]),
     ).toEqual(['Steak Dinner', 'Steak Bento']);
   });

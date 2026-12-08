@@ -33,7 +33,7 @@ export interface AppConfig {
   restaurantBrand: string;
   /** Tiempo estimado para recoger que dice la IA, en inglés ("15 to 20 minutes"). Vacío = no lo da (CALL_PICKUP_WAIT). */
   callPickupWait: string;
-  /** Silencio del cliente (ms) antes de la pregunta final "Is that all?" (CALL_SILENCE_MS). */
+  /** Silencio del cliente (ms) antes de la pregunta final "Anything else?" (CALL_SILENCE_MS). */
   callSilenceMs: number;
   /** Pausa tras "Certainly." antes de "Anything else?" (CALL_PAUSE_MS). */
   callPauseMs: number;

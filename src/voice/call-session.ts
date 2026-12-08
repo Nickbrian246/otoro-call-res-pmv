@@ -59,7 +59,7 @@ export interface CallSessionDeps {
    * varios "finales" ("Can I get," … "a steak and shrimp"): se juntan hasta que de verdad se calle.
    */
   replyDelayMs?: number;
-  /** Silencio del cliente (ms) tras el que la IA hace una última pregunta ("Is that all?"). 0 = nunca. */
+  /** Silencio del cliente (ms) tras el que la IA hace una última pregunta ("Anything else?"). 0 = nunca. */
   silenceMs?: number;
   /** Pausa corta (ms) tras un "Certainly." antes de preguntar "Anything else?". 0 = nunca. */
   pauseMs?: number;
@@ -231,7 +231,7 @@ export class CallSession {
 
   /**
    * Cuando la IA termina de hablar empieza a contar el silencio del cliente. Si pasa el tiempo sin
-   * que diga nada, la IA hace una pregunta corta ("Is that all?"); nunca toma el silencio como un sí.
+   * que diga nada, la IA hace una pregunta corta ("Anything else?"); nunca toma el silencio como un sí.
    */
   private armSilence(): void {
     clearTimeout(this.silenceTimer);

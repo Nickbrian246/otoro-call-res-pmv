@@ -41,7 +41,7 @@ const FAREWELL: Record<CallLanguage, string> = {
 const STEAK = /\b(?:steak|filet|filete|ribeye|sirloin)\b/i;
 /** Términos de la carne, en inglés o español. */
 const DONENESS =
-  /\b(?:rare|medium(?![\s-]*(?:spicy|hot|heat|sauce|size|portion))|well[\s-]*done|blue|bien\s+cocid[ao]|t[eé]rmino|tres\s+cuartos|rojo|jugos[ao])\b/i;
+  /\b(?:rare|medium(?![\s-]*(?:spicy|hot|heat|sauce|size|portion))|well[\s-]*done|blue|chef'?s\s+choice|bien\s+cocid[ao]|t[eé]rmino|tres\s+cuartos|rojo|jugos[ao])\b/i;
 
 /** Nombres de los platillos con steak o filet que no traen el término en sus notas. */
 export function missingDoneness(

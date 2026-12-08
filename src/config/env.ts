@@ -95,11 +95,11 @@ export default (): AppConfig => {
     restaurantName: env.RESTAURANT_NAME || 'Otoro Hibachi Leeds',
     restaurantBrand: env.RESTAURANT_BRAND ?? 'Otoro Hibachi',
     callPickupWait: (env.CALL_PICKUP_WAIT ?? '15 to 20 minutes').trim(),
-    callSilenceMs: Math.max(0, Number(env.CALL_SILENCE_MS ?? 5_000) || 0),
-    callPauseMs: Math.max(0, Number(env.CALL_PAUSE_MS ?? 1_800) || 0),
+    callSilenceMs: Math.max(0, Number(env.CALL_SILENCE_MS ?? 3_800) || 0),
+    callPauseMs: Math.max(0, Number(env.CALL_PAUSE_MS ?? 1_300) || 0),
     callReplyDelayMs: Math.max(
       0,
-      Number(env.CALL_REPLY_DELAY_MS ?? 1_500) || 0,
+      Number(env.CALL_REPLY_DELAY_MS ?? 1_100) || 0,
     ),
     db: {
       host: env.DB_HOST || 'localhost',

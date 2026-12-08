@@ -217,7 +217,7 @@ export class Conversation {
       this.history.push({
         role: 'system',
         content:
-          'This call is running very long. Move to closing now: get a name if missing, read the order back and ask the caller to confirm it.',
+          'This call is running very long. Move to closing now, following the Closing checklist: read the order back only if it has not been approved yet, get a name if missing, then confirm.',
       });
     }
     this.trimHistory();
@@ -437,23 +437,27 @@ export class Conversation {
       this.logger.log(`[${this.call.callId}] tool ${name} ${rawArgs}`);
 
       switch (name) {
-        case 'set_order_item':
+        case 'set_order_item': {
           this.assertOpen();
           this.assertCanOrder();
+          const before = this.orderKey();
           this.draft.setItem(
             Number(args.item_id),
             Number(args.quantity),
             text(args.notes),
             Number(args.line_number) || 0,
           );
-          this.reviewed = false;
+          if (this.orderKey() !== before) this.reviewed = false;
           return { ok: true, order: this.draft.snapshot() };
+        }
 
-        case 'remove_allergy':
+        case 'remove_allergy': {
           this.assertOpen();
+          const beforeAllergy = this.orderKey();
           this.draft.removeAllergy(text(args.allergy));
-          this.reviewed = false;
+          if (this.orderKey() !== beforeAllergy) this.reviewed = false;
           return { ok: true, order: this.draft.snapshot() };
+        }
 
         case 'remove_order_item':
           this.assertOpen();
@@ -534,7 +538,7 @@ export class Conversation {
     }
     if (this.reviewed && this.reviewedAtTurn === this.userTurns) {
       throw new Error(
-        'The caller has not answered yet. Read the order and total, ask "Does that sound right?", and wait for the caller to say yes before confirming.',
+        'The caller has not answered yet. Ask "Does that sound right?" and wait for the caller to say yes before confirming. Do not read the order again.',
       );
     }
     if (this.reviewed && !this.affirmed) {
@@ -618,8 +622,49 @@ export class Conversation {
       `Order total before tax: $${order.total.toFixed(2)}`,
       `Name for the order: ${this.orderName || '(not given yet)'}`,
       `Allergies for the whole order: ${order.allergies?.length ? order.allergies.join(', ') : 'none'}`,
+      `Order read back and approved by the caller: ${this.reviewed && this.affirmed && !this.confirmed ? 'yes (no changes since; do not read it again)' : 'no'}`,
       `Order confirmed: ${this.confirmed ? 'yes' : 'no'}`,
       `Manager available for transfer: ${this.call.transferAvailable ? 'yes' : 'no'}`,
+      this.checklist(),
+    ].join('\n');
+  }
+
+  /** Huella del pedido: para saber si un set_order_item realmente cambió algo (y no pedir otra lectura). */
+  private orderKey(): string {
+    return JSON.stringify(this.draft.snapshot());
+  }
+
+  /**
+   * Lista de pasos para cerrar el pedido, con lo que ya se hizo. La lectura del pedido cuenta una sola
+   * vez por versión del pedido: si el cliente pidió que se la leyeran y dijo que sí, ya no se repite.
+   */
+  private checklist(): string {
+    const hasItems = !this.draft.isEmpty;
+    const readBack = hasItems && this.reviewed;
+    const approved = readBack && this.affirmed;
+    const named = !!this.orderName;
+    const box = (done: boolean) => (done ? '[x]' : '[ ]');
+    let next: string;
+    if (this.confirmed)
+      next = 'Say the closing line with the order number and hang up.';
+    else if (!hasItems) next = 'Take the order.';
+    else if (!readBack)
+      next =
+        'Keep taking items. When the caller is done (or asks to hear the order), read it back once and ask "Does that sound right?".';
+    else if (!approved)
+      next =
+        'Wait for the caller to say yes to the read-back. Do not read it again unless something changes or the caller asks.';
+    else if (!named)
+      next = 'Do not read the order again. Ask for a name for the order.';
+    else next = 'Do not read the order again. Call confirm_order now.';
+    return [
+      '# Closing checklist',
+      `${box(hasItems)} Items taken`,
+      `${box(readBack)} Order read back (this version of the order)`,
+      `${box(approved)} Caller said yes to the read-back`,
+      `${box(named)} Name for the order`,
+      `${box(this.confirmed)} Order confirmed (sent to the kitchen)`,
+      `Next step: ${next}`,
     ].join('\n');
   }
 

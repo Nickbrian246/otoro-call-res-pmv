@@ -361,3 +361,80 @@ describe('missingDoneness', () => {
     ).toEqual(['Steak Dinner', 'Steak Bento']);
   });
 });
+
+describe('Conversation: lista para cerrar (una sola lectura por versión del pedido)', () => {
+  it('si el cliente pidió la lectura y dijo que sí, se confirma sin volver a leer', async () => {
+    const { say, submit, conversation } = setup([
+      {
+        tools: [
+          [
+            'set_order_item',
+            { line_number: 0, item_id: 1, quantity: 1, notes: '' },
+          ],
+        ],
+      },
+      { say: 'Perfect, anything else?' },
+      { tools: [['get_order', {}]] },
+      {
+        say: "Okay, let's confirm your order: one California Roll. Your total is six dollars before tax. Does that sound right?",
+      },
+      { say: 'Can I get a name for the order?' },
+      { tools: [['set_customer_name', { customer_name: 'Nick' }]] },
+      { tools: [['confirm_order', { customer_name: 'Nick' }]] },
+      { say: 'Thank you, Nick!' },
+    ]);
+    await say('one california roll');
+    await say('can you confirm my order?');
+    await say('yes');
+    expect(conversation.callState).toMatch(
+      /\[x\] Caller said yes to the read-back/,
+    );
+    expect(conversation.callState).toMatch(
+      /Do not read the order again\. Ask for a name/,
+    );
+    await say('Nick');
+    expect(submit).toHaveBeenCalledWith(
+      expect.objectContaining({ customerName: 'Nick' }),
+    );
+  });
+
+  it('volver a guardar un platillo sin cambios no pide otra lectura; un cambio real sí', async () => {
+    const { say, conversation } = setup([
+      {
+        tools: [
+          [
+            'set_order_item',
+            { line_number: 0, item_id: 1, quantity: 1, notes: '' },
+          ],
+        ],
+      },
+      { say: 'Perfect, anything else?' },
+      { tools: [['get_order', {}]] },
+      { say: 'Does that sound right?' },
+      {
+        tools: [
+          [
+            'set_order_item',
+            { line_number: 1, item_id: 1, quantity: 1, notes: '' },
+          ],
+        ],
+      },
+      { say: 'Can I get a name?' },
+      {
+        tools: [
+          [
+            'set_order_item',
+            { line_number: 0, item_id: 2, quantity: 1, notes: '' },
+          ],
+        ],
+      },
+      { say: 'Perfect, anything else?' },
+    ]);
+    await say('one california roll');
+    await say("that's it");
+    await say('yes');
+    expect(conversation.callState).toMatch(/\[x\] Order read back/);
+    await say('add noodles');
+    expect(conversation.callState).toMatch(/\[ \] Order read back/);
+  });
+});

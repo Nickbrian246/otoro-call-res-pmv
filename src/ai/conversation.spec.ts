@@ -599,3 +599,20 @@ describe('Conversation: una nueva lectura pide una respuesta nueva', () => {
     expect(conversation.callState).toMatch(/\[ \] Caller said yes/);
   });
 });
+
+describe('isNegative / isQuestion: más casos de la revisión', () => {
+  it('"Nope, all good", "That\'s all, no more" y "Yes, nothing missing" son un sí', () => {
+    for (const t of [
+      'Nope, all good',
+      "That's all, no more",
+      'Yes, nothing missing',
+    ]) {
+      expect([t, isNegative(t)]).toEqual([t, false]);
+    }
+  });
+  it('una duda no es un sí', () => {
+    expect(isQuestion('Hmm, let me ask my wife')).toBe(true);
+    expect(isQuestion('Hmm.')).toBe(true);
+    expect(isQuestion("I'm not sure")).toBe(true);
+  });
+});

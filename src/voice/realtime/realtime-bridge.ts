@@ -681,7 +681,7 @@ export class RealtimeBridge {
       if (!target) {
         this.transferring = false;
         this.addSystemNote(
-          'The transfer failed: no manager answered. Apologize and keep helping with the order.',
+          'The transfer failed: no manager answered. Apologize and keep helping with the order. Never promise a callback.',
         );
         this.sendOpenAi({ type: 'response.create' });
         return;

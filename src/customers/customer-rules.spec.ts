@@ -95,7 +95,6 @@ describe('callerContext', () => {
     });
     expect(note).toMatch(/"Nick"/);
     expect(note).toMatch(/2 x Rainbow Roll \[id 7\]/);
-    expect(note).toMatch(/regular/);
   });
 
   it('nunca ha llamado: sin contexto', () => {

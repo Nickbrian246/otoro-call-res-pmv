@@ -81,7 +81,7 @@ export function isNegative(said: string): boolean {
   const t = said.toLowerCase().replace(/[’]/g, "'");
   // Frases con "no" que en realidad son un sí ("No, that's all", "No changes", "No, está bien").
   const cleaned = t.replace(
-    /\b(no problem|no worries|nothing else|no,? thanks?|no,? thank you|no changes?|no rush|nothing to add|add nothing|keep the change|can'?t wait|oh no|(no|nope|nah)[ ,]+(no[ ,]+)?(that'?s|that is|it'?s) (all|it|everything|right|correct|perfect|fine|good)|yeah,? no|no hay cambios|no,? gracias|no,? (eso es todo|est[aá] bien|as[ií] est[aá] bien))\b/gu,
+    /\b(no problem|no worries|nothing else|no,? thanks?|no,? thank you|no changes?|no rush|nothing to add|add nothing|keep the change|can'?t wait|oh no|(no|nope|nah)[ ,]+(no[ ,]+)?(that'?s|that is|it'?s) (all|it|everything|right|correct|perfect|fine|good)|yeah,? no|no hay cambios|no,? gracias|(no|nope|nah),? all good|no more|nothing missing|(no|nope),? (it'?s|that'?s) fine|no,? (eso es todo|est[aá] bien|as[ií] est[aá] bien))\b/gu,
     '',
   );
   const word = (alts: string) =>
@@ -91,9 +91,15 @@ export function isNegative(said: string): boolean {
   ).test(cleaned);
 }
 
-/** Pregunta del cliente (aunque la transcripción no traiga "?"). */
+/** Pregunta del cliente (aunque la transcripción no traiga "?") o duda ("hmm, let me ask my wife"). */
 export function isQuestion(said: string): boolean {
   const t = said.trim().toLowerCase();
+  if (
+    /^(hmm+|umm*|uh+)[.,!\s]*$|let me (ask|check|think|see)|ask my|not sure|i don'?t know|\bmaybe\b|d[eé]jame (ver|pensar|preguntar)|no s[eé]/u.test(
+      t,
+    )
+  )
+    return true;
   return (
     /\?\s*$/.test(t) ||
     /^(how|what|when|where|why|which|who|is|are|does|do|can|could|will|would|qu[eé]|cu[aá]nto|cu[aá]ndo|c[oó]mo|d[oó]nde|por qu[eé])\b/u.test(
@@ -631,7 +637,7 @@ export class Conversation {
     const uncooked = missingDoneness(this.draft.snapshot().lines);
     if (uncooked.length) {
       throw new Error(
-        `Missing how the steak is cooked for: ${uncooked.join(', ')}. Ask the caller "How would you like your steak cooked?", save it in that item's notes with set_order_item (keep its other notes), call get_order, say the new total before tax and ask "Does that sound right?", then confirm after a yes.`,
+        `Missing how the steak is cooked for: ${uncooked.join(', ')}. Ask the caller "How would you like your steak cooked?", save it in that item's notes with set_order_item (keep its other notes), call get_order, say the total before tax and ask "Does that sound right?", then confirm after a yes.`,
       );
     }
 
@@ -777,7 +783,7 @@ export class Conversation {
       next = `Keep taking items. When the caller is done, first ask once how the meat is cooked for: ${missingDoneness(this.draft.snapshot().lines).join(', ')}. Then read the order back.`;
     else if (!readBack)
       next = this.everReadBack
-        ? 'The order changed after the read-back. When the caller is done, tell them only what changed and the new total before tax, and ask "Does that sound right?".'
+        ? 'The order changed after the read-back. Tell the caller only what changed and the new total before tax, and ask "Does that sound right?".'
         : 'Keep taking items. When the caller is done (or asks to hear the order), read it back once and ask "Does that sound right?".';
     else if (!approved)
       next = this.awaitingYes

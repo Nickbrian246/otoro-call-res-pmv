@@ -72,18 +72,18 @@ export function callerContext(profile: CallerProfile | null): string | null {
       `The caller has ordered before under the name "${profile.name}". Do not greet them again, but keep the same warm, friendly tone. At closing, instead of asking for a name, ask "Is this under ${profile.name}?" and use the name they confirm.`,
     );
   }
-  if (profile.list === 'whitelist') {
-    parts.push('This caller is a regular who always picks up on time.');
-  }
   if (profile.usual) {
     const items = profile.usual.lines
-      .map(
-        (l) =>
-          `${l.quantity} x ${l.name} [id ${l.itemId}]${l.notes ? ` (${l.notes})` : ''}`,
-      )
+      .map((l) => {
+        // Las alergias de un pedido viejo no se copian: el cliente las dice en cada llamada.
+        const notes = (l.notes ?? '')
+          .replace(/ALLERGY:[^,;]*[,;]?\s*/gi, '')
+          .trim();
+        return `${l.quantity} x ${l.name} [id ${l.itemId}]${notes ? ` (${notes})` : ''}`;
+      })
       .join('; ');
     parts.push(
-      `They often order the same thing (${profile.usual.times} times): ${items}. Only if the caller asks for "the usual" or "same as last time", add those items with set_order_item (line_number 0), ask how the steak is cooked only if a steak item has no doneness in its notes, and say "Of course, anything else?". Do not offer it yourself.`,
+      `They often order the same thing (${profile.usual.times} times): ${items}. Only if the caller asks for "the usual" or "same as last time", add those items with set_order_item (line_number 0) and say "Of course, anything else?" (if a steak item has no doneness, ask it before the read-back, as usual). Do not offer it yourself.`,
     );
   }
   return parts.length ? `# Caller\n${parts.join('\n')}` : null;

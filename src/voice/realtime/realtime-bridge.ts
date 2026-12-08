@@ -1,0 +1,281 @@
+import { WebSocket } from 'ws';
+import type { Conversation } from '../../ai/conversation';
+import { ORDER_TOOLS } from '../../ai/prompt';
+import type { CallCommands } from '../../telnyx/call-commands';
+import { encodeClientState } from '../../telnyx/client-state';
+
+/**
+ * Modo de voz en tiempo real (prototipo): el audio de la llamada va por WebSocket de Telnyx a
+ * OpenAI Realtime y de regreso, sin pasar por texto. OpenAI escucha, decide el turno y habla;
+ * las tools (pedido, confirmar, colgar, gerente) se ejecutan aquí con la misma Conversation y
+ * las mismas reglas del modo normal.
+ *
+ * Formato: G.711 µ-law 8 kHz en los dos lados (Telnyx PCMU = OpenAI audio/pcmu).
+ */
+
+/** µ-law a 8 kHz: 8000 bytes por segundo de audio. */
+const PCMU_BYTES_PER_SECOND = 8000;
+/** Espera tras terminar de hablar antes de colgar o transferir (si el cliente habla, se cancela). */
+const AFTER_SPEECH_GRACE_MS = 2_000;
+
+export interface RealtimeConfig {
+  apiKey: string;
+  model: string;
+  voice: string;
+}
+
+export interface RealtimeCall {
+  callControlId: string;
+  from: string;
+  to: string;
+}
+
+export interface RealtimeDeps {
+  config: RealtimeConfig;
+  commands: CallCommands;
+  conversation: Conversation;
+  greeting: string;
+  transferTarget: () => Promise<string | null>;
+  log: (message: string) => void;
+  error: (message: string) => void;
+  /** Para pruebas: abre la conexión con OpenAI. */
+  connect?: (url: string, headers: Record<string, string>) => WebSocket;
+}
+
+type Json = Record<string, unknown>;
+
+export class RealtimeBridge {
+  private openai?: WebSocket;
+  private streamId = '';
+  private ended = false;
+  /** Bytes de audio enviados en la respuesta actual y cuándo empezó a sonar (para saber cuándo termina). */
+  private responseAudioBytes = 0;
+  private responseAudioStart = 0;
+  private after?: 'hangup' | 'transfer';
+  private afterTimer?: NodeJS.Timeout;
+
+  constructor(
+    readonly call: RealtimeCall,
+    private readonly telnyx: WebSocket,
+    private readonly deps: RealtimeDeps,
+  ) {}
+
+  private get id() {
+    return this.call.callControlId;
+  }
+
+  /** Telnyx mandó "start": abre OpenAI Realtime y saluda. */
+  start(streamId: string): void {
+    this.streamId = streamId;
+    const { apiKey, model } = this.deps.config;
+    const url = `wss://api.openai.com/v1/realtime?model=${encodeURIComponent(model)}`;
+    const headers = { Authorization: `Bearer ${apiKey}` };
+    const ws = (this.openai = this.deps.connect
+      ? this.deps.connect(url, headers)
+      : new WebSocket(url, { headers }));
+    ws.on('open', () => this.onOpenAiOpen());
+    ws.on('message', (data: Buffer) => this.onOpenAiMessage(data));
+    ws.on('error', (e) => this.deps.error(`[${this.id}] OpenAI: ${e.message}`));
+    ws.on('close', () => {
+      if (!this.ended) this.deps.log(`[${this.id}] OpenAI cerró la conexión`);
+    });
+  }
+
+  /** Audio del cliente (base64 µ-law) desde Telnyx. */
+  onCallerAudio(payload: string): void {
+    this.sendOpenAi({ type: 'input_audio_buffer.append', audio: payload });
+  }
+
+  close(): void {
+    if (this.ended) return;
+    this.ended = true;
+    clearTimeout(this.afterTimer);
+    this.openai?.close();
+  }
+
+  private onOpenAiOpen(): void {
+    const c = this.deps.conversation;
+    this.sendOpenAi({
+      type: 'session.update',
+      session: {
+        type: 'realtime',
+        instructions: c.instructions,
+        tools: ORDER_TOOLS.map((t) =>
+          t.type === 'function'
+            ? {
+                type: 'function',
+                name: t.function.name,
+                description: t.function.description,
+                parameters: t.function.parameters,
+              }
+            : t,
+        ),
+        tool_choice: 'auto',
+        audio: {
+          input: {
+            format: { type: 'audio/pcmu' },
+            // semantic_vad: decide el fin de turno por lo que se dijo, no solo por silencio
+            // (corta menos a quien hace pausas a media frase).
+            turn_detection: { type: 'semantic_vad', eagerness: 'high' },
+          },
+          output: {
+            format: { type: 'audio/pcmu' },
+            voice: this.deps.config.voice,
+          },
+        },
+      },
+    });
+    this.addSystemNote(c.callState);
+    // El saludo, tal cual.
+    this.sendOpenAi({
+      type: 'response.create',
+      response: {
+        instructions: `Say exactly this greeting and nothing else: "${this.deps.greeting}"`,
+      },
+    });
+  }
+
+  private onOpenAiMessage(data: Buffer): void {
+    let event: Json;
+    try {
+      event = JSON.parse(data.toString()) as Json;
+    } catch {
+      return;
+    }
+    switch (event.type) {
+      case 'response.output_audio.delta':
+      case 'response.audio.delta': {
+        const delta = event.delta as string;
+        if (!delta) return;
+        if (!this.responseAudioBytes) this.responseAudioStart = Date.now();
+        this.responseAudioBytes += Math.floor((delta.length * 3) / 4);
+        this.sendTelnyx({ event: 'media', media: { payload: delta } });
+        return;
+      }
+
+      case 'input_audio_buffer.speech_started':
+        // El cliente habla: se calla al instante (barge-in) y no se cuelga.
+        this.sendTelnyx({ event: 'clear' });
+        this.sendOpenAi({ type: 'response.cancel' });
+        this.responseAudioBytes = 0;
+        if (this.after) {
+          this.after = undefined;
+          clearTimeout(this.afterTimer);
+        }
+        return;
+
+      case 'input_audio_buffer.committed':
+        this.deps.conversation.noteCallerTurn();
+        return;
+
+      case 'response.function_call_arguments.done':
+        void this.runTool(
+          event.name as string,
+          event.arguments as string,
+          event.call_id as string,
+        );
+        return;
+
+      case 'response.done':
+        this.onResponseDone(event);
+        return;
+
+      case 'error':
+        this.deps.error(
+          `[${this.id}] OpenAI error: ${JSON.stringify(event.error).slice(0, 300)}`,
+        );
+        return;
+
+      default:
+        return;
+    }
+  }
+
+  private async runTool(name: string, args: string, callId: string) {
+    const c = this.deps.conversation;
+    const { result, endCall, transfer } = await c.executeTool(name, args);
+    this.sendOpenAi({
+      type: 'conversation.item.create',
+      item: {
+        type: 'function_call_output',
+        call_id: callId,
+        output: JSON.stringify(result),
+      },
+    });
+    this.addSystemNote(c.callState);
+    if (endCall) this.after = 'hangup';
+    else if (transfer) this.after = 'transfer';
+    // Tras colgar o transferir no se pide otra respuesta: la despedida ya se dijo.
+    if (!endCall && !transfer) this.sendOpenAi({ type: 'response.create' });
+  }
+
+  private onResponseDone(event: Json) {
+    const response = event.response as { status?: string } | undefined;
+    if (response?.status === 'cancelled') return;
+    // Lo que falta por sonar de esta respuesta, más un margen para que el cliente conteste.
+    const audioMs = (this.responseAudioBytes / PCMU_BYTES_PER_SECOND) * 1000;
+    const remaining = Math.max(
+      0,
+      this.responseAudioStart + audioMs - Date.now(),
+    );
+    this.responseAudioBytes = 0;
+    if (!this.after) return;
+    clearTimeout(this.afterTimer);
+    this.afterTimer = setTimeout(
+      () => void this.runAfter(),
+      remaining + AFTER_SPEECH_GRACE_MS,
+    );
+  }
+
+  private async runAfter() {
+    const action = this.after;
+    this.after = undefined;
+    if (!action || this.ended) return;
+    try {
+      if (action === 'hangup') {
+        await this.deps.commands.hangup(this.id);
+        return;
+      }
+      const target = await this.deps.transferTarget();
+      if (!target) {
+        this.addSystemNote(
+          'The transfer failed: no manager answered. Apologize and keep helping with the order.',
+        );
+        this.sendOpenAi({ type: 'response.create' });
+        return;
+      }
+      this.deps.log(`[${this.id}] transfiriendo a ${target}`);
+      await this.deps.commands.transfer(this.id, {
+        to: target,
+        from: this.call.to,
+        timeoutSecs: 30,
+        targetLegClientState: encodeClientState({ transferOf: this.id }),
+      });
+    } catch (error) {
+      this.deps.error(`[${this.id}] ${(error as Error).message}`);
+    }
+  }
+
+  private addSystemNote(text: string) {
+    this.sendOpenAi({
+      type: 'conversation.item.create',
+      item: {
+        type: 'message',
+        role: 'system',
+        content: [{ type: 'input_text', text }],
+      },
+    });
+  }
+
+  private sendOpenAi(event: Json) {
+    if (this.openai?.readyState === WebSocket.OPEN) {
+      this.openai.send(JSON.stringify(event));
+    }
+  }
+
+  private sendTelnyx(event: Json) {
+    if (this.telnyx.readyState === WebSocket.OPEN) {
+      this.telnyx.send(JSON.stringify({ ...event, stream_id: this.streamId }));
+    }
+  }
+}

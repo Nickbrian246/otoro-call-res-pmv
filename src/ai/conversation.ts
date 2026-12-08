@@ -331,6 +331,41 @@ export class Conversation {
     return { spoken, endCall: endCall && !transfer, transfer };
   }
 
+  // ---- Para el modo de voz en tiempo real (OpenAI Realtime): el modelo de voz lleva la plática,
+  // aquí solo se ejecutan las tools y se lleva el pedido, con las mismas reglas que en el modo normal.
+
+  /** Instrucciones completas para el modelo de voz: prompt de la sucursal y nota del cliente. */
+  get instructions(): string {
+    return this.callerNote
+      ? `${this.systemPrompt}\n\n${this.callerNote}`
+      : this.systemPrompt;
+  }
+
+  /** Estado actual de la llamada (pedido, total, nombre…), el mismo que recibe el modelo de texto. */
+  get callState(): string {
+    return this.stateNote();
+  }
+
+  /** El cliente terminó de hablar (un turno). Para exigir que conteste después de leer el pedido. */
+  noteCallerTurn(): void {
+    this.userTurns++;
+  }
+
+  /** Ejecuta una tool pedida por el modelo de voz. */
+  async executeTool(
+    name: string,
+    rawArgs: string,
+    onLanguage: (language: CallLanguage) => void = () => undefined,
+  ): Promise<{ result: unknown; endCall: boolean; transfer: boolean }> {
+    const result = await this.runTool(name, rawArgs, onLanguage);
+    const ok = (result as { ok?: boolean }).ok === true;
+    return {
+      result,
+      endCall: ok && name === 'end_call',
+      transfer: ok && name === 'transfer_to_manager',
+    };
+  }
+
   /** El cliente interrumpió: deja en el historial solo lo que realmente alcanzó a escuchar. */
   noteInterruption(utteranceUntilInterrupt: string): void {
     const last = this.history.at(-1);

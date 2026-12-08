@@ -9,6 +9,7 @@ import type { IncomingMessage, Server } from 'http';
 import type { Duplex } from 'stream';
 import { WebSocket, WebSocketServer } from 'ws';
 import { DEV_CHAT_PATH, pathOf } from '../voice/dev-chat.server';
+import { REALTIME_WS_PATH } from '../voice/realtime/realtime.gateway';
 import { CustomersService } from '../customers/customers.service';
 import { OrderEvents } from '../orders/order-events';
 import { PrintJobsService } from '../orders/print-jobs.service';
@@ -60,6 +61,7 @@ export class DevicesGateway
       (req: IncomingMessage, socket: Duplex, head: Buffer) => {
         const path = pathOf(req);
         if (path === DEV_CHAT_PATH) return; // lo atiende el chat de prueba
+        if (path === REALTIME_WS_PATH) return; // audio de llamadas en tiempo real
         if (path !== DEVICES_WS_PATH) return socket.destroy();
         void this.auth.authenticate(bearerOf(req)).then(
           (device) => {

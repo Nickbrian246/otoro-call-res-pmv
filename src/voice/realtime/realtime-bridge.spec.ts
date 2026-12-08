@@ -1,0 +1,138 @@
+import { EventEmitter } from 'events';
+import { WebSocket } from 'ws';
+import type { Conversation } from '../../ai/conversation';
+import { RealtimeBridge } from './realtime-bridge';
+
+/** WebSocket de mentiras: abierto, guarda lo que se le manda. */
+class FakeSocket extends EventEmitter {
+  readyState: number = WebSocket.OPEN;
+  sent: Record<string, unknown>[] = [];
+  send(data: string) {
+    this.sent.push(JSON.parse(data) as Record<string, unknown>);
+  }
+  close() {
+    this.readyState = WebSocket.CLOSED;
+  }
+  /** Simula un evento de OpenAI. */
+  emitJson(event: Record<string, unknown>) {
+    this.emit('message', Buffer.from(JSON.stringify(event)));
+  }
+}
+
+function setup() {
+  const telnyx = new FakeSocket();
+  const openai = new FakeSocket();
+  const calls: string[] = [];
+  const executeTool = jest.fn((name: string) =>
+    Promise.resolve({
+      result: { ok: true },
+      endCall: name === 'end_call',
+      transfer: false,
+    }),
+  );
+  const conversation = {
+    instructions: 'PROMPT',
+    callState: 'STATE',
+    noteCallerTurn: jest.fn(),
+    executeTool,
+  } as unknown as Conversation;
+  const bridge = new RealtimeBridge(
+    { callControlId: 'c1', from: '+1', to: '+2' },
+    telnyx as unknown as WebSocket,
+    {
+      config: { apiKey: 'k', model: 'm', voice: 'v' },
+      commands: {
+        hangup: () => (calls.push('hangup'), Promise.resolve()),
+      } as never,
+      conversation,
+      greeting: 'Otoro Hibachi. What can I get you?',
+      transferTarget: () => Promise.resolve(null),
+      log: () => undefined,
+      error: () => undefined,
+      connect: () => openai as unknown as WebSocket,
+    },
+  );
+  bridge.start('s1');
+  openai.emit('open');
+  return { bridge, telnyx, openai, calls, conversation, executeTool };
+}
+
+describe('RealtimeBridge', () => {
+  it('configura la sesión en µ-law, manda el estado y saluda', () => {
+    const { openai } = setup();
+    const [session, state, greet] = openai.sent;
+    expect(session).toMatchObject({
+      type: 'session.update',
+      session: {
+        instructions: 'PROMPT',
+        audio: {
+          input: { format: { type: 'audio/pcmu' } },
+          output: { format: { type: 'audio/pcmu' }, voice: 'v' },
+        },
+      },
+    });
+    expect(state).toMatchObject({ type: 'conversation.item.create' });
+    expect(greet).toMatchObject({ type: 'response.create' });
+  });
+
+  it('pasa el audio en los dos sentidos y se calla si el cliente habla', () => {
+    const { bridge, telnyx, openai } = setup();
+    bridge.onCallerAudio('AAAA');
+    expect(openai.sent.at(-1)).toEqual({
+      type: 'input_audio_buffer.append',
+      audio: 'AAAA',
+    });
+    openai.emitJson({ type: 'response.output_audio.delta', delta: 'BBBB' });
+    expect(telnyx.sent.at(-1)).toEqual({
+      event: 'media',
+      media: { payload: 'BBBB' },
+      stream_id: 's1',
+    });
+    openai.emitJson({ type: 'input_audio_buffer.speech_started' });
+    expect(telnyx.sent.at(-1)).toEqual({ event: 'clear', stream_id: 's1' });
+    expect(openai.sent.at(-1)).toEqual({ type: 'response.cancel' });
+  });
+
+  it('ejecuta las tools, devuelve el resultado y pide otra respuesta', async () => {
+    const { openai, executeTool } = setup();
+    openai.emitJson({
+      type: 'response.function_call_arguments.done',
+      name: 'set_order_item',
+      arguments: '{}',
+      call_id: 'x1',
+    });
+    await new Promise((r) => setImmediate(r));
+    expect(executeTool).toHaveBeenCalledWith('set_order_item', '{}');
+    const types = openai.sent.slice(-3).map((e) => e.type);
+    expect(types).toEqual([
+      'conversation.item.create',
+      'conversation.item.create',
+      'response.create',
+    ]);
+  });
+
+  it('cuelga después de la despedida, salvo que el cliente hable', async () => {
+    jest.useFakeTimers();
+    try {
+      const { openai, calls } = setup();
+      openai.emitJson({
+        type: 'response.function_call_arguments.done',
+        name: 'end_call',
+        arguments: '{}',
+        call_id: 'x2',
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      openai.emitJson({
+        type: 'response.done',
+        response: { status: 'completed' },
+      });
+      await jest.advanceTimersByTimeAsync(1_000);
+      expect(calls).not.toContain('hangup');
+      await jest.advanceTimersByTimeAsync(1_500);
+      expect(calls).toContain('hangup');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});

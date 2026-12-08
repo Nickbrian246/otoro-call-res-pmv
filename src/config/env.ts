@@ -31,6 +31,16 @@ export interface AppConfig {
   restaurantName: string;
   /** Marca que la IA dice antes de la sucursal (RESTAURANT_BRAND). */
   restaurantBrand: string;
+  /** "classic" (Deepgram + modelo de texto + speak) o "realtime" (OpenAI Realtime por WebSocket). VOICE_ENGINE. */
+  voiceEngine: 'classic' | 'realtime';
+  realtime: {
+    /** URL pública wss del stream de audio (CloudFront → nginx → 3200). REALTIME_STREAM_URL. */
+    streamUrl: string;
+    /** Modelo de voz a voz. REALTIME_MODEL. */
+    model: string;
+    /** Voz de OpenAI. REALTIME_VOICE. */
+    voice: string;
+  };
   /** Tiempo estimado para recoger que dice la IA, en inglés ("15 to 20 minutes"). Vacío = no lo da (CALL_PICKUP_WAIT). */
   callPickupWait: string;
   /** Silencio del cliente (ms) antes de la pregunta final "Anything else?" (CALL_SILENCE_MS). */
@@ -95,6 +105,14 @@ export default (): AppConfig => {
     ),
     restaurantName: env.RESTAURANT_NAME || 'Otoro Hibachi Leeds',
     restaurantBrand: env.RESTAURANT_BRAND ?? 'Otoro Hibachi',
+    voiceEngine: env.VOICE_ENGINE === 'realtime' ? 'realtime' : 'classic',
+    realtime: {
+      streamUrl:
+        env.REALTIME_STREAM_URL ||
+        'wss://d13xgh37041hty.cloudfront.net/realtime/stream',
+      model: env.REALTIME_MODEL || 'gpt-realtime-2.1-mini',
+      voice: env.REALTIME_VOICE || 'marin',
+    },
     callPickupWait: (env.CALL_PICKUP_WAIT ?? '20 to 25 minutes').trim(),
     callSilenceMs: Math.max(0, Number(env.CALL_SILENCE_MS ?? 3_800) || 0),
     callPauseMs: Math.max(0, Number(env.CALL_PAUSE_MS ?? 1_300) || 0),

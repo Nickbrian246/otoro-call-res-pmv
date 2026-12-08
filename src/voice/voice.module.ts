@@ -8,10 +8,11 @@ import { DevOrdersController } from './dev-orders.controller';
 import { MenuModule } from '../menu/menu.module';
 import { OrdersModule } from '../orders/orders.module';
 import { VoiceController } from './voice.controller';
+import { RealtimeGateway } from './realtime/realtime.gateway';
 
 @Module({
   imports: [AiModule, ManagersModule, TelnyxModule, MenuModule, OrdersModule],
   controllers: [VoiceController, DevOrdersController],
-  providers: [CallSessionsService, DevChatServer],
+  providers: [CallSessionsService, DevChatServer, RealtimeGateway],
 })
 export class VoiceModule {}

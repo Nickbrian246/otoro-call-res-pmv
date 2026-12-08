@@ -8,6 +8,7 @@ import { ManagersService } from '../managers/managers.service';
 import { decodeClientState, encodeClientState } from '../telnyx/client-state';
 import { TelnyxClient } from '../telnyx/telnyx.client';
 import { CallSession, TransferLegState } from './call-session';
+import { RealtimeGateway } from './realtime/realtime.gateway';
 
 /** Webhook de Telnyx Call Control (solo los campos que usamos). */
 export interface TelnyxEvent {
@@ -50,6 +51,7 @@ export class CallSessionsService implements OnApplicationShutdown {
     private readonly managers: ManagersService,
     private readonly config: ConfigService,
     private readonly locations: LocationsService,
+    private readonly realtime: RealtimeGateway,
   ) {}
 
   get activeCalls(): number {
@@ -85,6 +87,23 @@ export class CallSessionsService implements OnApplicationShutdown {
             .forCalledNumber(payload.to ?? '')
             .catch(() => this.locations.main());
           this.logger.log(`[${id}] sucursal ${location.name}`);
+          if (this.realtime.enabled) {
+            // Voz en tiempo real: el audio va por WebSocket a OpenAI Realtime (ver realtime/).
+            const streamUrl = this.realtime.register(
+              {
+                callControlId: id,
+                from: payload.from ?? '',
+                to: payload.to ?? '',
+              },
+              location,
+            );
+            await this.telnyx.answerWithStream(
+              id,
+              streamUrl,
+              encodeClientState({ otoro: 'ai' } satisfies AnsweredState),
+            );
+            return;
+          }
           this.sessions.set(
             id,
             new CallSession(
@@ -124,6 +143,7 @@ export class CallSessionsService implements OnApplicationShutdown {
         return;
 
       case 'call.hangup':
+        this.realtime.end(id);
         if (transferLeg?.transferOf) {
           // Colgó la pierna del gerente: si nunca se conectó, la sesión retoma la llamada.
           this.sessions.get(transferLeg.transferOf)?.onTransferFailed();

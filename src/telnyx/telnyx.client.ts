@@ -34,6 +34,24 @@ export class TelnyxClient implements CallCommands {
     });
   }
 
+  /**
+   * Contesta y manda el audio de la llamada por WebSocket a [streamUrl], en ambos sentidos
+   * (G.711 µ-law a 8 kHz, el mismo formato que acepta OpenAI Realtime: sin conversiones).
+   */
+  answerWithStream(
+    callControlId: string,
+    streamUrl: string,
+    clientState?: string,
+  ) {
+    return this.command(callControlId, 'answer', {
+      ...(clientState ? { client_state: clientState } : {}),
+      stream_url: streamUrl,
+      stream_track: 'inbound_track',
+      stream_bidirectional_mode: 'rtp',
+      stream_bidirectional_codec: 'PCMU',
+    });
+  }
+
   speak(callControlId: string, text: string, options: SpeakOptions) {
     return this.command(callControlId, 'speak', {
       payload: text.slice(0, 3000),

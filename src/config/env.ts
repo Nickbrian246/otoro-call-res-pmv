@@ -92,8 +92,8 @@ export default (): AppConfig => {
     ),
     restaurantName: env.RESTAURANT_NAME || 'Otoro Hibachi Leeds',
     restaurantBrand: env.RESTAURANT_BRAND ?? 'Otoro Hibachi',
-    callSilenceMs: Math.max(0, Number(env.CALL_SILENCE_MS ?? 10_000) || 0),
-    callPauseMs: Math.max(0, Number(env.CALL_PAUSE_MS ?? 3_000) || 0),
+    callSilenceMs: Math.max(0, Number(env.CALL_SILENCE_MS ?? 5_000) || 0),
+    callPauseMs: Math.max(0, Number(env.CALL_PAUSE_MS ?? 1_800) || 0),
     callReplyDelayMs: Math.max(
       0,
       Number(env.CALL_REPLY_DELAY_MS ?? 1_500) || 0,

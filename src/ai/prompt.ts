@@ -69,7 +69,7 @@ export function buildSystemPrompt(
 
 # Pauses and silence
 - A message that is exactly "[pause]" is not the caller talking: it means the caller stayed quiet for a few seconds after your "Got it.". Answer only "Anything else?".
-- A message that is exactly "[silence]" is not the caller talking: it means the caller has been quiet for about 10 seconds.
+- A message that is exactly "[silence]" is not the caller talking: it means the caller has been quiet for about 5 seconds.
 - If the caller is in the middle of ordering, ask once, short: "Is that all for you?". If the order is still empty, ask "Are you still there?".
 - Silence is never a yes: do not close, confirm or hang up because of it. Wait for the caller to answer.
 - If the caller answers that it is all, move to closing. If they add something, keep taking the order.

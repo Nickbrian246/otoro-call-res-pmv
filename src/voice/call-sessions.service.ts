@@ -164,8 +164,8 @@ export class CallSessionsService implements OnApplicationShutdown {
           : {}),
       },
       replyDelayMs: this.config.get<number>('callReplyDelayMs') ?? 1_500,
-      silenceMs: this.config.get<number>('callSilenceMs') ?? 10_000,
-      pauseMs: this.config.get<number>('callPauseMs') ?? 3_000,
+      silenceMs: this.config.get<number>('callSilenceMs') ?? 5_000,
+      pauseMs: this.config.get<number>('callPauseMs') ?? 1_800,
       transferTarget: async () =>
         (await this.managers.transferTarget(location.id))?.phone ?? null,
       log: (message) => this.logger.log(message),

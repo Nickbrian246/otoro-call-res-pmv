@@ -35,7 +35,7 @@ export interface AppConfig {
   callPickupWait: string;
   /** Silencio del cliente (ms) antes de la pregunta final "Anything else?" (CALL_SILENCE_MS). */
   callSilenceMs: number;
-  /** Pausa tras "Certainly." antes de "Anything else?" (CALL_PAUSE_MS). */
+  /** Pausa tras "Perfect." antes de "Anything else?" (CALL_PAUSE_MS). */
   callPauseMs: number;
   /** Silencio (ms) que se espera, juntando lo dicho, antes de contestar (CALL_REPLY_DELAY_MS). */
   callReplyDelayMs: number;

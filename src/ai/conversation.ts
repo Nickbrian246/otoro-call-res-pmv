@@ -293,7 +293,7 @@ export class Conversation {
           allQuick = false;
         }
       }
-      // Ya dijo su respuesta ("Certainly.") junto con anotar el platillo y todo salió bien: no hace
+      // Ya dijo su respuesta ("Perfect.") junto con anotar el platillo y todo salió bien: no hace
       // falta otra vuelta al modelo. Ahorra ~1 s por platillo.
       if (allQuick && content.trim()) {
         return { spoken, endCall, transfer };

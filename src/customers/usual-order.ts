@@ -83,7 +83,7 @@ export function callerContext(profile: CallerProfile | null): string | null {
       )
       .join('; ');
     parts.push(
-      `They often order the same thing (${profile.usual.times} times): ${items}. Only if the caller asks for "the usual" or "same as last time", add those items with set_order_item (line_number 0), ask how the steak is cooked only if a steak item has no doneness in its notes, and say "Certainly." Do not offer it yourself.`,
+      `They often order the same thing (${profile.usual.times} times): ${items}. Only if the caller asks for "the usual" or "same as last time", add those items with set_order_item (line_number 0), ask how the steak is cooked only if a steak item has no doneness in its notes, and say "Of course." Do not offer it yourself.`,
     );
   }
   return parts.length ? `# Caller\n${parts.join('\n')}` : null;

@@ -63,7 +63,7 @@ export interface CallSessionDeps {
   replyDelayMs?: number;
   /** Silencio del cliente (ms) tras el que la IA hace una última pregunta ("Anything else?"). 0 = nunca. */
   silenceMs?: number;
-  /** Pausa corta (ms) tras un "Certainly." antes de preguntar "Anything else?". 0 = nunca. */
+  /** Pausa corta (ms) tras un "Perfect." antes de preguntar "Anything else?". 0 = nunca. */
   pauseMs?: number;
   /** Teléfono del gerente al que se transfiere, o null si no hay ninguno activo. */
   transferTarget: () => Promise<string | null>;
@@ -94,11 +94,11 @@ export const SILENCE_MARK = '[silence]';
 /** Lo que recibe la IA tras una pausa corta después de confirmar un platillo sin preguntar nada. */
 export const PAUSE_MARK = '[pause]';
 
-/** Respuesta corta tras anotar un platillo: después viene la pausa corta y "Anything else?". */
-/** Respuesta corta (hasta 4 palabras) que no es pregunta: "Certainly.", "Sure thing!", "Perfecto.". */
+/** Acuse corto (hasta 10 palabras) que no es pregunta: "Perfect, two California Rolls.". */
+/** Respuesta corta (hasta 4 palabras) que no es pregunta: "Perfect.", "Sure thing!", "Perfecto.". */
 export function isShortAck(spoken: string): boolean {
   const t = spoken.trim();
-  return !!t && !/[?¿]/.test(t) && t.split(/\s+/).length <= 4;
+  return !!t && !/[?¿]/.test(t) && t.split(/\s+/).length <= 10;
 }
 
 /** Muletillas de cuando alguien piensa en voz alta. */
@@ -149,7 +149,7 @@ export class CallSession {
   private silenceTimer?: NodeJS.Timeout;
   /** Avisos de silencio seguidos sin que el cliente hable (se dejan de mandar a los 2). */
   private silencePrompts = 0;
-  /** La última respuesta fue solo un "Certainly." / "Of course.": entonces se espera la pausa corta. */
+  /** La última respuesta fue solo un "Perfect." / "Of course.": entonces se espera la pausa corta. */
   private shortAck = false;
   /** Lo que el cliente lleva dicho y aún no se contesta (ver replyDelayMs). */
   private heard: string[] = [];
@@ -251,7 +251,7 @@ export class CallSession {
    */
   private armSilence(): void {
     clearTimeout(this.silenceTimer);
-    // Si la IA acaba de preguntar algo, se espera el silencio largo; si solo dijo "Certainly.", la
+    // Si la IA acaba de preguntar algo, se espera el silencio largo; si solo dijo "Perfect.", la
     // pausa corta para que el cliente agregue o cambie algo antes de "Anything else?".
     const short = this.shortAck;
     const ms = short ? (this.deps.pauseMs ?? 0) : (this.deps.silenceMs ?? 0);

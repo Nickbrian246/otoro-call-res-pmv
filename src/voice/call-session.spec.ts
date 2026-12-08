@@ -397,7 +397,10 @@ describe('isShortAck', () => {
     expect(isShortAck('Sure thing!')).toBe(true);
     expect(isShortAck('Go ahead, what else?')).toBe(false);
     expect(
-      isShortAck('The teriyaki bowl comes with rice and vegetables.'),
+      isShortAck(
+        'The teriyaki chicken bowl comes with rice, vegetables and our house teriyaki sauce.',
+      ),
     ).toBe(false);
+    expect(isShortAck('Perfect, two California Rolls.')).toBe(true);
   });
 });

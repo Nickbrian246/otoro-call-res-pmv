@@ -2,6 +2,8 @@ import type OpenAI from 'openai';
 import { MenuItem } from '../menu/menu.entities';
 import { OrderDraft } from '../orders/order-draft';
 import {
+  isNegative,
+  isQuestion,
   CallContext,
   missingDoneness,
   CallLanguage,
@@ -465,17 +467,20 @@ describe('Conversation: el sí cuenta solo como respuesta a la lectura', () => {
     );
   });
 
-  it('un "Jes." mal transcrito cuenta; un "no, wait" no', async () => {
+  it('un "no, wait" no cuenta; un "Jes." sí, y luego no se deshace', async () => {
     const { conversation } = setup([]);
     conversation.noteCallerTurn('one california roll');
     await add(conversation);
     conversation.noteReadBack(
       "Okay, let's confirm your order: one California Roll. Your total is six dollars before tax. Does that sound right?",
     );
-    conversation.noteCallerTurn('Jes.');
-    expect(conversation.callState).toMatch(/\[x\] Caller said yes/);
     conversation.noteCallerTurn('no, wait');
     expect(conversation.callState).toMatch(/\[ \] Caller said yes/);
+    conversation.noteCallerTurn('Jes.');
+    expect(conversation.callState).toMatch(/\[x\] Caller said yes/);
+    // Ya dijo que sí: contestar el nombre con "No, it's Mike" no lo deshace.
+    conversation.noteCallerTurn("No, it's Mike");
+    expect(conversation.callState).toMatch(/\[x\] Caller said yes/);
   });
 
   it('decir el total cuando el cliente lo pregunta no cuenta como lectura', async () => {
@@ -536,5 +541,42 @@ describe('Conversation: turno tardío anterior a la lectura', () => {
     expect(conversation.callState).toMatch(/\[ \] Caller said yes/);
     conversation.noteCallerTurn('yes');
     expect(conversation.callState).toMatch(/\[x\] Caller said yes/);
+  });
+});
+
+describe('isNegative / isQuestion', () => {
+  it('frases con "no" que son un sí', () => {
+    for (const t of [
+      "No, that's all",
+      "Nope, that's everything",
+      'No, thank you',
+      'Yes, no changes',
+      'Yes, nothing to add',
+      "yeah no that's perfect",
+      'No, eso es todo',
+      'No, está bien',
+      'Sí, no hay cambios',
+      "No problem, that's all",
+    ]) {
+      expect([t, isNegative(t)]).toEqual([t, false]);
+    }
+  });
+  it('un no claro o un cambio', () => {
+    for (const t of [
+      "That's not correct",
+      'Nah.',
+      'Not quite',
+      'I said two',
+      'It should be medium',
+      'No, wait',
+      'Espera, quita la cebolla',
+    ]) {
+      expect([t, isNegative(t)]).toEqual([t, true]);
+    }
+  });
+  it('preguntas aunque no traigan "?"', () => {
+    expect(isQuestion('how long will it take')).toBe(true);
+    expect(isQuestion('is that with tax')).toBe(true);
+    expect(isQuestion("yes that's it")).toBe(false);
   });
 });

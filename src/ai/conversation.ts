@@ -78,17 +78,28 @@ export function isConfirmQuestion(said: string): boolean {
  * con el contexto de la plática: el código no exige una frase concreta para el sí.
  */
 export function isNegative(said: string): boolean {
-  const t = said.toLowerCase();
-  // "No problem", "nothing else", "no worries" no son un no.
+  const t = said.toLowerCase().replace(/[’]/g, "'");
+  // Frases con "no" que en realidad son un sí ("No, that's all", "No changes", "No, está bien").
   const cleaned = t.replace(
-    /\b(no problem|no worries|nothing else|no thanks?)\b/g,
+    /\b(no problem|no worries|nothing else|no,? thanks?|no,? thank you|no changes?|no rush|nothing to add|add nothing|keep the change|can'?t wait|oh no|(no|nope|nah)[ ,]+(no[ ,]+)?(that'?s|that is|it'?s) (all|it|everything|right|correct|perfect|fine|good)|yeah,? no|no hay cambios|no,? gracias|no,? (eso es todo|est[aá] bien|as[ií] est[aá] bien))\b/gu,
     '',
   );
   const word = (alts: string) =>
     new RegExp(`(?<![\\p{L}])(${alts})(?![\\p{L}])`, 'u');
   return word(
-    'no|nope|not right|wrong|incorrect|wait|hold on|hang on|change|actually|instead|remove|take off|add|missing|forgot|espera|cambia|cambiar|quita|quitar|agrega|agregar|falta|no es|est[aá] mal|en vez',
+    "no|nope|nah|not right|not correct|not really|not quite|that'?s not|wrong|incorrect|negative|wait|hold on|hang on|change (it|the|that|my)|instead|remove|take off|missing|forgot|i said|should be|espera|cambia|cambiar|quita|quitar|falta|no es|est[aá] mal|en vez",
   ).test(cleaned);
+}
+
+/** Pregunta del cliente (aunque la transcripción no traiga "?"). */
+export function isQuestion(said: string): boolean {
+  const t = said.trim().toLowerCase();
+  return (
+    /\?\s*$/.test(t) ||
+    /^(how|what|when|where|why|which|who|is|are|does|do|can|could|will|would|qu[eé]|cu[aá]nto|cu[aá]ndo|c[oó]mo|d[oó]nde|por qu[eé])\b/u.test(
+      t,
+    )
+  );
 }
 
 export function isAffirmative(said: string): boolean {
@@ -180,6 +191,8 @@ export class Conversation {
   private affirmed = false;
   /** Se le acaba de preguntar al cliente si el pedido leído está bien: solo su siguiente turno cuenta como el sí. */
   private awaitingYes = false;
+  /** Qué fue la última respuesta tras la lectura (para el mensaje cuando no se puede confirmar). */
+  private lastAnswer: 'yes' | 'negative' | 'question' | '' = '';
   /** Se leyó en voz alta el pedido (esta versión): lo que marca la lista para cerrar. get_order solo no cuenta. */
   private heardReadBack = false;
   /** Ya se leyó el pedido alguna vez en la llamada: tras un cambio basta decir qué cambió y el total. */
@@ -471,8 +484,16 @@ export class Conversation {
     // Tras leer el pedido, la última respuesta del cliente decide: si no es un "no" ni un cambio, la IA
     // puede confirmar según el contexto (no se exige una frase concreta como "yes, that's correct").
     // Una pregunta ("is it spicy?") todavía no es la respuesta.
-    if (this.reviewed && said.trim())
-      this.affirmed = !isNegative(said) && !/\?\s*$/.test(said.trim());
+    // Una vez que dijo que sí, se queda así hasta que el pedido cambie (contestar el nombre con "No, it's
+    // Mike" no lo deshace).
+    if (this.reviewed && !this.affirmed && said.trim()) {
+      this.lastAnswer = isNegative(said)
+        ? 'negative'
+        : isQuestion(said)
+          ? 'question'
+          : 'yes';
+      this.affirmed = this.lastAnswer === 'yes';
+    }
     this.awaitingYes = false;
   }
 
@@ -605,7 +626,7 @@ export class Conversation {
     const uncooked = missingDoneness(this.draft.snapshot().lines);
     if (uncooked.length) {
       throw new Error(
-        `Missing how the steak is cooked for: ${uncooked.join(', ')}. Ask the caller "How would you like your steak cooked?", save it in that item's notes with set_order_item (keep its other notes), ask "Does that sound right?" and confirm only after a yes.`,
+        `Missing how the steak is cooked for: ${uncooked.join(', ')}. Ask the caller "How would you like your steak cooked?", save it in that item's notes with set_order_item (keep its other notes), call get_order, say the new total before tax and ask "Does that sound right?", then confirm after a yes.`,
       );
     }
 
@@ -620,9 +641,16 @@ export class Conversation {
         'The caller has not answered yet. Ask "Does that sound right?" and wait for the caller to say yes before confirming. Do not read the order again.',
       );
     }
+    if (this.reviewed && !this.heardReadBack) {
+      throw new Error(
+        'The caller has not heard the order read back. Read the order and the total before tax, ask "Does that sound right?", and confirm after they agree.',
+      );
+    }
     if (this.reviewed && !this.affirmed) {
       throw new Error(
-        "The caller's last answer sounds like a no or a change. Ask what they would like to change; confirm only once they agree with the order.",
+        this.lastAnswer === 'question'
+          ? 'The caller asked something. Answer it, then ask "Does that sound right?" and confirm after they agree.'
+          : "The caller's last answer sounds like a no or a change. Ask what they would like to change; confirm only once they agree with the order.",
       );
     }
     if (!this.reviewed) {
@@ -711,6 +739,8 @@ export class Conversation {
   /** El pedido cambió: hay que leerlo otra vez (una vez) y volver a pedir el sí. */
   private orderChanged(): void {
     this.reviewed = false;
+    this.affirmed = false;
+    this.lastAnswer = '';
     this.heardReadBack = false;
     this.awaitingYes = false;
   }
@@ -738,6 +768,8 @@ export class Conversation {
     if (this.confirmed)
       next = 'Say the closing line with the order number and hang up.';
     else if (!hasItems) next = 'Take the order.';
+    else if (!readBack && missingDoneness(this.draft.snapshot().lines).length)
+      next = `Keep taking items. When the caller is done, first ask once how the meat is cooked for: ${missingDoneness(this.draft.snapshot().lines).join(', ')}. Then read the order back.`;
     else if (!readBack)
       next = this.everReadBack
         ? 'The order changed after the read-back. When the caller is done, tell them only what changed and the new total before tax, and ask "Does that sound right?".'

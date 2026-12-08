@@ -56,4 +56,40 @@ describe('ticketName', () => {
       }),
     ).toBe('Chicken & Shrimp Dinner');
   });
+
+  it('el mismo platillo con notas distintas va en líneas separadas', () => {
+    const draft = new OrderDraft(menu);
+    draft.setItem(1, 1, 'medium rare');
+    draft.setItem(1, 1, 'well done');
+    const { lines } = draft.snapshot();
+    expect(lines.map((l) => [l.line, l.notes])).toEqual([
+      [1, 'medium rare'],
+      [2, 'well done'],
+    ]);
+    draft.setItem(1, 2, 'well done', 2);
+    expect(draft.snapshot().lines[1].quantity).toBe(2);
+    expect(() => draft.setItem(1, 1, '', 9)).toThrow(/Line 9/);
+  });
+
+  it('no borra la alergia al cambiar las notas de una línea', () => {
+    const draft = new OrderDraft(menu);
+    draft.setItem(1, 1, 'ALLERGY: shellfish; fried rice');
+    draft.setItem(1, 1, 'steamed rice', 1);
+    expect(draft.snapshot().lines[0].notes).toBe(
+      'ALLERGY: shellfish; steamed rice',
+    );
+  });
+
+  it('la alergia de toda la orden llega a todas las líneas, también a las nuevas', () => {
+    const draft = new OrderDraft(menu);
+    draft.setItem(1, 1);
+    draft.addAllergy('peanuts');
+    draft.setItem(2, 1, 'no onions');
+    const { lines, allergies } = draft.snapshot();
+    expect(allergies).toEqual(['peanuts']);
+    expect(lines.map((l) => l.notes)).toEqual([
+      'ALLERGY: peanuts',
+      'ALLERGY: peanuts; no onions',
+    ]);
+  });
 });

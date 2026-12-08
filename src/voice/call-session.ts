@@ -90,6 +90,10 @@ export const SILENCE_MARK = '[silence]';
 /** Lo que recibe la IA tras una pausa corta después de confirmar un platillo sin preguntar nada. */
 export const PAUSE_MARK = '[pause]';
 
+/** Respuesta corta tras anotar un platillo: después viene la pausa corta y "Anything else?". */
+const SHORT_ACK =
+  /^(?:certainly|of course|got it|okay|claro|por supuesto|entendido)[.!]?$/i;
+
 /** Muletillas de cuando alguien piensa en voz alta. */
 const FILLER = /^(?:u+h+|u+m+|h?m+|e+h+|a+h+|e+r+|e+m+|e+|a+|o+h+)$/i;
 export function isFiller(text: string): boolean {
@@ -133,8 +137,8 @@ export class CallSession {
   private silenceTimer?: NodeJS.Timeout;
   /** Avisos de silencio seguidos sin que el cliente hable (se dejan de mandar a los 2). */
   private silencePrompts = 0;
-  /** La última respuesta de la IA terminó en pregunta (entonces se espera el silencio largo). */
-  private askedQuestion = true;
+  /** La última respuesta fue solo un "Certainly." / "Of course.": entonces se espera la pausa corta. */
+  private shortAck = false;
   /** Lo que el cliente lleva dicho y aún no se contesta (ver replyDelayMs). */
   private heard: string[] = [];
   private replyTimer?: NodeJS.Timeout;
@@ -231,7 +235,7 @@ export class CallSession {
     clearTimeout(this.silenceTimer);
     // Si la IA acaba de preguntar algo, se espera el silencio largo; si solo dijo "Certainly.", la
     // pausa corta para que el cliente agregue o cambie algo antes de "Anything else?".
-    const short = !this.askedQuestion;
+    const short = this.shortAck;
     const ms = short ? (this.deps.pauseMs ?? 0) : (this.deps.silenceMs ?? 0);
     if (!ms || this.ended || this.transferring || this.after || this.current)
       return;
@@ -329,8 +333,7 @@ export class CallSession {
       drain();
       await sent;
       this.deps.log(`[${this.id}] asistente: ${result.spoken}`);
-      this.askedQuestion =
-        !result.spoken.trim() || /[?¿]\s*$/.test(result.spoken.trim());
+      this.shortAck = SHORT_ACK.test(result.spoken.trim());
       if (result.transfer) this.scheduleAfter('transfer', result.spoken);
       else if (result.endCall) this.scheduleAfter('hangup', result.spoken);
     } catch (error) {

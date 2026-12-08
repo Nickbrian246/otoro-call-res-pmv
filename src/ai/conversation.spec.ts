@@ -229,6 +229,61 @@ describe('reasoningParams', () => {
   });
 });
 
+describe('Conversation: confirmar y turnos', () => {
+  it('no confirma en el mismo turno en que leyó la orden', async () => {
+    const { say, submit, toolResults } = setup([
+      {
+        tools: [
+          [
+            'set_order_item',
+            { line_number: 0, item_id: 1, quantity: 1, notes: '' },
+          ],
+        ],
+      },
+      { say: 'Certainly.' },
+      { tools: [['set_customer_name', { customer_name: 'Nick' }]] },
+      { tools: [['get_order', {}]] },
+      { tools: [['confirm_order', { customer_name: '' }]] },
+      {
+        say: 'One California Roll, six dollars before tax. Does that sound right?',
+      },
+      { tools: [['confirm_order', { customer_name: '' }]] },
+      { say: 'Thank you, Nick!' },
+    ]);
+    await say('one california roll');
+    await say("that's it, it's Nick");
+    expect(toolResults().at(-1)?.error).toMatch(/not answered yet/);
+    expect(submit).not.toHaveBeenCalled();
+    await say('yes');
+    expect(submit).toHaveBeenCalledWith(
+      expect.objectContaining({ customerName: 'Nick' }),
+    );
+  });
+
+  it('los avisos de pausa y silencio no cuentan como un sí', async () => {
+    const { say, submit, toolResults } = setup([
+      {
+        tools: [
+          [
+            'set_order_item',
+            { line_number: 0, item_id: 1, quantity: 1, notes: '' },
+          ],
+        ],
+      },
+      { say: 'Certainly.' },
+      { tools: [['get_order', {}]] },
+      { say: 'Does that sound right?' },
+      { tools: [['confirm_order', { customer_name: 'Nick' }]] },
+      { say: 'Does that sound right?' },
+    ]);
+    await say('one california roll');
+    await say("that's it");
+    await say('[silence]');
+    expect(toolResults().at(-1)?.error).toMatch(/not answered yet/);
+    expect(submit).not.toHaveBeenCalled();
+  });
+});
+
 describe('missingDoneness', () => {
   it('pide el término solo en platillos con steak o filet que no lo traen', () => {
     expect(

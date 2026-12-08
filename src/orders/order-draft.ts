@@ -17,6 +17,8 @@ export function ticketName(
 export const MAX_QUANTITY_PER_ITEM = 20;
 
 export interface OrderLine {
+  /** Número de línea en la llamada (1, 2, 3…). El mismo platillo puede ir en varias líneas. */
+  line: number;
   itemId: number;
   name: string;
   unitPrice: number;
@@ -27,22 +29,47 @@ export interface OrderLine {
 export interface OrderSnapshot {
   lines: (OrderLine & { subtotal: number })[];
   total: number;
+  /** Alergias de toda la orden (ya van también en las notas de cada línea). */
+  allergies?: string[];
+}
+
+const ALLERGY = /ALLERGY:[^;]*/gi;
+
+/** Partes "ALLERGY: …" de unas notas. */
+function allergyParts(notes: string): string[] {
+  return Array.from(notes.matchAll(ALLERGY), (m) => m[0].trim());
+}
+
+/** Notas sin las alergias, para saber si dos líneas son el mismo pedido. */
+function plainNotes(notes: string): string {
+  return notes
+    .replace(ALLERGY, '')
+    .replace(/[;,\s]+/g, ' ')
+    .trim()
+    .toLowerCase();
 }
 
 /**
  * Orden en curso de una llamada. Es la única fuente de verdad de lo que se pidió:
  * nombres y precios salen del menú (no del modelo), así la IA no puede inventarlos.
+ * Cada línea tiene su número: dos Steak Dinner con distinto término son dos líneas.
  */
 export class OrderDraft {
   private readonly lines = new Map<number, OrderLine>();
   private readonly menu: Map<number, MenuItem>;
+  private nextLine = 1;
+  private readonly orderAllergies: string[] = [];
 
   constructor(menuItems: MenuItem[]) {
     this.menu = new Map(menuItems.map((item) => [item.id, item]));
   }
 
-  /** Fija la cantidad de un platillo (no la suma). Lanza Error con un mensaje apto para el modelo. */
-  setItem(itemId: number, quantity: number, notes = ''): OrderLine {
+  /**
+   * Agrega o cambia una línea. Con `line` > 0 cambia esa línea; con 0 agrega una nueva, salvo que ya
+   * haya una del mismo platillo con las mismas notas (entonces le fija la cantidad, no la suma).
+   * Las alergias de una línea nunca se borran al cambiar sus notas. Lanza Error apto para el modelo.
+   */
+  setItem(itemId: number, quantity: number, notes = '', line = 0): OrderLine {
     const item = this.menu.get(itemId);
     if (!item) {
       throw new Error(
@@ -58,20 +85,55 @@ export class OrderDraft {
         `Invalid quantity. It must be a whole number between 1 and ${MAX_QUANTITY_PER_ITEM}.`,
       );
     }
-    const line: OrderLine = {
+    let existing: OrderLine | undefined;
+    if (line > 0) {
+      existing = this.lines.get(line);
+      if (!existing) {
+        throw new Error(
+          `Line ${line} is not in the order. Check the line numbers in the call state.`,
+        );
+      }
+    } else {
+      existing = [...this.lines.values()].find(
+        (l) => l.itemId === itemId && plainNotes(l.notes) === plainNotes(notes),
+      );
+    }
+    let finalNotes = notes.trim();
+    const kept = existing ? allergyParts(existing.notes) : [];
+    if (kept.length && !/ALLERGY:/i.test(finalNotes)) {
+      finalNotes = [...kept, finalNotes].filter(Boolean).join('; ');
+    }
+    const result: OrderLine = {
+      line: existing?.line ?? this.nextLine++,
       itemId,
       name: ticketName(item),
       unitPrice: item.price,
       quantity,
-      notes: notes.slice(0, 200),
+      notes: finalNotes.slice(0, 200),
     };
-    this.lines.set(itemId, line);
-    return line;
+    this.lines.set(result.line, result);
+    return result;
   }
 
-  removeItem(itemId: number): void {
-    if (!this.lines.delete(itemId)) {
-      throw new Error(`Item ${itemId} is not in the order.`);
+  removeItem(line: number): void {
+    if (!this.lines.delete(line)) {
+      throw new Error(
+        `Line ${line} is not in the order. Check the line numbers in the call state.`,
+      );
+    }
+  }
+
+  /** Alergia de toda la orden: se agrega a las notas de todas las líneas, también las que vengan después. */
+  addAllergy(allergy: string): void {
+    const clean = allergy
+      .replace(/^ALLERGY:\s*/i, '')
+      .trim()
+      .slice(0, 60);
+    if (!clean) throw new Error('Say which allergy to note.');
+    if (
+      !this.orderAllergies.some((a) => a.toLowerCase() === clean.toLowerCase())
+    ) {
+      this.orderAllergies.push(clean);
     }
   }
 
@@ -80,15 +142,26 @@ export class OrderDraft {
   }
 
   snapshot(): OrderSnapshot {
-    const lines = [...this.lines.values()].map((line) => ({
-      ...line,
-      subtotal: Math.round(line.unitPrice * line.quantity * 100) / 100,
-    }));
+    const lines = [...this.lines.values()].map((line) => {
+      const missing = this.orderAllergies.filter(
+        (a) => !line.notes.toLowerCase().includes(a.toLowerCase()),
+      );
+      const notes = [...missing.map((a) => `ALLERGY: ${a}`), line.notes]
+        .filter(Boolean)
+        .join('; ')
+        .slice(0, 260);
+      return {
+        ...line,
+        notes,
+        subtotal: Math.round(line.unitPrice * line.quantity * 100) / 100,
+      };
+    });
     return {
       lines,
       total:
         Math.round(lines.reduce((sum, line) => sum + line.subtotal, 0) * 100) /
         100,
+      allergies: [...this.orderAllergies],
     };
   }
 }

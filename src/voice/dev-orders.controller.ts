@@ -59,9 +59,10 @@ export class DevOrdersController {
           ),
         ),
       ];
-      const lines = chosen.map((item) => {
+      const lines = chosen.map((item, index) => {
         const quantity = 1 + Math.floor(Math.random() * 2);
         return {
+          line: index + 1,
           itemId: item.id,
           name: item.displayName,
           unitPrice: item.price,

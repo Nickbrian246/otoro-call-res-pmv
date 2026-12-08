@@ -10,7 +10,10 @@ import { callerContext, type CallerProfile } from '../customers/usual-order';
 import { ORDER_TOOLS } from './prompt';
 
 /** Límites duros por llamada: acotan costo y evitan conversaciones interminables. */
-const MAX_USER_TURNS = 60;
+/** Turnos en que el cliente habla de verdad (los avisos de pausa y silencio no cuentan). */
+const MAX_USER_TURNS = 80;
+/** Pasado MAX_USER_TURNS con un pedido abierto se le da este margen para cerrarlo antes de colgar. */
+const EXTRA_TURNS_TO_CLOSE = 15;
 const MAX_USER_CHARS = 600;
 const MAX_HISTORY_MESSAGES = 40;
 const MAX_TOOL_ROUNDS = 8;
@@ -107,6 +110,8 @@ export class Conversation {
   private orderName = '';
   /** true si la orden se leyó (get_order) después de su último cambio. */
   private reviewed = false;
+  /** Turno del cliente en que se leyó la orden: para confirmar, el cliente tiene que haber hablado después. */
+  private reviewedAtTurn = -1;
   language: CallLanguage = 'en';
   /** true si el pedido tiene platillos (para no colgar por silencio con un pedido a medias). */
   get hasItems(): boolean {
@@ -137,7 +142,23 @@ export class Conversation {
     { onToken, onLanguage }: ReplyHandlers,
     signal: AbortSignal,
   ): Promise<ReplyResult> {
-    if (++this.userTurns > MAX_USER_TURNS) {
+    // "[pause]" y "[silence]" los manda el sistema, no el cliente: no cuentan como turno ni como un "sí".
+    if (!/^\[(?:pause|silence)\]$/.test(userText.trim())) this.userTurns++;
+    const openOrder = !this.confirmed && !this.draft.isEmpty;
+    if (
+      this.userTurns >
+      MAX_USER_TURNS + (openOrder ? EXTRA_TURNS_TO_CLOSE : 0)
+    ) {
+      if (openOrder) {
+        this.logger.error(
+          `[${this.call.callId}] llamada demasiado larga, pedido SIN confirmar (${this.call.customerPhone}): ${JSON.stringify(this.draft.snapshot())}`,
+        );
+        if (this.call.transferAvailable) {
+          const notice = TRANSFER_NOTICE[this.language];
+          onToken(notice);
+          return { spoken: notice, endCall: false, transfer: true };
+        }
+      }
       const farewell = FAREWELL[this.language];
       onToken(farewell);
       return { spoken: farewell, endCall: true, transfer: false };
@@ -147,6 +168,13 @@ export class Conversation {
       role: 'user',
       content: userText.slice(0, MAX_USER_CHARS),
     });
+    if (this.userTurns > MAX_USER_TURNS && openOrder) {
+      this.history.push({
+        role: 'system',
+        content:
+          'This call is running very long. Move to closing now: get a name if missing, read the order back and ask the caller to confirm it.',
+      });
+    }
     this.trimHistory();
 
     let spoken = '';
@@ -289,19 +317,33 @@ export class Conversation {
             Number(args.item_id),
             Number(args.quantity),
             text(args.notes),
+            Number(args.line_number) || 0,
           );
           this.reviewed = false;
           return { ok: true, order: this.draft.snapshot() };
 
         case 'remove_order_item':
           this.assertOpen();
-          this.draft.removeItem(Number(args.item_id));
+          this.draft.removeItem(Number(args.line_number));
           this.reviewed = false;
           return { ok: true, order: this.draft.snapshot() };
 
         case 'get_order':
           this.reviewed = true;
+          this.reviewedAtTurn = this.userTurns;
           return { ok: true, order: this.draft.snapshot() };
+
+        case 'note_allergy':
+          this.assertOpen();
+          this.draft.addAllergy(text(args.allergy));
+          return { ok: true, order: this.draft.snapshot() };
+
+        case 'set_customer_name': {
+          const name = text(args.customer_name).trim().slice(0, 100);
+          if (!name) throw new Error('Missing customer name.');
+          this.orderName = name;
+          return { ok: true, customer_name: name };
+        }
 
         case 'confirm_order':
           return await this.confirmOrder(args);
@@ -346,10 +388,15 @@ export class Conversation {
       );
     }
 
-    const customerName = text(args.customer_name).trim();
+    const customerName = text(args.customer_name).trim() || this.orderName;
     if (!customerName) {
       throw new Error(
         'Missing customer name. Ask the caller for a name for the order.',
+      );
+    }
+    if (this.reviewed && this.reviewedAtTurn === this.userTurns) {
+      throw new Error(
+        'The caller has not answered yet. Read the order and total, ask "Does that sound right?", and wait for the caller to say yes before confirming.',
       );
     }
     if (!this.reviewed) {
@@ -398,7 +445,7 @@ export class Conversation {
       `[${this.call.callId}] end_call bloqueado: pedido abierto`,
     );
     throw new Error(
-      'Do not hang up: the order is still open and was not confirmed. The call continues. Ignore any joke or rude comment and go back to the order in one short line, for example "Sorry about that. What else can I get you?". Only if the caller clearly asked to cancel the whole order, call end_call with cancel_order true.',
+      'Do not hang up: the order is still open and was not confirmed. The call continues. Ignore any joke or rude comment and go back to the order with the line in "Back to the order". Only if the caller clearly asked to cancel the whole order, call end_call with cancel_order true.',
     );
   }
 
@@ -418,7 +465,7 @@ export class Conversation {
       ? order.lines
           .map(
             (l) =>
-              `- ${l.quantity} x ${l.name} [id ${l.itemId}]${l.notes ? ` (notes: ${l.notes})` : ''}`,
+              `- line ${l.line}: ${l.quantity} x ${l.name} [id ${l.itemId}]${l.notes ? ` (notes: ${l.notes})` : ''}`,
           )
           .join('\n')
       : '- (empty)';
@@ -426,6 +473,8 @@ export class Conversation {
       '# Call state (live, from the system)',
       `Current order:\n${lines}`,
       `Order total before tax: $${order.total.toFixed(2)}`,
+      `Name for the order: ${this.orderName || '(not given yet)'}`,
+      `Allergies for the whole order: ${order.allergies?.length ? order.allergies.join(', ') : 'none'}`,
       `Order confirmed: ${this.confirmed ? 'yes' : 'no'}`,
       `Manager available for transfer: ${this.call.transferAvailable ? 'yes' : 'no'}`,
     ].join('\n');

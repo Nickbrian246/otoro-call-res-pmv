@@ -73,9 +73,7 @@ export function callerContext(profile: CallerProfile | null): string | null {
     );
   }
   if (profile.list === 'whitelist') {
-    parts.push(
-      'This caller is a valued regular who always picks up on time. Be especially warm.',
-    );
+    parts.push('This caller is a regular who always picks up on time.');
   }
   if (profile.usual) {
     const items = profile.usual.lines
@@ -85,7 +83,7 @@ export function callerContext(profile: CallerProfile | null): string | null {
       )
       .join('; ');
     parts.push(
-      `They often order the same thing (${profile.usual.times} times): ${items}. Only if the caller asks for "the usual" or "same as last time", add those items with set_order_item and say "Certainly." Do not offer it yourself.`,
+      `They often order the same thing (${profile.usual.times} times): ${items}. Only if the caller asks for "the usual" or "same as last time", add those items with set_order_item (line_number 0), ask how the steak is cooked if any item has steak, and say "Certainly." Do not offer it yourself.`,
     );
   }
   return parts.length ? `# Caller\n${parts.join('\n')}` : null;

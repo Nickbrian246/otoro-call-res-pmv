@@ -115,7 +115,8 @@ describe('RealtimeBridge', () => {
   it('cuelga después de la despedida, salvo que el cliente hable', async () => {
     jest.useFakeTimers();
     try {
-      const { openai, calls } = setup();
+      const { bridge, telnyx, openai, calls } = setup();
+      openai.emitJson({ type: 'response.output_audio.delta', delta: 'AAAA' });
       openai.emitJson({
         type: 'response.function_call_arguments.done',
         name: 'end_call',
@@ -128,9 +129,17 @@ describe('RealtimeBridge', () => {
         type: 'response.done',
         response: { status: 'completed' },
       });
-      await jest.advanceTimersByTimeAsync(1_000);
-      expect(calls).not.toContain('hangup');
+      // Telnyx recibe una marca tras la despedida y avisa cuando terminó de sonar.
+      expect(telnyx.sent.at(-1)).toMatchObject({
+        event: 'mark',
+        mark: { name: 'r1' },
+      });
+      await jest.advanceTimersByTimeAsync(2_500);
+      expect(calls).not.toContain('hangup'); // todavía sonando
+      bridge.onMark('r1');
       await jest.advanceTimersByTimeAsync(1_500);
+      expect(calls).not.toContain('hangup');
+      await jest.advanceTimersByTimeAsync(600);
       expect(calls).toContain('hangup');
     } finally {
       jest.useRealTimers();

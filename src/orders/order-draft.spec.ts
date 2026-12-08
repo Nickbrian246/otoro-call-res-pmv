@@ -102,4 +102,15 @@ describe('ticketName', () => {
       'ALLERGY: peanuts; no onions',
     ]);
   });
+
+  it('quita una alergia que el cliente retiró (se equivocó o bromeaba)', () => {
+    const draft = new OrderDraft(menu);
+    draft.setItem(1, 1, 'ALLERGY: shellfish; no onions');
+    draft.addAllergy('peanuts');
+    draft.removeAllergy('shellfish');
+    draft.removeAllergy('peanuts');
+    const { lines, allergies } = draft.snapshot();
+    expect(allergies).toEqual([]);
+    expect(lines[0].notes).toBe('no onions');
+  });
 });

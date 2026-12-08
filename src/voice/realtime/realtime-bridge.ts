@@ -17,6 +17,8 @@ import { encodeClientState } from '../../telnyx/client-state';
 const PCMU_BYTES_PER_SECOND = 8000;
 /** Espera tras terminar de hablar antes de colgar o transferir (si el cliente habla, se cancela). */
 const AFTER_SPEECH_GRACE_MS = 2_000;
+/** Si la marca de Telnyx no llega, margen extra sobre lo calculado (el audio empieza a sonar con retraso). */
+const FALLBACK_EXTRA_MS = 3_000;
 
 export interface RealtimeConfig {
   apiKey: string;
@@ -54,6 +56,12 @@ export class RealtimeBridge {
   private after?: 'hangup' | 'transfer';
   /** Hay una respuesta de OpenAI en curso (para no mandar response.cancel de más). */
   private responding = false;
+  /**
+   * Marca de Telnyx enviada tras el último audio: Telnyx la regresa cuando ese audio terminó de
+   * SONAR en la llamada. Colgar se cuenta desde ahí (no desde que se mandó), así no se corta la despedida.
+   */
+  private pendingMark = '';
+  private markCount = 0;
   private afterTimer?: NodeJS.Timeout;
 
   constructor(
@@ -81,6 +89,18 @@ export class RealtimeBridge {
     ws.on('close', () => {
       if (!this.ended) this.deps.log(`[${this.id}] OpenAI cerró la conexión`);
     });
+  }
+
+  /** Telnyx terminó de reproducir hasta esta marca. */
+  onMark(name: string): void {
+    if (name !== this.pendingMark) return;
+    this.pendingMark = '';
+    if (!this.after) return;
+    clearTimeout(this.afterTimer);
+    this.afterTimer = setTimeout(
+      () => void this.runAfter(),
+      AFTER_SPEECH_GRACE_MS,
+    );
   }
 
   /** Audio del cliente (base64 µ-law) desde Telnyx. */
@@ -229,18 +249,24 @@ export class RealtimeBridge {
     this.responding = false;
     const response = event.response as { status?: string } | undefined;
     if (response?.status === 'cancelled') return;
-    // Lo que falta por sonar de esta respuesta, más un margen para que el cliente conteste.
+    const hadAudio = this.responseAudioBytes > 0;
+    // Respaldo por si Telnyx no regresa la marca: lo que falta por sonar según los bytes enviados.
     const audioMs = (this.responseAudioBytes / PCMU_BYTES_PER_SECOND) * 1000;
     const remaining = Math.max(
       0,
       this.responseAudioStart + audioMs - Date.now(),
     );
     this.responseAudioBytes = 0;
-    if (!this.after) return;
+    if (hadAudio) {
+      this.pendingMark = `r${++this.markCount}`;
+      this.sendTelnyx({ event: 'mark', mark: { name: this.pendingMark } });
+    }
+    // Una respuesta sin audio (solo una tool) no es la despedida: se espera la siguiente.
+    if (!this.after || !hadAudio) return;
     clearTimeout(this.afterTimer);
     this.afterTimer = setTimeout(
       () => void this.runAfter(),
-      remaining + AFTER_SPEECH_GRACE_MS,
+      remaining + FALLBACK_EXTRA_MS + AFTER_SPEECH_GRACE_MS,
     );
   }
 

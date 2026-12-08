@@ -105,6 +105,7 @@ export class RealtimeGateway
         event?: string;
         stream_id?: string;
         media?: { payload?: string; track?: string };
+        mark?: { name?: string };
       };
       try {
         msg = JSON.parse(raw.toString()) as typeof msg;
@@ -118,6 +119,8 @@ export class RealtimeGateway
       } else if (msg.event === 'media' && msg.media?.payload) {
         if (msg.media.track && msg.media.track !== 'inbound') return;
         bridge?.onCallerAudio(msg.media.payload);
+      } else if (msg.event === 'mark' && msg.mark?.name) {
+        bridge?.onMark(msg.mark.name);
       } else if (msg.event === 'stop') {
         this.end(id);
       }

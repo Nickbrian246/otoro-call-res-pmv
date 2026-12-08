@@ -59,6 +59,7 @@ const QUICK_TOOLS = new Set([
   'remove_order_item',
   'set_customer_name',
   'note_allergy',
+  'remove_allergy',
 ]);
 
 const TRANSFER_NOTICE: Record<CallLanguage, string> = {
@@ -397,6 +398,12 @@ export class Conversation {
             text(args.notes),
             Number(args.line_number) || 0,
           );
+          this.reviewed = false;
+          return { ok: true, order: this.draft.snapshot() };
+
+        case 'remove_allergy':
+          this.assertOpen();
+          this.draft.removeAllergy(text(args.allergy));
           this.reviewed = false;
           return { ok: true, order: this.draft.snapshot() };
 

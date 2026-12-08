@@ -130,6 +130,29 @@ export class OrderDraft {
     }
   }
 
+  /**
+   * El cliente dijo que no tiene esa alergia (se equivocó o bromeaba): se quita de toda la orden
+   * y de las notas de cada línea. Es la única forma de borrar una alergia.
+   */
+  removeAllergy(allergy: string): void {
+    const what = allergy
+      .replace(/^ALLERGY:\s*/i, '')
+      .trim()
+      .toLowerCase();
+    if (!what) throw new Error('Say which allergy to remove.');
+    const matches = (a: string) => a.toLowerCase().includes(what);
+    for (let i = this.orderAllergies.length - 1; i >= 0; i--) {
+      if (matches(this.orderAllergies[i])) this.orderAllergies.splice(i, 1);
+    }
+    for (const line of this.lines.values()) {
+      line.notes = line.notes
+        .split(';')
+        .map((part) => part.trim())
+        .filter((part) => !(/^ALLERGY:/i.test(part) && matches(part)))
+        .join('; ');
+    }
+  }
+
   /** Alergia de toda la orden: se agrega a las notas de todas las líneas, también las que vengan después. */
   addAllergy(allergy: string): void {
     const clean = allergy

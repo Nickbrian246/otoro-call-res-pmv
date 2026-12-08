@@ -433,7 +433,11 @@ export class CallSession {
     if (this.ended) return;
     await this.deps.commands.startTranscription(this.id, {
       engine: this.deps.stt.engine,
-      model: this.deps.stt.model,
+      // Flux solo entiende inglés: en español se usa nova-3.
+      model:
+        this.language === 'es' && this.deps.stt.model.includes('flux')
+          ? 'deepgram/nova-3'
+          : this.deps.stt.model,
       utteranceEndMs: this.deps.stt.utteranceEndMs,
       interimResults: true,
       keyterms: await this.deps.stt.keyterms?.().catch(() => []),

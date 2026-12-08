@@ -68,7 +68,9 @@ export default (): AppConfig => {
       publicKey: env.TELNYX_PUBLIC_KEY ?? '',
       validateSignature: env.TELNYX_VALIDATE_SIGNATURE === 'true',
       sttEngine: env.TELNYX_STT_ENGINE || 'Deepgram',
-      sttModel: env.TELNYX_STT_MODEL ?? 'deepgram/nova-3',
+      // Flux detecta el fin de frase con un modelo (más rápido y corta menos al cliente). Solo inglés:
+      // en español la sesión usa nova-3.
+      sttModel: env.TELNYX_STT_MODEL ?? 'deepgram/flux',
       /** Silencio (ms) que da por terminada una frase del cliente. Menos = responde antes. */
       sttUtteranceEndMs: Math.min(
         5000,

@@ -89,6 +89,7 @@ type ToolRun = {
   transfer: boolean;
   ok: boolean;
   name: string;
+  changedOrder: boolean;
 };
 
 /** Tools que solo anotan: si salen bien y la IA ya contestó en la misma respuesta, no hace falta otra. */
@@ -100,8 +101,8 @@ const QUICK_TOOLS = new Set([
   'note_allergy',
   'remove_allergy',
 ]);
-/** Tools que cambian el pedido: un total dicho en la misma respuesta puede ser el anterior. */
-const ORDER_CHANGE_TOOLS = new Set([
+/** Tools con las que basta un "Perfect, anything else?" en la misma respuesta (sin esperar resultado). */
+const ACK_TOOLS = new Set([
   'set_order_item',
   'remove_order_item',
   'note_allergy',
@@ -142,8 +143,8 @@ export class RealtimeBridge {
   private needGoodbye = false;
   /** Lo que la IA dijo en la respuesta en curso: la lectura del pedido cuenta hasta que la respuesta termina bien. */
   private responseSaid = '';
-  /** Tools que pidió la respuesta en curso (sus nombres). */
-  private responseTools: string[] = [];
+  /** Lectura del pedido en espera de la transcripción del último turno del cliente. */
+  private deferredReadBack?: { said: string; endsAt: number };
   /** Hora en que termina de sonar la última lectura del pedido: si el cliente la interrumpe antes, no cuenta. */
   private readBackEndsAt = 0;
   /** Despedida de 5:00 en espera de que termine de cancelarse la respuesta anterior. */
@@ -290,7 +291,6 @@ export class RealtimeBridge {
       case 'response.created':
         this.responding = true;
         this.responseSaid = '';
-        this.responseTools = [];
         // Empieza a hablar otra vez: el colgado se vuelve a contar al terminar esta respuesta.
         clearTimeout(this.afterTimer);
         this.pendingMark = '';
@@ -300,8 +300,9 @@ export class RealtimeBridge {
         // Durante la despedida de los 3:30 no se corta por un ruido: se decide con la transcripción.
         if (this.farewell) return;
         // El cliente habla: se calla al instante (barge-in) y no se cuelga.
-        // Si interrumpe la lectura del pedido antes de que termine (más de 1.5 s antes), esa lectura no cuenta.
-        if (this.readBackEndsAt && Date.now() < this.readBackEndsAt - 1_500) {
+        // Si interrumpe la lectura del pedido mucho antes de que termine (más de 3 s), no la oyó completa:
+        // esa lectura no cuenta. Un "sí" o "mm-hmm" al final no la anula.
+        if (this.readBackEndsAt && Date.now() < this.readBackEndsAt - 3_000) {
           this.deps.conversation.cancelReadBack();
           this.pushStateIfChanged();
         }
@@ -322,9 +323,11 @@ export class RealtimeBridge {
       case 'conversation.item.input_audio_transcription.completed': {
         this.pendingTranscripts = Math.max(0, this.pendingTranscripts - 1);
         const said = ((event.transcript as string) ?? '').trim();
+        if (!said) this.flushDeferredReadBack();
         if (said) {
           this.deps.log(`[${this.id}] cliente: ${said}`);
           this.deps.conversation.noteCallerTurn(said);
+          this.flushDeferredReadBack();
           // El modelo ve el estado (y la lista para cerrar) actualizado también tras turnos sin tools,
           // p. ej. después del "sí" a la lectura del pedido.
           this.pushStateIfChanged();
@@ -347,10 +350,10 @@ export class RealtimeBridge {
 
       case 'conversation.item.input_audio_transcription.failed':
         this.pendingTranscripts = Math.max(0, this.pendingTranscripts - 1);
+        this.flushDeferredReadBack();
         return;
 
       case 'response.function_call_arguments.done':
-        this.responseTools.push(event.name as string);
         this.toolRuns.push(
           this.runTool(
             event.name as string,
@@ -389,7 +392,9 @@ export class RealtimeBridge {
         await new Promise((r) => setTimeout(r, 100));
       }
     }
+    const versionBefore = c.orderVersion;
     const { result, endCall, transfer } = await c.executeTool(name, args);
+    const changedOrder = c.orderVersion !== versionBefore;
     this.sendOpenAi({
       type: 'conversation.item.create',
       item: {
@@ -419,6 +424,7 @@ export class RealtimeBridge {
       transfer,
       ok: (result as { ok?: boolean }).ok === true,
       name,
+      changedOrder,
     };
   }
 
@@ -451,17 +457,12 @@ export class RealtimeBridge {
     const cancelled = response?.status === 'cancelled';
     const runs = this.toolRuns.splice(0);
     const said = this.responseSaid;
-    const changedOrder = this.responseTools.some((t) =>
-      ORDER_CHANGE_TOOLS.has(t),
-    );
     this.responseSaid = '';
     if (this.pendingForced) {
-      // La respuesta anterior ya se canceló: ahora sí la despedida de 5:00, completa.
       const text = this.pendingForced;
       this.pendingForced = undefined;
       this.responseAudioBytes = 0;
-      if (runs.length) void Promise.all(runs);
-      this.sendForcedFarewell(text);
+      void this.forcedAfterCancel(text, runs);
       return;
     }
     if (cancelled) {
@@ -483,27 +484,85 @@ export class RealtimeBridge {
       0,
       this.responseAudioStart + audioMs - Date.now(),
     );
-    // La lectura del pedido cuenta solo si la respuesta terminó completa y no cambió el pedido en ella
-    // (un total dicho junto con un cambio puede ser el anterior: la IA lo repite con el resultado).
-    const readBackNow =
-      !!said && !changedOrder && this.deps.conversation.noteReadBack(said);
-    if (readBackNow) {
-      this.readBackEndsAt = Date.now() + remaining;
-      this.pushStateIfChanged();
-    }
-    const staleReadBack = changedOrder && isReadBack(said);
+    const endsAt = Date.now() + remaining;
     this.responseAudioBytes = 0;
     if (hadAudio) {
       this.pendingMark = `r${++this.markCount}`;
       this.sendTelnyx({ event: 'mark', mark: { name: this.pendingMark } });
     }
-    if (runs.length) {
-      void this.afterTools(runs, false, hadAudio && !staleReadBack).then(() =>
-        this.scheduleAfter(hadAudio, remaining),
-      );
+    if (!runs.length) {
+      this.applyReadBack(said, endsAt);
+      this.scheduleAfter(hadAudio, remaining);
       return;
     }
-    this.scheduleAfter(hadAudio, remaining);
+    // Con tools: se espera a que terminen para saber si de verdad cambiaron el pedido.
+    void Promise.all(runs).then((done) => {
+      const changedOrder = done.some((d) => d.changedOrder);
+      // Un total dicho en la misma respuesta que un cambio real puede ser el anterior: no cuenta como
+      // lectura y se le pide a la IA que diga el total nuevo.
+      const stale = changedOrder && isReadBack(said);
+      if (!changedOrder) this.applyReadBack(said, endsAt);
+      if (stale && !this.ended) {
+        this.addSystemNote(
+          'The total you just said may be outdated because the order changed in that same reply. Tell the caller the correct new total before tax from the call state and ask "Does that sound right?". Do not read the whole order again.',
+        );
+      }
+      // Ya contestó con una pregunta ("Perfect, anything else?") junto con solo anotar: no se pide otra
+      // respuesta (si no, repite). Si solo dijo algo como "let me check", sí se pide.
+      const answered =
+        hadAudio &&
+        !stale &&
+        /\?\s*$/.test(said.trim()) &&
+        done.every((d) => d.ok && ACK_TOOLS.has(d.name));
+      return this.afterTools(runs, false, answered).then(() =>
+        this.scheduleAfter(hadAudio, remaining),
+      );
+    });
+  }
+
+  /**
+   * Registra la lectura del pedido (si lo fue). Si aún falta la transcripción del último turno del
+   * cliente, se espera a que llegue: si no, ese turno viejo ("that's all") contaría como el sí.
+   */
+  private applyReadBack(said: string, endsAt: number) {
+    if (!said.trim()) return;
+    if (this.pendingTranscripts > 0) {
+      this.deferredReadBack = { said, endsAt };
+      return;
+    }
+    if (this.deps.conversation.noteReadBack(said)) {
+      this.readBackEndsAt = endsAt;
+      this.pushStateIfChanged();
+    }
+  }
+
+  private flushDeferredReadBack() {
+    if (this.pendingTranscripts > 0 || !this.deferredReadBack) return;
+    const { said, endsAt } = this.deferredReadBack;
+    this.deferredReadBack = undefined;
+    this.applyReadBack(said, endsAt);
+  }
+
+  /** 5:00: la respuesta anterior ya se canceló. Si mientras tanto se pidió algo o un gerente, ya no aplica. */
+  private async forcedAfterCancel(text: string, runs: Promise<ToolRun>[]) {
+    const done = await Promise.all(runs);
+    if (this.ended) return;
+    if (
+      this.deps.conversation.hasItems ||
+      this.transferring ||
+      done.some((d) => d.transfer)
+    ) {
+      this.deps.log(
+        `[${this.id}] 5:00 sin efecto: ya hay pedido o transferencia`,
+      );
+      this.farewell = null;
+      if (this.after === 'hangup') this.after = undefined;
+      this.setAutoReply(true);
+      if (runs.length) this.addSystemNote(this.deps.conversation.callState);
+      if (!this.transferring) this.sendOpenAi({ type: 'response.create' });
+      return;
+    }
+    this.sendForcedFarewell(text);
   }
 
   /** Programa el colgado/transferencia tras la respuesta que acaba de terminar. */
@@ -541,7 +600,7 @@ export class RealtimeBridge {
     const c = this.deps.conversation;
     // La lectura del pedido se evalúa al terminar la respuesta (ver onResponseDone).
     if (this.responding) this.responseSaid += ` ${said}`;
-    else if (c.noteReadBack(said)) this.pushStateIfChanged();
+    else this.applyReadBack(said, Date.now());
     if (!isGoodbye(said) || !c.isConfirmed) return;
     this.after = this.after ?? 'hangup';
     // Si la respuesta ya terminó, se espera su marca (o, si no hubo audio, solo el margen).

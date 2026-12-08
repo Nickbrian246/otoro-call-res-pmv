@@ -164,6 +164,8 @@ export class Conversation {
   private awaitingYes = false;
   /** Se leyó en voz alta el pedido (esta versión): lo que marca la lista para cerrar. get_order solo no cuenta. */
   private heardReadBack = false;
+  /** Ya se leyó el pedido alguna vez en la llamada: tras un cambio basta decir qué cambió y el total. */
+  private everReadBack = false;
   language: CallLanguage = 'en';
   /** Resumen del pedido sin confirmar, para el log si la llamada se corta. Vacío si no hay nada abierto. */
   get openOrderSummary(): string {
@@ -330,6 +332,7 @@ export class Conversation {
         tool_calls: toolCalls,
       });
       let allQuick = toolCalls.length > 0;
+      const versionBefore = this.orderKey();
       for (const call of toolCalls) {
         if (call.type !== 'function') continue;
         const result = await this.runTool(
@@ -364,7 +367,8 @@ export class Conversation {
       // Ya dijo su respuesta ("Perfect.") junto con anotar el platillo y todo salió bien: no hace
       // falta otra vuelta al modelo. Ahorra ~1 s por platillo.
       if (allQuick && content.trim()) {
-        this.noteReadBack(spoken);
+        // Un total dicho junto con un cambio puede ser el anterior: no cuenta como lectura.
+        if (this.orderKey() === versionBefore) this.noteReadBack(spoken);
         return { spoken, endCall, transfer };
       }
     }
@@ -423,6 +427,7 @@ export class Conversation {
     this.reviewedAtTurn = this.userTurns;
     this.reviewed = true;
     this.heardReadBack = true;
+    this.everReadBack = true;
     this.awaitingYes = true;
     return true;
   }
@@ -680,6 +685,11 @@ export class Conversation {
     this.awaitingYes = false;
   }
 
+  /** Huella del pedido actual (cambia con cualquier cambio real: platillos, notas, alergias). */
+  get orderVersion(): string {
+    return this.orderKey();
+  }
+
   private orderKey(): string {
     return JSON.stringify(this.draft.snapshot());
   }
@@ -699,8 +709,9 @@ export class Conversation {
       next = 'Say the closing line with the order number and hang up.';
     else if (!hasItems) next = 'Take the order.';
     else if (!readBack)
-      next =
-        'Keep taking items. When the caller is done (or asks to hear the order), read it back once and ask "Does that sound right?".';
+      next = this.everReadBack
+        ? 'The order changed after the read-back. When the caller is done, tell them only what changed and the new total before tax, and ask "Does that sound right?".'
+        : 'Keep taking items. When the caller is done (or asks to hear the order), read it back once and ask "Does that sound right?".';
     else if (!approved)
       next = this.awaitingYes
         ? 'Wait for the caller\'s answer to "Does that sound right?". Do not read the order again unless something changes or the caller asks.'

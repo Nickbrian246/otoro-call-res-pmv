@@ -38,6 +38,7 @@ function setup() {
     noteCallerTurn: jest.fn(),
     noteReadBack: jest.fn(() => false),
     cancelReadBack: jest.fn(),
+    orderVersion: 'v1',
     executeTool,
   } as unknown as Conversation;
   const bridge = new RealtimeBridge(
@@ -411,7 +412,15 @@ describe('RealtimeBridge: lectura del pedido, totales y despedida de 5:00', () =
   });
 
   it('un total dicho junto con un cambio no cuenta como lectura y se pide otra respuesta', async () => {
-    const { openai, conversation } = setup();
+    const { openai, conversation, executeTool } = setup();
+    executeTool.mockImplementationOnce(() => {
+      (conversation as unknown as { orderVersion: string }).orderVersion = 'v2';
+      return Promise.resolve({
+        result: { ok: true },
+        endCall: false,
+        transfer: false,
+      });
+    });
     const before = openai.sent.length;
     openai.emitJson({ type: 'response.created' });
     openai.emitJson({ type: 'response.output_audio.delta', delta: 'AAAA' });
@@ -476,9 +485,55 @@ describe('RealtimeBridge: lectura del pedido, totales y despedida de 5:00', () =
         type: 'response.done',
         response: { status: 'cancelled' },
       });
+      await jest.advanceTimersByTimeAsync(0);
       expect(openai.sent.slice(before).some(farewell)).toBe(true);
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('si solo dijo "let me check" con get_order, sí se pide la respuesta siguiente (sin silencio)', async () => {
+    const { openai } = setup();
+    const before = openai.sent.length;
+    openai.emitJson({ type: 'response.created' });
+    openai.emitJson({ type: 'response.output_audio.delta', delta: 'AAAA' });
+    tool(openai, 'get_order', 'c1');
+    openai.emitJson({
+      type: 'response.output_audio_transcript.done',
+      transcript: 'Sure, let me pull up your order.',
+    });
+    openai.emitJson({
+      type: 'response.done',
+      response: { status: 'completed' },
+    });
+    await flush();
+    expect(creates(openai, before)).toBe(1);
+  });
+
+  it('si falta la transcripción del cliente, la lectura se registra hasta que llega', () => {
+    const { openai, conversation } = setup();
+    openai.emitJson({ type: 'input_audio_buffer.committed' });
+    openai.emitJson({ type: 'response.created' });
+    openai.emitJson({
+      type: 'response.output_audio_transcript.done',
+      transcript:
+        "Okay, let's confirm your order: one California Roll. Your total is six dollars before tax. Does that sound right?",
+    });
+    openai.emitJson({
+      type: 'response.done',
+      response: { status: 'completed' },
+    });
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const noteReadBack = conversation.noteReadBack as jest.Mock;
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const noteCallerTurn = conversation.noteCallerTurn as jest.Mock;
+    expect(noteReadBack).not.toHaveBeenCalled();
+    openai.emitJson({
+      type: 'conversation.item.input_audio_transcription.completed',
+      transcript: "that's all, thanks",
+    });
+    expect(noteCallerTurn.mock.invocationCallOrder[0]).toBeLessThan(
+      noteReadBack.mock.invocationCallOrder[0],
+    );
   });
 });

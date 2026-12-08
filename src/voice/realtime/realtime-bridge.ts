@@ -103,7 +103,9 @@ const QUICK_TOOLS = new Set([
 ]);
 /** La IA dijo un total (para corregirlo si el pedido cambió en esa misma respuesta). */
 function mentionsTotal(said: string): boolean {
-  return /\btotal\b|before tax|antes de impuestos/i.test(said);
+  return /\b(your|the|new) total\b|before tax|\bdollars?\b|antes de impuestos|\bsu total\b|d[oó]lares/i.test(
+    said,
+  );
 }
 
 export class RealtimeBridge {
@@ -143,6 +145,8 @@ export class RealtimeBridge {
   /** Cuándo empezó cada turno del cliente (item_id → hora) y cuándo empezó la respuesta en curso. */
   private turnStartedAt = new Map<string, number>();
   private responseStartedAt = 0;
+  /** Número de orden de cada mensaje de OpenAI: ordena eventos que llegan en el mismo milisegundo. */
+  private seq = 0;
   /** Cuándo empezó la respuesta con la última lectura del pedido: un turno anterior no es la respuesta a ella. */
   private readBackStartedAt = 0;
   /** Hora en que termina de sonar la última lectura del pedido: si el cliente la interrumpe antes, no cuenta. */
@@ -277,6 +281,7 @@ export class RealtimeBridge {
     } catch {
       return;
     }
+    const seq = ++this.seq;
     switch (event.type) {
       case 'response.output_audio.delta':
       case 'response.audio.delta': {
@@ -291,13 +296,17 @@ export class RealtimeBridge {
       case 'response.created':
         this.responding = true;
         this.responseSaid = '';
-        this.responseStartedAt = Date.now();
+        this.responseStartedAt = seq;
         // Empieza a hablar otra vez: el colgado se vuelve a contar al terminar esta respuesta.
         clearTimeout(this.afterTimer);
         this.pendingMark = '';
         return;
 
       case 'input_audio_buffer.speech_started':
+        // El turno cuenta desde que el cliente EMPIEZA a hablar (no desde que termina).
+        if (typeof event.item_id === 'string') {
+          this.turnStartedAt.set(event.item_id, seq);
+        }
         // Durante la despedida de los 3:30 no se corta por un ruido: se decide con la transcripción.
         if (this.farewell) return;
         // El cliente habla: se calla al instante (barge-in) y no se cuelga.
@@ -320,8 +329,11 @@ export class RealtimeBridge {
 
       case 'input_audio_buffer.committed':
         this.pendingTranscripts++;
-        if (typeof event.item_id === 'string') {
-          this.turnStartedAt.set(event.item_id, Date.now());
+        if (
+          typeof event.item_id === 'string' &&
+          !this.turnStartedAt.has(event.item_id)
+        ) {
+          this.turnStartedAt.set(event.item_id, seq);
         }
         return;
 
@@ -481,7 +493,10 @@ export class RealtimeBridge {
     if (cancelled) {
       this.responseAudioBytes = 0;
       if (runs.length) {
-        void this.afterTools(runs, true);
+        // Si en lo cancelado se pidió el gerente, se transfiere ya (no se espera otra respuesta).
+        void this.afterTools(runs, true).then(() => {
+          if (this.after === 'transfer') this.scheduleAfter(false, 0);
+        });
         return;
       }
       if (this.replyAfterCancel) {
@@ -611,7 +626,8 @@ export class RealtimeBridge {
     const c = this.deps.conversation;
     // La lectura del pedido se evalúa al terminar la respuesta (ver onResponseDone).
     if (this.responding) this.responseSaid += ` ${said}`;
-    else this.applyReadBack(said, Date.now(), this.responseStartedAt);
+    else
+      this.applyReadBack(said, Date.now(), this.responseStartedAt || this.seq);
     if (!isGoodbye(said) || !c.isConfirmed) return;
     this.after = this.after ?? 'hangup';
     // Si la respuesta ya terminó, se espera su marca (o, si no hubo audio, solo el margen).

@@ -602,7 +602,9 @@ export class Conversation {
     }
     if (this.reviewed && !this.affirmed) {
       throw new Error(
-        'The caller has not clearly said yes to the read-back. Ask "Does that sound right?" and confirm only after a clear yes.',
+        this.heardReadBack
+          ? 'The caller has not clearly said yes to the read-back. Ask "Does that sound right?" and confirm only after a clear yes.'
+          : 'The caller did not hear the full read-back. Read the order and the total before tax, ask "Does that sound right?", and confirm only after a clear yes.',
       );
     }
     if (!this.reviewed) {

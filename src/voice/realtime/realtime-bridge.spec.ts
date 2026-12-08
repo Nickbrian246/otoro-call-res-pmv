@@ -510,14 +510,17 @@ describe('RealtimeBridge: lectura del pedido, totales y despedida de 5:00', () =
     expect(creates(openai, before)).toBe(1);
   });
 
-  it('un turno del cliente dicho antes de la lectura (transcripción tardía) no cuenta como respuesta', async () => {
+  it('un turno del cliente dicho antes de la lectura (transcripción tardía) no cuenta como respuesta', () => {
     jest.useFakeTimers();
     try {
       const { openai, conversation } = setup();
       (conversation.noteReadBack as jest.Mock).mockReturnValue(true);
+      openai.emitJson({
+        type: 'input_audio_buffer.speech_started',
+        item_id: 'u1',
+      });
       openai.emitJson({ type: 'input_audio_buffer.committed', item_id: 'u1' });
-      await jest.advanceTimersByTimeAsync(50);
-      openai.emitJson({ type: 'response.created' });
+      openai.emitJson({ type: 'response.created' }); // mismo milisegundo que el commit
       openai.emitJson({
         type: 'response.output_audio_transcript.done',
         transcript:
@@ -566,5 +569,32 @@ describe('RealtimeBridge: lectura del pedido, totales y despedida de 5:00', () =
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('un "sí" que el cliente empieza a decir después de la lectura sí cuenta', () => {
+    const { openai, conversation } = setup();
+    (conversation.noteReadBack as jest.Mock).mockReturnValue(true);
+    openai.emitJson({ type: 'response.created' });
+    openai.emitJson({
+      type: 'response.output_audio_transcript.done',
+      transcript:
+        "Okay, let's confirm your order: one California Roll. Your total is six dollars before tax. Does that sound right?",
+    });
+    openai.emitJson({
+      type: 'response.done',
+      response: { status: 'completed' },
+    });
+    openai.emitJson({
+      type: 'input_audio_buffer.speech_started',
+      item_id: 'u2',
+    });
+    openai.emitJson({ type: 'input_audio_buffer.committed', item_id: 'u2' });
+    openai.emitJson({
+      type: 'conversation.item.input_audio_transcription.completed',
+      item_id: 'u2',
+      transcript: 'yes',
+    });
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    expect(conversation.noteCallerTurn).toHaveBeenLastCalledWith('yes', false);
   });
 });

@@ -55,7 +55,7 @@ export default (): AppConfig => {
     isProduction: env.NODE_ENV === 'production',
     openai: {
       apiKey: env.OPENAI_API_KEY ?? '',
-      model: env.OPENAI_MODEL || 'gpt-4.1-mini',
+      model: env.OPENAI_MODEL || 'gpt-6-luna',
     },
     telnyx: {
       apiKey: env.TELNYX_API_KEY ?? '',

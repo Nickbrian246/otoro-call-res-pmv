@@ -16,6 +16,17 @@ const MAX_HISTORY_MESSAGES = 40;
 const MAX_TOOL_ROUNDS = 8;
 const MAX_REPLY_TOKENS = 300;
 
+/**
+ * Modelos nuevos de OpenAI (gpt-5.4+, gpt-6…) razonan por defecto, y en Chat Completions solo aceptan
+ * tools con reasoning_effort "none" (si no, la API responde error). Además "none" es lo más rápido para
+ * una llamada. Los gpt-4.x no aceptan el parámetro, así que a esos no se les manda.
+ */
+export function reasoningParams(model: string): { reasoning_effort?: 'none' } {
+  return /^gpt-(5\.[4-9]|[6-9])/.test(model)
+    ? { reasoning_effort: 'none' }
+    : {};
+}
+
 export type CallLanguage = 'en' | 'es';
 
 const FAREWELL: Record<CallLanguage, string> = {
@@ -146,6 +157,7 @@ export class Conversation {
             ],
             tools: ORDER_TOOLS,
             max_completion_tokens: MAX_REPLY_TOKENS,
+            ...(reasoningParams(this.model) as object),
             stream: true,
           },
           { signal },

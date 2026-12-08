@@ -1,7 +1,12 @@
 import type OpenAI from 'openai';
 import { MenuItem } from '../menu/menu.entities';
 import { OrderDraft } from '../orders/order-draft';
-import { CallContext, CallLanguage, Conversation } from './conversation';
+import {
+  CallContext,
+  CallLanguage,
+  Conversation,
+  reasoningParams,
+} from './conversation';
 
 type Turn = { say?: string; tools?: [name: string, args: object][] };
 
@@ -190,5 +195,15 @@ describe('Conversation', () => {
     await say('one california roll');
     expect(toolResults()[0].error).toMatch(/not available for this number/);
     expect(submit).not.toHaveBeenCalled();
+  });
+});
+
+describe('reasoningParams', () => {
+  it('manda reasoning_effort "none" a los modelos que razonan y nada a gpt-4.x', () => {
+    expect(reasoningParams('gpt-6-luna')).toEqual({ reasoning_effort: 'none' });
+    expect(reasoningParams('gpt-5.6-luna')).toEqual({
+      reasoning_effort: 'none',
+    });
+    expect(reasoningParams('gpt-4.1-mini')).toEqual({});
   });
 });

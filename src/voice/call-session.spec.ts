@@ -25,6 +25,7 @@ function setup(
   silenceMs = 0,
   pauseMs = 0,
   replyDelayMs = 0,
+  hasItems?: boolean,
 ) {
   const received: string[] = [];
   const calls: [string, ...unknown[]][] = [];
@@ -47,6 +48,7 @@ function setup(
   };
   const conversation: ConversationLike = {
     language: 'en',
+    ...(hasItems === undefined ? {} : { hasItems }),
     reply(text: string, handlers: ReplyHandlers): Promise<ReplyResult> {
       received.push(text);
       const step = script.shift();
@@ -340,5 +342,45 @@ describe('muletillas y frases a medias', () => {
     expect(looksUnfinished('a chicken bowl with')).toBe(true);
     expect(looksUnfinished('can I get')).toBe(true);
     expect(looksUnfinished('Sesame chicken.')).toBe(false);
+  });
+});
+
+describe('CallSession: nadie contesta', () => {
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  const run = async (hasItems: boolean) => {
+    const t = setup(
+      [
+        { tokens: ['Are you still there?'] },
+        { tokens: ['Are you still there?'] },
+      ],
+      null,
+      20,
+      0,
+      0,
+      hasItems,
+    );
+    t.session.onAnswered();
+    await t.session.idle();
+    for (let i = 0; i < 3; i++) {
+      t.session.onSpeakEnded();
+      await wait(60);
+      await t.session.idle();
+    }
+    t.session.onSpeakEnded(); // terminó la despedida, si la hubo
+    await t.session.idle();
+    return t;
+  };
+
+  it('con el pedido vacío, tras dos avisos se despide y cuelga', async () => {
+    const { received, spoken, names } = await run(false);
+    expect(received).toEqual(['[silence]', '[silence]']);
+    expect(spoken().at(-1)).toMatch(/can't hear anyone/);
+    expect(names()).toContain('hangup');
+  });
+
+  it('con platillos en el pedido no cuelga por silencio', async () => {
+    const { names } = await run(true);
+    expect(names()).not.toContain('hangup');
   });
 });

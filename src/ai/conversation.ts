@@ -34,6 +34,21 @@ const FAREWELL: Record<CallLanguage, string> = {
   es: 'Muchas gracias por llamar. ¡Que tenga un excelente día!',
 };
 
+/** Platillos con carne de res: la cocina necesita el término. */
+const STEAK = /\b(?:steak|filet|filete|ribeye|sirloin)\b/i;
+/** Términos de la carne, en inglés o español. */
+const DONENESS =
+  /\b(?:rare|medium|well|blue|bien\s+cocid[ao]|t[eé]rmino|tres\s+cuartos|rojo|jugos[ao])\b/i;
+
+/** Nombres de los platillos con steak o filet que no traen el término en sus notas. */
+export function missingDoneness(
+  lines: { name: string; notes: string }[],
+): string[] {
+  return lines
+    .filter((l) => STEAK.test(l.name) && !DONENESS.test(l.notes))
+    .map((l) => l.name);
+}
+
 const TRANSFER_NOTICE: Record<CallLanguage, string> = {
   en: "One moment, please. I'll connect you with a manager.",
   es: 'Un momento, por favor. Le comunico con un gerente.',
@@ -93,6 +108,10 @@ export class Conversation {
   /** true si la orden se leyó (get_order) después de su último cambio. */
   private reviewed = false;
   language: CallLanguage = 'en';
+  /** true si el pedido tiene platillos (para no colgar por silencio con un pedido a medias). */
+  get hasItems(): boolean {
+    return !this.draft.isEmpty;
+  }
   /** Contexto de quien llama; va aparte del system prompt para no romper la caché. */
   private readonly callerNote: string | null;
 
@@ -320,6 +339,12 @@ export class Conversation {
     this.assertOpen();
     this.assertCanOrder();
     if (this.draft.isEmpty) throw new Error('The order is empty.');
+    const uncooked = missingDoneness(this.draft.snapshot().lines);
+    if (uncooked.length) {
+      throw new Error(
+        `Missing how the steak is cooked for: ${uncooked.join(', ')}. Ask the caller "How would you like your steak cooked?", save it in that item's notes with set_order_item, read the order back again, and only then confirm.`,
+      );
+    }
 
     const customerName = text(args.customer_name).trim();
     if (!customerName) {

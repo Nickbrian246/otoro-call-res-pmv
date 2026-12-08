@@ -19,9 +19,17 @@ const TRANSFER_FAILED: Record<CallLanguage, string> = {
   es: 'Disculpe, no pude comunicarme con un gerente en este momento. Puedo seguir ayudándole con su pedido.',
 };
 
+/** Despedida cuando nadie habla y el pedido sigue vacío. */
+const NO_ANSWER_FAREWELL: Record<CallLanguage, string> = {
+  en: "I can't hear anyone on the line. Please call us back anytime. Goodbye!",
+  es: 'No escucho a nadie en la línea. Llámenos de nuevo cuando guste. ¡Hasta luego!',
+};
+
 /** Lo que la sesión necesita de la conversación con la IA (ver ai/conversation.ts). */
 export interface ConversationLike {
   language: CallLanguage;
+  /** true si el pedido ya tiene platillos. */
+  readonly hasItems?: boolean;
   reply(
     userText: string,
     handlers: ReplyHandlers,
@@ -227,7 +235,24 @@ export class CallSession {
     const ms = short ? (this.deps.pauseMs ?? 0) : (this.deps.silenceMs ?? 0);
     if (!ms || this.ended || this.transferring || this.after || this.current)
       return;
-    if (this.silencePrompts >= 2) return;
+    if (this.silencePrompts >= 2) {
+      // Ya se preguntó dos veces. Si el pedido sigue vacío, se espera un poco más y se cuelga
+      // para no dejar la línea ocupada; con platillos se sigue esperando.
+      if (short || this.conversation?.hasItems !== false) return;
+      this.silenceTimer = setTimeout(() => {
+        if (this.ended || this.transferring || this.after || this.current)
+          return;
+        if (this.pendingSpeech > 0 || this.conversation?.hasItems !== false)
+          return;
+        this.deps.log(`[${this.id}] sin respuesta y pedido vacío: se cuelga`);
+        this.enqueue(async () => {
+          const farewell = NO_ANSWER_FAREWELL[this.language];
+          await this.speak(farewell);
+          this.scheduleAfter('hangup', farewell);
+        });
+      }, ms * 2);
+      return;
+    }
     this.silenceTimer = setTimeout(() => {
       if (this.ended || this.transferring || this.after || this.current) return;
       if (this.pendingSpeech > 0) return;

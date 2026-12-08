@@ -3,6 +3,7 @@ import { MenuItem } from '../menu/menu.entities';
 import { OrderDraft } from '../orders/order-draft';
 import {
   CallContext,
+  missingDoneness,
   CallLanguage,
   Conversation,
   reasoningParams,
@@ -225,5 +226,18 @@ describe('reasoningParams', () => {
 
     const cancel = await say('cancel my whole order');
     expect(cancel.endCall).toBe(true);
+  });
+});
+
+describe('missingDoneness', () => {
+  it('pide el término solo en platillos con steak o filet que no lo traen', () => {
+    expect(
+      missingDoneness([
+        { name: 'Steak Dinner', notes: 'fried rice' },
+        { name: 'Filet Mignon Combo', notes: 'fried rice, medium rare' },
+        { name: 'Chicken Dinner', notes: '' },
+        { name: 'Steak Bowl', notes: 'well done' },
+      ]),
+    ).toEqual(['Steak Dinner']);
   });
 });

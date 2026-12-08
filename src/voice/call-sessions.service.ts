@@ -163,7 +163,12 @@ export class CallSessionsService implements OnApplicationShutdown {
           ? { keyterms: () => this.ai.menuKeyterms(location.id) }
           : {}),
       },
-      replyDelayMs: this.config.get<number>('callReplyDelayMs') ?? 900,
+      // Con Deepgram Flux el fin de frase lo detecta el modelo (más preciso): basta una espera corta.
+      replyDelayMs:
+        process.env.CALL_REPLY_DELAY_MS === undefined &&
+        (this.config.get<string>('telnyx.sttModel') ?? '').includes('flux')
+          ? 300
+          : (this.config.get<number>('callReplyDelayMs') ?? 900),
       silenceMs: this.config.get<number>('callSilenceMs') ?? 3_800,
       pauseMs: this.config.get<number>('callPauseMs') ?? 1_300,
       transferTarget: async () =>

@@ -141,6 +141,10 @@ export class CallSession {
   /** Frases enviadas a Telnyx que aún no terminan de decirse, y las que el cliente sí alcanzó a oír. */
   private speaking: string[] = [];
   private spokenHeard: string[] = [];
+  /** Medición de latencia: cuándo llegó la última frase final del cliente y cuándo se le contestó. */
+  private lastHeardAt = 0;
+  private replyStartedAt = 0;
+  private firstAudioAt = 0;
   /** El cliente cortó a la IA: antes de contestarle se corrige el historial con lo que sí oyó. */
   private interrupted = false;
   /** Comandos speak enviados cuyo call.speak.ended aún no llega. */
@@ -226,6 +230,7 @@ export class CallSession {
     }
     this.current?.abort();
     this.heard.push(said);
+    this.lastHeardAt = Date.now();
     this.scheduleReply();
   }
 
@@ -345,6 +350,8 @@ export class CallSession {
     }
     this.spokenHeard = [];
     const controller = (this.current = new AbortController());
+    this.replyStartedAt = Date.now();
+    this.firstAudioAt = 0;
     const sentences: string[] = [];
     const chunker = new SentenceChunker((sentence) => sentences.push(sentence));
     let sent = Promise.resolve();
@@ -362,6 +369,10 @@ export class CallSession {
         {
           onToken: (token) => {
             chunker.push(token);
+            drain();
+          },
+          onFlush: () => {
+            chunker.end();
             drain();
           },
           onLanguage: (language) => {
@@ -391,6 +402,15 @@ export class CallSession {
 
   private async speak(text: string): Promise<void> {
     if (this.ended) return;
+    if (!this.firstAudioAt && this.replyStartedAt) {
+      this.firstAudioAt = Date.now();
+      const heard = this.lastHeardAt
+        ? this.replyStartedAt - this.lastHeardAt
+        : 0;
+      this.deps.log(
+        `[${this.id}] latencia: espera ${heard} ms + modelo ${this.firstAudioAt - this.replyStartedAt} ms hasta mandar la voz`,
+      );
+    }
     const voice = this.deps.voice[this.language];
     const stop = this.interruptNext ? 'all' : undefined;
     this.interruptNext = false;

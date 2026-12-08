@@ -54,6 +54,7 @@ export function missingDoneness(
 
 /** Tools que solo anotan: si salen bien y el modelo ya habló, no se le pide otra respuesta. */
 const QUICK_TOOLS = new Set([
+  'get_order',
   'set_order_item',
   'remove_order_item',
   'set_customer_name',
@@ -96,6 +97,8 @@ export interface ReplyHandlers {
   onToken: (token: string) => void;
   /** La IA cambió el idioma de la llamada: hay que cambiar STT y voz antes de seguir hablando. */
   onLanguage: (language: CallLanguage) => void;
+  /** El modelo terminó su texto y empezó a llamar tools: decir ya lo que lleva, sin esperar. */
+  onFlush?: () => void;
 }
 
 export interface ReplyResult {
@@ -152,7 +155,7 @@ export class Conversation {
    */
   async reply(
     userText: string,
-    { onToken, onLanguage }: ReplyHandlers,
+    { onToken, onLanguage, onFlush }: ReplyHandlers,
     signal: AbortSignal,
   ): Promise<ReplyResult> {
     // "[pause]" y "[silence]" los manda el sistema, no el cliente: no cuentan como turno ni como un "sí".
@@ -219,15 +222,30 @@ export class Conversation {
             max_completion_tokens: MAX_REPLY_TOKENS,
             ...(reasoningParams(this.model) as object),
             stream: true,
+            stream_options: { include_usage: true },
+            // Misma llave por sucursal: OpenAI reutiliza el prompt en caché (más rápido y barato).
+            prompt_cache_key: `otoro-call-${this.call.locationId}`,
           },
           { signal },
         );
 
+        let flushed = false;
         for await (const chunk of stream) {
+          if (chunk.usage) {
+            const cached =
+              chunk.usage.prompt_tokens_details?.cached_tokens ?? 0;
+            this.logger.log(
+              `[${this.call.callId}] tokens: ${chunk.usage.prompt_tokens} entrada (${cached} en caché), ${chunk.usage.completion_tokens} salida`,
+            );
+          }
           const delta = chunk.choices[0]?.delta;
           if (delta?.content) {
             content += delta.content;
             onToken(delta.content);
+          }
+          if (delta?.tool_calls?.length && !flushed) {
+            flushed = true;
+            if (content) onFlush?.();
           }
           for (const part of delta?.tool_calls ?? []) {
             const call = (toolCalls[part.index] ??= {

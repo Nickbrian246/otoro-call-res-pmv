@@ -52,32 +52,38 @@ export function missingDoneness(
     .map((l) => l.name);
 }
 
-/** "Sí" claro del cliente (inglés o español), sin un "no", "wait" o cambio en la misma frase. */
 /** La IA está leyendo el pedido para que el cliente lo confirme. */
 export function isReadBack(said: string): boolean {
   return (
-    /(confirm (your|the) order|confirm(e)?mos (tu|su) (orden|pedido))/i.test(
+    /(confirm (your|the) order|confirm(e)?mos (tu|su) (orden|pedido)|confirmar (tu|su) (orden|pedido))/i.test(
       said,
     ) ||
-    (/\b(total)\b/i.test(said) && isConfirmQuestion(said))
+    (/\b(total|before tax|dollars?)\b|antes de impuestos|d[oó]lares/i.test(
+      said,
+    ) &&
+      isConfirmQuestion(said))
   );
 }
 
 /** "Does that sound right?" y equivalentes: la pregunta tras leer el pedido. */
 export function isConfirmQuestion(said: string): boolean {
-  return /((does|is) (that|this|everything) (sound |look )?(right|correct|good)|sound(s)? right|est[aá] (todo )?(bien|correcto)\?|suena bien\?|es correcto\?)/i.test(
+  return /((does|is) (that|this|everything) (sound |look )?(right|correct|good)|sound(s)? (right|good)|did i get (that|everything|it) right|how does that sound|is that (all )?(right|correct)|est[aá] (todo )?(bien|correcto)|suena bien|es correcto|le parece bien|todo (bien|correcto)\?)/iu.test(
     said,
   );
 }
 
+/** "Sí" claro del cliente (inglés o español), sin un "no", "wait" o cambio en la misma frase. */
 export function isAffirmative(said: string): boolean {
   const t = said.toLowerCase();
-  if (/\b(no|nope|not|wrong|wait|change|actually|hold on|but)\b/.test(t)) {
+  // Límites de palabra que entienden acentos ("sí."): \b de JS no toma la í como letra.
+  const word = (alts: string) =>
+    new RegExp(`(?<![\\p{L}])(${alts})(?![\\p{L}])`, 'u');
+  if (word('no|nope|not|wrong|wait|change|actually|hold on|but').test(t)) {
     return false;
   }
-  return /\b(yes|yeah|yep|yup|ya|correct|right|sure|ok|okay|perfect|confirm|exactly|go ahead|sounds (good|great|right|perfect)|looks good|all good|that'?s (it|right|correct|all)|s[ií]|correcto|claro|perfecto|dale|est[aá] bien|as[ií] es)\b/.test(
-    t,
-  );
+  return word(
+    "yes|yeah|yep|yup|ya|mm-?hmm|uh-?huh|correct|right|sure|ok|okay|perfect|great|absolutely|confirm|exactly|go ahead|sounds (good|great|right|perfect)|looks good|all good|that'?s (it|right|correct|all|good)|s[ií]|correcto|claro|perfecto|dale|est[aá] bien|as[ií] es|de acuerdo",
+  ).test(t);
 }
 
 /** Tools que solo anotan: si salen bien y el modelo ya habló, no se le pide otra respuesta. */
@@ -156,6 +162,8 @@ export class Conversation {
   private affirmed = false;
   /** Se le acaba de preguntar al cliente si el pedido leído está bien: solo su siguiente turno cuenta como el sí. */
   private awaitingYes = false;
+  /** Se leyó en voz alta el pedido (esta versión): lo que marca la lista para cerrar. get_order solo no cuenta. */
+  private heardReadBack = false;
   language: CallLanguage = 'en';
   /** Resumen del pedido sin confirmar, para el log si la llamada se corta. Vacío si no hay nada abierto. */
   get openOrderSummary(): string {
@@ -356,6 +364,7 @@ export class Conversation {
       // Ya dijo su respuesta ("Perfect.") junto con anotar el platillo y todo salió bien: no hace
       // falta otra vuelta al modelo. Ahorra ~1 s por platillo.
       if (allQuick && content.trim()) {
+        this.noteReadBack(spoken);
         return { spoken, endCall, transfer };
       }
     }
@@ -403,7 +412,7 @@ export class Conversation {
     if (this.draft.isEmpty || this.confirmed) return;
     if (!isReadBack(said)) {
       // Solo la pregunta otra vez ("Does that sound right?") sobre un pedido ya leído y sin cambios.
-      if (this.reviewed && isConfirmQuestion(said)) {
+      if (this.reviewed && this.heardReadBack && isConfirmQuestion(said)) {
         this.reviewedAtTurn = this.userTurns;
         this.awaitingYes = true;
       }
@@ -412,6 +421,7 @@ export class Conversation {
     if (!this.reviewed) this.affirmed = false;
     this.reviewedAtTurn = this.userTurns;
     this.reviewed = true;
+    this.heardReadBack = true;
     this.awaitingYes = true;
   }
 
@@ -470,7 +480,7 @@ export class Conversation {
             text(args.notes),
             Number(args.line_number) || 0,
           );
-          if (this.orderKey() !== before) this.reviewed = false;
+          if (this.orderKey() !== before) this.orderChanged();
           return { ok: true, order: this.draft.snapshot() };
         }
 
@@ -478,14 +488,14 @@ export class Conversation {
           this.assertOpen();
           const beforeAllergy = this.orderKey();
           this.draft.removeAllergy(text(args.allergy));
-          if (this.orderKey() !== beforeAllergy) this.reviewed = false;
+          if (this.orderKey() !== beforeAllergy) this.orderChanged();
           return { ok: true, order: this.draft.snapshot() };
         }
 
         case 'remove_order_item':
           this.assertOpen();
           this.draft.removeItem(Number(args.line_number));
-          this.reviewed = false;
+          this.orderChanged();
           return { ok: true, order: this.draft.snapshot() };
 
         case 'get_order':
@@ -498,10 +508,13 @@ export class Conversation {
           this.reviewed = true;
           return { ok: true, order: this.draft.snapshot() };
 
-        case 'note_allergy':
+        case 'note_allergy': {
           this.assertOpen();
+          const beforeNote = this.orderKey();
           this.draft.addAllergy(text(args.allergy));
+          if (this.orderKey() !== beforeNote) this.orderChanged();
           return { ok: true, order: this.draft.snapshot() };
+        }
 
         case 'set_customer_name': {
           const name = text(args.customer_name).trim().slice(0, 100);
@@ -652,6 +665,13 @@ export class Conversation {
   }
 
   /** Huella del pedido: para saber si un set_order_item realmente cambió algo (y no pedir otra lectura). */
+  /** El pedido cambió: hay que leerlo otra vez (una vez) y volver a pedir el sí. */
+  private orderChanged(): void {
+    this.reviewed = false;
+    this.heardReadBack = false;
+    this.awaitingYes = false;
+  }
+
   private orderKey(): string {
     return JSON.stringify(this.draft.snapshot());
   }
@@ -662,7 +682,7 @@ export class Conversation {
    */
   private checklist(): string {
     const hasItems = !this.draft.isEmpty;
-    const readBack = hasItems && this.reviewed;
+    const readBack = hasItems && this.reviewed && this.heardReadBack;
     const approved = readBack && this.affirmed;
     const named = !!this.orderName;
     const box = (done: boolean) => (done ? '[x]' : '[ ]');
@@ -674,8 +694,9 @@ export class Conversation {
       next =
         'Keep taking items. When the caller is done (or asks to hear the order), read it back once and ask "Does that sound right?".';
     else if (!approved)
-      next =
-        'Wait for the caller to say yes to the read-back. Do not read it again unless something changes or the caller asks.';
+      next = this.awaitingYes
+        ? 'Wait for the caller\'s answer to "Does that sound right?". Do not read the order again unless something changes or the caller asks.'
+        : 'The caller heard the order but has not said yes. When they are done, read it back once more and ask "Does that sound right?".';
     else if (!named)
       next = this.call.caller?.name
         ? `Do not read the order again. Ask "Is this under ${this.call.caller.name}?"`

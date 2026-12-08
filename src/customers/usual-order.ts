@@ -69,7 +69,7 @@ export function callerContext(profile: CallerProfile | null): string | null {
   }
   if (profile.name) {
     parts.push(
-      `The caller has ordered before under the name "${profile.name}". Do not greet them again. At closing, instead of asking for a name, ask "Is this under ${profile.name}?" and use the name they confirm.`,
+      `The caller has ordered before under the name "${profile.name}". Do not greet them again, but keep the same warm, friendly tone. At closing, instead of asking for a name, ask "Is this under ${profile.name}?" and use the name they confirm.`,
     );
   }
   if (profile.list === 'whitelist') {

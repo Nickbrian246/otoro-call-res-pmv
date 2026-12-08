@@ -32,7 +32,7 @@ const NO_ORDER_STAGES = [
     kind: 'final',
     text: {
       en: "It sounds like you're still deciding, and that's totally fine! Please give us a call back whenever you're ready, and we'll be happy to take your order. Thank you for calling, have a great day!",
-      es: 'Parece que todavía lo está pensando, ¡y está muy bien! Llámenos de nuevo cuando esté listo y con gusto tomamos su pedido. ¡Gracias por llamar, que tenga un buen día!',
+      es: 'Parece que todavía lo está pensando, ¡y está muy bien! Llámenos de nuevo cuando guste y con gusto tomamos su pedido. ¡Gracias por llamar, que tenga un buen día!',
     },
   },
   {
@@ -93,6 +93,8 @@ export class RealtimeBridge {
   private responseAudioBytes = 0;
   private responseAudioStart = 0;
   private after?: 'hangup' | 'transfer';
+  /** Se pidió transferir al gerente: las despedidas por tiempo ya no aplican. */
+  private transferring = false;
   /** Hay una respuesta de OpenAI en curso (para no mandar response.cancel de más). */
   private responding = false;
   /**
@@ -217,7 +219,8 @@ export class RealtimeBridge {
     );
     this.stageTimers.push(
       setTimeout(() => {
-        if (this.ended || this.deps.conversation.hasItems) return;
+        if (this.ended || this.deps.conversation.hasItems || this.transferring)
+          return;
         this.deps.log(`[${this.id}] 5:30 sin pedido: se cuelga (respaldo)`);
         void this.deps.commands.hangup(this.id).catch(() => undefined);
       }, FORCED_HANGUP_MS).unref(),
@@ -359,7 +362,10 @@ export class RealtimeBridge {
       this.after = 'hangup';
       // Colgó sin decir nada en esta respuesta: primero se despide.
       if (!this.responseAudioBytes) this.needGoodbye = true;
-    } else if (transfer) this.after = 'transfer';
+    } else if (transfer) {
+      this.after = 'transfer';
+      this.transferring = true;
+    }
     // Pedido confirmado: tras la despedida se cuelga solo (aunque el modelo olvide end_call),
     // salvo que el cliente siga hablando.
     else if (
@@ -437,7 +443,7 @@ export class RealtimeBridge {
         type: 'response.create',
         response: {
           instructions:
-            'Say a short, warm goodbye: thank the caller for calling and wish them a great day. Nothing else.',
+            'Say a short, warm goodbye in the caller\'s language (in Spanish, use "usted"): thank the caller for calling and wish them a great day. Nothing else.',
           tool_choice: 'none',
         },
       });
@@ -462,6 +468,8 @@ export class RealtimeBridge {
     if (said.trim()) this.deps.log(`[${this.id}] asistente: ${said.trim()}`);
     const c = this.deps.conversation;
     c.noteReadBack(said);
+    // La lista para cerrar cambia en cuanto la IA lee el pedido: que el modelo la vea antes del "sí".
+    this.pushStateIfChanged();
     if (!isGoodbye(said) || !c.isConfirmed) return;
     this.after = this.after ?? 'hangup';
     // Si la respuesta ya terminó, se espera su marca (o, si no hubo audio, solo el margen).
@@ -485,6 +493,7 @@ export class RealtimeBridge {
       }
       const target = await this.deps.transferTarget();
       if (!target) {
+        this.transferring = false;
         this.addSystemNote(
           'The transfer failed: no manager answered. Apologize and keep helping with the order.',
         );
@@ -499,6 +508,7 @@ export class RealtimeBridge {
         targetLegClientState: encodeClientState({ transferOf: this.id }),
       });
     } catch (error) {
+      if (action === 'transfer') this.transferring = false;
       this.deps.error(`[${this.id}] ${(error as Error).message}`);
     }
   }
@@ -509,7 +519,9 @@ export class RealtimeBridge {
     texts: { readonly en: string; readonly es: string },
   ) {
     clearTimeout(this.retryTimer);
-    if (this.ended || this.deps.conversation.hasItems) return;
+    // Si ya se pidió transferir al gerente, las despedidas por tiempo no deben colgar ni pisar la transferencia.
+    if (this.ended || this.deps.conversation.hasItems || this.transferring)
+      return;
     // Una etapa más fuerte reemplaza a la anterior; una igual o más suave no hace nada.
     const rank = { final: 1, forced: 2 } as const;
     if (this.farewell && rank[this.farewell] >= rank[kind]) return;

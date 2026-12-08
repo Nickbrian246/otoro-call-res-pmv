@@ -410,7 +410,9 @@ describe('Conversation: lista para cerrar (una sola lectura por versión del ped
       },
       { say: 'Perfect, anything else?' },
       { tools: [['get_order', {}]] },
-      { say: 'Does that sound right?' },
+      {
+        say: "Okay, let's confirm your order: one California Roll. Your total is six dollars before tax. Does that sound right?",
+      },
       {
         tools: [
           [
@@ -468,5 +470,37 @@ describe('Conversation: el sí cuenta solo como respuesta a la lectura', () => {
     conversation.noteReadBack('Your total is six dollars before tax.');
     conversation.noteCallerTurn('okay');
     expect(conversation.callState).toMatch(/\[ \] Order read back/);
+  });
+});
+
+describe('Conversation: español y lecturas que no se dijeron en voz', () => {
+  it('"Sí." con acento cuenta como sí tras la lectura en español', async () => {
+    const { conversation } = setup([]);
+    conversation.noteCallerTurn('un california roll');
+    await conversation.executeTool(
+      'set_order_item',
+      JSON.stringify({ line_number: 0, item_id: 1, quantity: 1, notes: '' }),
+    );
+    conversation.noteReadBack(
+      'Muy bien, vamos a confirmar su pedido: un California Roll. Su total es seis dólares antes de impuestos. ¿Está todo correcto?',
+    );
+    conversation.noteCallerTurn('Sí.');
+    expect(conversation.callState).toMatch(
+      /\[x\] Caller said yes to the read-back/,
+    );
+  });
+
+  it('get_order sin leer el pedido en voz no marca la lectura', async () => {
+    const { conversation } = setup([]);
+    conversation.noteCallerTurn('one california roll');
+    await conversation.executeTool(
+      'set_order_item',
+      JSON.stringify({ line_number: 0, item_id: 1, quantity: 1, notes: '' }),
+    );
+    await conversation.executeTool('get_order', '{}');
+    conversation.noteReadBack('Does that sound right?');
+    conversation.noteCallerTurn('yes');
+    expect(conversation.callState).toMatch(/\[ \] Order read back/);
+    expect(conversation.callState).toMatch(/\[ \] Caller said yes/);
   });
 });

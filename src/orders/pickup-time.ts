@@ -37,6 +37,22 @@ export function todayAt(hour: number, minute: number, now = new Date()): Date {
   return new Date(guess - offset);
 }
 
+/**
+ * Rango [inicio, fin) de un día del restaurante. `date` es "YYYY-MM-DD"; sin fecha, hoy.
+ * Para el historial de la tableta (por defecto, los pedidos de hoy).
+ */
+export function restaurantDay(
+  date?: string,
+  now = new Date(),
+): { from: Date; to: Date } {
+  const m = date ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(date) : null;
+  // Mediodía UTC de ese día cae dentro del mismo día en Birmingham.
+  const ref = m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], 18)) : now;
+  const from = todayAt(0, 0, ref);
+  const next = new Date(from.getTime() + 36 * 3600_000);
+  return { from, to: todayAt(0, 0, next) };
+}
+
 /** "6:30 PM" en la hora del restaurante. */
 export function formatPickup(d: Date, locale = 'en-US'): string {
   return d.toLocaleTimeString(locale, {

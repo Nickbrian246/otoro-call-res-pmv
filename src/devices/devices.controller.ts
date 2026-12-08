@@ -1,3 +1,4 @@
+import { restaurantDay } from '../orders/pickup-time';
 import {
   Body,
   Controller,
@@ -90,11 +91,16 @@ export class DevicesController {
     @Req() req: DeviceRequest,
     @Query('status') status?: string,
     @Query('limit') limit?: string,
+    @Query('date') date?: string,
   ) {
+    // Historial (pedidos cerrados): por defecto solo los de hoy; con ?date=YYYY-MM-DD, los de ese día.
+    // Los pendientes se ven siempre, sin filtro de fecha.
+    const history = !!status && !status.split(',').includes('pending');
     return this.customers.listOrders(
       status,
       Number(limit) || 50,
       req.device.locationId,
+      history || date ? restaurantDay(date) : undefined,
     );
   }
 

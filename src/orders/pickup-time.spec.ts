@@ -1,4 +1,9 @@
-import { formatPickup, parsePickupTime, todayAt } from './pickup-time';
+import {
+  formatPickup,
+  parsePickupTime,
+  restaurantDay,
+  todayAt,
+} from './pickup-time';
 
 describe('parsePickupTime', () => {
   // 2:44 PM en Birmingham (UTC-6)
@@ -17,5 +22,17 @@ describe('parsePickupTime', () => {
   });
   it('todayAt respeta la zona del restaurante', () => {
     expect(todayAt(20, 20, now).toISOString()).toBe('2026-12-09T02:20:00.000Z');
+  });
+});
+
+describe('restaurantDay', () => {
+  it('un día completo en hora de Birmingham', () => {
+    const { from, to } = restaurantDay('2026-12-08');
+    expect(from.toISOString()).toBe('2026-12-08T06:00:00.000Z');
+    expect(to.toISOString()).toBe('2026-12-09T06:00:00.000Z');
+  });
+  it('sin fecha, hoy', () => {
+    const { from } = restaurantDay(undefined, new Date('2026-12-09T03:00:00Z'));
+    expect(from.toISOString()).toBe('2026-12-08T06:00:00.000Z');
   });
 });

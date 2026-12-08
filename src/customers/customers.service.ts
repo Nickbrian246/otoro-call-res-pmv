@@ -4,7 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Not, Repository } from 'typeorm';
+import { In, Not, Repository, Between } from 'typeorm';
 import { OrderEvents } from '../orders/order-events';
 import { MenuService } from '../menu/menu.service';
 import {
@@ -62,7 +62,12 @@ export class CustomersService {
   }
 
   /** Pedidos por estado; con locationId solo los de esa sucursal. */
-  listOrders(status?: string, limit = 50, locationId?: number) {
+  listOrders(
+    status?: string,
+    limit = 50,
+    locationId?: number,
+    day?: { from: Date; to: Date },
+  ) {
     const statuses = (status ?? 'pending')
       .split(',')
       .filter((s): s is PhoneOrderStatus =>
@@ -72,6 +77,7 @@ export class CustomersService {
       where: {
         status: In(statuses.length ? statuses : ['pending']),
         ...(locationId ? { locationId } : {}),
+        ...(day ? { createdAt: Between(day.from, day.to) } : {}),
       },
       order: { createdAt: 'DESC' },
       take: Math.min(Math.max(limit, 1), 200),

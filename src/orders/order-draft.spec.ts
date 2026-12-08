@@ -15,10 +15,11 @@ describe('OrderDraft', () => {
     expect(draft.snapshot().lines[1].notes).toBe('frío');
   });
 
-  it('setItem reemplaza la cantidad en vez de sumarla', () => {
+  it('con line 0 no duplica ni pisa una línea igual: pide usar su número', () => {
     const draft = new OrderDraft(menu);
     draft.setItem(1, 2);
-    draft.setItem(1, 3);
+    expect(() => draft.setItem(1, 1)).toThrow(/Line 1 already has 2/);
+    draft.setItem(1, 3, '', 1);
     expect(draft.snapshot().lines).toHaveLength(1);
     expect(draft.snapshot().total).toBe(435);
   });
@@ -69,6 +70,15 @@ describe('ticketName', () => {
     draft.setItem(1, 2, 'well done', 2);
     expect(draft.snapshot().lines[1].quantity).toBe(2);
     expect(() => draft.setItem(1, 1, '', 9)).toThrow(/Line 9/);
+  });
+
+  it('junta alergias viejas y nuevas al cambiar las notas', () => {
+    const draft = new OrderDraft(menu);
+    draft.setItem(1, 1, 'ALLERGY: shellfish');
+    draft.setItem(1, 1, 'ALLERGY: peanut; no onions', 1);
+    expect(draft.snapshot().lines[0].notes).toBe(
+      'ALLERGY: shellfish; ALLERGY: peanut; no onions',
+    );
   });
 
   it('no borra la alergia al cambiar las notas de una línea', () => {

@@ -41,7 +41,7 @@ const FAREWELL: Record<CallLanguage, string> = {
 const STEAK = /\b(?:steak|filet|filete|ribeye|sirloin)\b/i;
 /** Términos de la carne, en inglés o español. */
 const DONENESS =
-  /\b(?:rare|medium|well|blue|bien\s+cocid[ao]|t[eé]rmino|tres\s+cuartos|rojo|jugos[ao])\b/i;
+  /\b(?:rare|medium(?![\s-]*(?:spicy|hot|heat|sauce|size|portion))|well[\s-]*done|blue|bien\s+cocid[ao]|t[eé]rmino|tres\s+cuartos|rojo|jugos[ao])\b/i;
 
 /** Nombres de los platillos con steak o filet que no traen el término en sus notas. */
 export function missingDoneness(
@@ -113,6 +113,11 @@ export class Conversation {
   /** Turno del cliente en que se leyó la orden: para confirmar, el cliente tiene que haber hablado después. */
   private reviewedAtTurn = -1;
   language: CallLanguage = 'en';
+  /** Resumen del pedido sin confirmar, para el log si la llamada se corta. Vacío si no hay nada abierto. */
+  get openOrderSummary(): string {
+    if (this.confirmed || this.draft.isEmpty) return '';
+    return JSON.stringify({ name: this.orderName, ...this.draft.snapshot() });
+  }
   /** true si el pedido tiene platillos (para no colgar por silencio con un pedido a medias). */
   get hasItems(): boolean {
     return !this.draft.isEmpty;
@@ -329,8 +334,10 @@ export class Conversation {
           return { ok: true, order: this.draft.snapshot() };
 
         case 'get_order':
+          // Solo cuenta como lectura nueva si la orden cambió desde la última; releer en el turno del
+          // "sí" no debe bloquear la confirmación.
+          if (!this.reviewed) this.reviewedAtTurn = this.userTurns;
           this.reviewed = true;
-          this.reviewedAtTurn = this.userTurns;
           return { ok: true, order: this.draft.snapshot() };
 
         case 'note_allergy':

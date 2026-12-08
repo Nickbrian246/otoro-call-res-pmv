@@ -94,15 +94,22 @@ export class OrderDraft {
         );
       }
     } else {
-      existing = [...this.lines.values()].find(
+      const same = [...this.lines.values()].find(
         (l) => l.itemId === itemId && plainNotes(l.notes) === plainNotes(notes),
       );
+      if (same) {
+        // No se fija ni se suma a ciegas: "2 dinners" + "otro dinner" con quantity 1 dejaría 1.
+        throw new Error(
+          `Line ${same.line} already has ${same.quantity} x ${same.name} with the same notes. To order more, call set_order_item with line_number ${same.line} and the new total quantity. Use line_number 0 only for a different item or different choices.`,
+        );
+      }
     }
-    let finalNotes = notes.trim();
-    const kept = existing ? allergyParts(existing.notes) : [];
-    if (kept.length && !/ALLERGY:/i.test(finalNotes)) {
-      finalNotes = [...kept, finalNotes].filter(Boolean).join('; ');
-    }
+    // Las alergias que ya tenía la línea nunca se pierden: se juntan con las nuevas.
+    const newAllergies = allergyParts(notes);
+    const kept = (existing ? allergyParts(existing.notes) : []).filter(
+      (a) => !newAllergies.some((n) => n.toLowerCase() === a.toLowerCase()),
+    );
+    const finalNotes = [...kept, notes.trim()].filter(Boolean).join('; ');
     const result: OrderLine = {
       line: existing?.line ?? this.nextLine++,
       itemId,

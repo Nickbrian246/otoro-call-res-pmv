@@ -379,8 +379,13 @@ describe('CallSession: nadie contesta', () => {
     expect(names()).toContain('hangup');
   });
 
-  it('con platillos en el pedido no cuelga por silencio', async () => {
-    const { names } = await run(true);
+  it('con platillos espera más (unos 30 s) antes de colgar', async () => {
+    const { names, session } = await run(true);
     expect(names()).not.toContain('hangup');
+    await wait(140);
+    await session.idle();
+    session.onSpeakEnded();
+    await session.idle();
+    expect(names()).toContain('hangup');
   });
 });

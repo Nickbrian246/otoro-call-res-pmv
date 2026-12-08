@@ -30,6 +30,8 @@ export interface ConversationLike {
   language: CallLanguage;
   /** true si el pedido ya tiene platillos. */
   readonly hasItems?: boolean;
+  /** Pedido sin confirmar, para el log si la llamada se corta. */
+  readonly openOrderSummary?: string;
   reply(
     userText: string,
     handlers: ReplyHandlers,
@@ -240,21 +242,32 @@ export class CallSession {
     if (!ms || this.ended || this.transferring || this.after || this.current)
       return;
     if (this.silencePrompts >= 2) {
-      // Ya se preguntó dos veces. Si el pedido sigue vacío, se espera un poco más y se cuelga
-      // para no dejar la línea ocupada; con platillos se sigue esperando.
-      if (short || this.conversation?.hasItems !== false) return;
-      this.silenceTimer = setTimeout(() => {
-        if (this.ended || this.transferring || this.after || this.current)
-          return;
-        if (this.pendingSpeech > 0 || this.conversation?.hasItems !== false)
-          return;
-        this.deps.log(`[${this.id}] sin respuesta y pedido vacío: se cuelga`);
-        this.enqueue(async () => {
-          const farewell = NO_ANSWER_FAREWELL[this.language];
-          await this.speak(farewell);
-          this.scheduleAfter('hangup', farewell);
-        });
-      }, ms * 2);
+      // Ya se preguntó dos veces. Se espera un poco más y se cuelga para no dejar la línea ocupada:
+      // con el pedido vacío a los ~10 s, con platillos sin confirmar a los ~30 s (queda en el log).
+      if (short || this.conversation?.hasItems === undefined) return;
+      const withItems = this.conversation.hasItems;
+      this.silenceTimer = setTimeout(
+        () => {
+          if (this.ended || this.transferring || this.after || this.current)
+            return;
+          if (this.pendingSpeech > 0) return;
+          const open = this.conversation?.openOrderSummary;
+          if (open)
+            this.deps.error(
+              `[${this.id}] sin respuesta, pedido SIN confirmar: ${open}`,
+            );
+          else
+            this.deps.log(
+              `[${this.id}] sin respuesta y pedido vacío: se cuelga`,
+            );
+          this.enqueue(async () => {
+            const farewell = NO_ANSWER_FAREWELL[this.language];
+            await this.speak(farewell);
+            this.scheduleAfter('hangup', farewell);
+          });
+        },
+        ms * (withItems ? 6 : 2),
+      );
       return;
     }
     this.silenceTimer = setTimeout(() => {

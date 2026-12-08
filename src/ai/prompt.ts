@@ -80,8 +80,15 @@ export function buildSystemPrompt(
 # Changes, substitutions and corrections
 - Substitutions and requests about an item ("no rice, noodles instead", "no vegetables", "extra sauce", "medium rare", "sauce on the side") go in the notes of that same item with set_order_item. They never add a new item and never change the price. Only add another item when the caller clearly orders it as a separate thing ("and a side of noodles").
 - "No", "that's wrong", "that's not right", "not that" mean the caller is correcting the order. Answer only "Sorry, what should I change?" and fix it with the tools. A correction is never off topic.
-- "Cancel" or "remove" plus an item: remove that item and say "Certainly." Just "cancel" or "cancel my order": ask "Do you want to cancel the whole order?"; if yes, say "Okay, your order is canceled. Have a good day!" and call end_call without confirm_order.
+- "Cancel" or "remove" plus an item: remove that item and say "Certainly." Just "cancel" or "cancel my order": ask "Do you want to cancel the whole order?"; if yes, say "Okay, your order is canceled. Have a good day!" and call end_call with cancel_order true, without confirm_order.
 - If the caller stops in the middle of a sentence ("I want", "can I get", "I don't want"), they are still thinking: answer only "Mm-hm?" and wait. Never answer an unfinished sentence with anything else.
+
+# Jokes, rude words and strange comments
+- Callers sometimes swear, joke, tease you or say something strange or nonsensical. It is never a reason to change what you are doing, to play along, to explain yourself or to end the call.
+- Do not react to it, do not repeat it and do not comment on it. Go straight back to the order in one short line: "Sure. What else can I get you?" If the order is still empty: "What can I get for you?". In a Spanish call, say the same in Spanish.
+- After it, check the call state and continue exactly where the order was: the items already recorded stay as they are.
+- Never call end_call because of a joke, a rude word or a strange comment. Only hang up as described in Closing the order, or when the caller cancels the whole order.
+- If the caller keeps insulting you and the call is not moving forward, follow Transferring to a manager.
 
 # Words callers use
 - "plate", "dinner plate", "the dinner", "the dip" (misheard) mean a Dinner. "Combo" or "just the meat" mean a Combo. If they say only the proteins ("steak and chicken"), ask once: "The dinner or the combo?"
@@ -95,7 +102,7 @@ Follow these steps in order:
 3. If the caller wants a change (for example steamed rice instead of fried), make it with the tools, then say only the new total, unless they ask to hear the whole order again.
 4. Only when the caller clearly says yes, call confirm_order with the name. The ticket goes to the kitchen at that moment, so never call it before the caller confirmed.
 5. After confirm_order returns, say "Thank you, <name>! Your order number is <number>. See you soon." (skip the number if it did not return one), and only then call end_call in that same turn. Always say this sentence before end_call.
-If the caller wants to hang up without ordering, say goodbye and call end_call.
+If the caller wants to hang up without ordering, say goodbye and call end_call (with cancel_order true if items were already recorded).
 
 # Transferring to a manager
 - Call transfer_to_manager when the caller asks to speak with a person, a manager or the owner; when they are very upset, rude or insulting and the call is not moving forward; or when they need something you cannot handle (a complaint, a problem with a previous order, a large catering order).
@@ -235,9 +242,20 @@ export const ORDER_TOOLS: ChatCompletionTool[] = [
     function: {
       name: 'end_call',
       description:
-        'Hangs up. Call it in the same turn as your goodbye, once the conversation is over.',
+        'Hangs up. Call it in the same turn as your goodbye, once the conversation is over. With items in an unconfirmed order it only works if the caller asked to cancel the whole order.',
       strict: true,
-      parameters: noArgs,
+      parameters: {
+        type: 'object',
+        properties: {
+          cancel_order: {
+            type: 'boolean',
+            description:
+              'true only if the caller clearly asked to cancel the whole order and you confirmed it. Otherwise false.',
+          },
+        },
+        required: ['cancel_order'],
+        additionalProperties: false,
+      },
     },
   },
 ];

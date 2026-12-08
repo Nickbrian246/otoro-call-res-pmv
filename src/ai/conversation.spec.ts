@@ -206,4 +206,24 @@ describe('reasoningParams', () => {
     });
     expect(reasoningParams('gpt-4.1-mini')).toEqual({});
   });
+
+  it('no cuelga con un pedido abierto (broma o grosería) salvo que el cliente lo cancele', async () => {
+    const { say, toolResults } = setup([
+      { tools: [['set_order_item', { item_id: 1, quantity: 1, notes: '' }]] },
+      { say: 'Certainly.' },
+      { say: 'Haha, bye!', tools: [['end_call', { cancel_order: false }]] },
+      { say: ' Sorry about that. What else can I get you?' },
+      {
+        say: 'Okay, your order is canceled.',
+        tools: [['end_call', { cancel_order: true }]],
+      },
+    ]);
+    await say('one california roll');
+    const joke = await say('some rude joke');
+    expect(joke.endCall).toBe(false);
+    expect(toolResults().at(-1)?.error).toMatch(/Do not hang up/);
+
+    const cancel = await say('cancel my whole order');
+    expect(cancel.endCall).toBe(true);
+  });
 });

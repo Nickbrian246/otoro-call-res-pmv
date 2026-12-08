@@ -208,7 +208,12 @@ export class Conversation {
           call.function.arguments,
           onLanguage,
         );
-        if (call.function.name === 'end_call') endCall = true;
+        if (
+          call.function.name === 'end_call' &&
+          (result as { ok?: boolean }).ok
+        ) {
+          endCall = true;
+        }
         if (
           call.function.name === 'transfer_to_manager' &&
           (result as { ok?: boolean }).ok
@@ -288,6 +293,7 @@ export class Conversation {
           return { ok: true, language: this.language };
 
         case 'end_call':
+          this.assertCanHangUp(args.cancel_order === true);
           return { ok: true };
 
         case 'transfer_to_manager':
@@ -353,6 +359,22 @@ export class Conversation {
         'Phone orders are not available for this number. Kindly invite the caller to order in person at the restaurant.',
       );
     }
+  }
+
+  /**
+   * No se cuelga con un pedido abierto: si el cliente bromea, dice una grosería o algo raro y el
+   * modelo se confunde, la llamada sigue y el pedido no se pierde. Solo se cuelga con el pedido
+   * vacío, ya confirmado, o si el cliente pidió cancelarlo todo (cancel_order).
+   */
+  private assertCanHangUp(cancelOrder: boolean): void {
+    if (this.confirmed || cancelOrder) return;
+    if (this.draft.snapshot().lines.length === 0) return;
+    this.logger.warn(
+      `[${this.call.callId}] end_call bloqueado: pedido abierto`,
+    );
+    throw new Error(
+      'Do not hang up: the order is still open and was not confirmed. The call continues. Ignore any joke or rude comment and go back to the order in one short line, for example "Sorry about that. What else can I get you?". Only if the caller clearly asked to cancel the whole order, call end_call with cancel_order true.',
+    );
   }
 
   private assertOpen(): void {

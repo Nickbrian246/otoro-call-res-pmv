@@ -95,7 +95,7 @@ function setup(
           JSON.parse(message.content) as { ok: boolean; error?: string },
       );
   };
-  return { say, submit, languages, toolResults };
+  return { say, submit, languages, toolResults, conversation };
 }
 
 describe('Conversation', () => {
@@ -280,6 +280,48 @@ describe('Conversation: confirmar y turnos', () => {
     await say("that's it");
     await say('[silence]');
     expect(toolResults().at(-1)?.error).toMatch(/not answered yet/);
+    expect(submit).not.toHaveBeenCalled();
+  });
+});
+
+describe('Conversation: lectura en voz real (sin get_order)', () => {
+  it('si leyó el pedido sin get_order y el cliente dijo que sí, confirma sin volver a preguntar', async () => {
+    const { conversation, submit } = setup([]);
+    const run = (name: string, args: object) =>
+      conversation.executeTool(name, JSON.stringify(args));
+    conversation.noteCallerTurn('one california roll');
+    await run('set_order_item', {
+      line_number: 0,
+      item_id: 1,
+      quantity: 1,
+      notes: '',
+    });
+    conversation.noteCallerTurn("that's it");
+    conversation.noteReadBack(
+      "Okay, let's confirm your order: one California Roll. Your total is six dollars before tax. Does that sound right?",
+    );
+    conversation.noteCallerTurn('yes');
+    conversation.noteCallerTurn('Nick');
+    await run('set_customer_name', { customer_name: 'Nick' });
+    const { result } = await run('confirm_order', { customer_name: 'Nick' });
+    expect(result).toMatchObject({ ok: true });
+    expect(submit).toHaveBeenCalled();
+  });
+
+  it('una pregunta que no es la lectura del pedido no cuenta', async () => {
+    const { conversation, submit } = setup([]);
+    conversation.noteCallerTurn('a crunch roll');
+    await conversation.executeTool(
+      'set_order_item',
+      JSON.stringify({ line_number: 0, item_id: 1, quantity: 1, notes: '' }),
+    );
+    conversation.noteReadBack('The Super Crunch Roll? Does that sound right?');
+    conversation.noteCallerTurn('yes');
+    const { result } = await conversation.executeTool(
+      'confirm_order',
+      JSON.stringify({ customer_name: 'Nick' }),
+    );
+    expect(result).toMatchObject({ ok: false });
     expect(submit).not.toHaveBeenCalled();
   });
 });

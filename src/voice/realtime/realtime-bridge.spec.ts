@@ -36,6 +36,7 @@ function setup() {
     instructions: 'PROMPT',
     callState: 'STATE',
     noteCallerTurn: jest.fn(),
+    noteReadBack: jest.fn(),
     executeTool,
   } as unknown as Conversation;
   const bridge = new RealtimeBridge(
@@ -98,6 +99,7 @@ describe('RealtimeBridge', () => {
 
   it('ejecuta las tools, devuelve el resultado y pide otra respuesta', async () => {
     const { openai, executeTool } = setup();
+    openai.emitJson({ type: 'response.created' });
     openai.emitJson({
       type: 'response.function_call_arguments.done',
       name: 'set_order_item',
@@ -106,12 +108,45 @@ describe('RealtimeBridge', () => {
     });
     await new Promise((r) => setImmediate(r));
     expect(executeTool).toHaveBeenCalledWith('set_order_item', '{}');
+    openai.emitJson({
+      type: 'response.done',
+      response: { status: 'completed' },
+    });
+    await new Promise((r) => setImmediate(r));
     const types = openai.sent.slice(-3).map((e) => e.type);
     expect(types).toEqual([
       'conversation.item.create',
       'conversation.item.create',
       'response.create',
     ]);
+  });
+
+  it('si pide varias tools a la vez, pide UNA sola respuesta al terminar todas', async () => {
+    const { openai, executeTool } = setup();
+    const before = openai.sent.length;
+    openai.emitJson({ type: 'response.created' });
+    for (const id of ['a', 'b', 'c']) {
+      openai.emitJson({
+        type: 'response.function_call_arguments.done',
+        name: 'set_order_item',
+        arguments: '{}',
+        call_id: id,
+      });
+    }
+    await new Promise((r) => setImmediate(r));
+    expect(
+      openai.sent.slice(before).some((e) => e.type === 'response.create'),
+    ).toBe(false);
+    openai.emitJson({
+      type: 'response.done',
+      response: { status: 'completed' },
+    });
+    await new Promise((r) => setImmediate(r));
+    expect(executeTool).toHaveBeenCalledTimes(3);
+    expect(
+      openai.sent.slice(before).filter((e) => e.type === 'response.create')
+        .length,
+    ).toBe(1);
   });
 
   it('cuelga después de la despedida, salvo que el cliente hable', async () => {
@@ -200,6 +235,7 @@ describe('RealtimeBridge: end_call sin despedida', () => {
       type: 'response.done',
       response: { status: 'completed' },
     });
+    await new Promise((r) => setImmediate(r));
     expect(openai.sent.at(-1)).toMatchObject({
       type: 'response.create',
       response: { tool_choice: 'none' },

@@ -120,6 +120,8 @@ export class RealtimeBridge {
    */
   private farewell: FarewellKind | null = null;
   private replyAfterCancel = false;
+  /** Tools que pidió la respuesta en curso: se contesta una sola vez, cuando todas terminan. */
+  private toolRuns: Promise<{ endCall: boolean; transfer: boolean }>[] = [];
   /** El modelo colgó sin despedirse: al terminar su respuesta se le pide una despedida corta. */
   private needGoodbye = false;
   private maxTimer?: NodeJS.Timeout;
@@ -312,10 +314,12 @@ export class RealtimeBridge {
         return;
 
       case 'response.function_call_arguments.done':
-        void this.runTool(
-          event.name as string,
-          event.arguments as string,
-          event.call_id as string,
+        this.toolRuns.push(
+          this.runTool(
+            event.name as string,
+            event.arguments as string,
+            event.call_id as string,
+          ),
         );
         return;
 
@@ -357,7 +361,6 @@ export class RealtimeBridge {
         output: JSON.stringify(result),
       },
     });
-    this.addSystemNote(c.callState);
     if (endCall) {
       this.after = 'hangup';
       // Colgó sin decir nada en esta respuesta: primero se despide.
@@ -370,17 +373,40 @@ export class RealtimeBridge {
       (result as { ok?: boolean }).ok === true
     ) {
       this.after = 'hangup';
-      this.sendOpenAi({ type: 'response.create' });
-      return;
     }
-    // Tras colgar o transferir no se pide otra respuesta: la despedida ya se dijo.
-    if (!endCall && !transfer) this.sendOpenAi({ type: 'response.create' });
+    return { endCall, transfer };
+  }
+
+  /**
+   * Cuando la respuesta pidió tools (a veces varias a la vez), se espera a que terminen todas y se pide
+   * UNA sola respuesta nueva. Pedir una por tool choca ("already has an active response") y el modelo
+   * repite lo que ya hizo.
+   */
+  private async afterTools(
+    runs: Promise<{ endCall: boolean; transfer: boolean }>[],
+    cancelled: boolean,
+  ) {
+    const done = await Promise.all(runs);
+    if (this.ended) return;
+    this.addSystemNote(this.deps.conversation.callState);
+    // Tras colgar o transferir no se pide otra respuesta: la despedida ya se dijo (o la pide scheduleAfter).
+    if (done.some((d) => d.endCall || d.transfer)) return;
+    if (cancelled && !this.replyAfterCancel) return;
+    this.replyAfterCancel = false;
+    if (!this.responding) this.sendOpenAi({ type: 'response.create' });
   }
 
   private onResponseDone(event: Json) {
     this.responding = false;
     const response = event.response as { status?: string } | undefined;
-    if (response?.status === 'cancelled') {
+    const cancelled = response?.status === 'cancelled';
+    const runs = this.toolRuns.splice(0);
+    if (cancelled) {
+      this.responseAudioBytes = 0;
+      if (runs.length) {
+        void this.afterTools(runs, true);
+        return;
+      }
       if (this.replyAfterCancel) {
         this.replyAfterCancel = false;
         this.sendOpenAi({ type: 'response.create' });
@@ -399,6 +425,18 @@ export class RealtimeBridge {
       this.pendingMark = `r${++this.markCount}`;
       this.sendTelnyx({ event: 'mark', mark: { name: this.pendingMark } });
     }
+    if (runs.length) {
+      void this.afterTools(runs, false).then(() =>
+        this.scheduleAfter(hadAudio, remaining),
+      );
+      return;
+    }
+    this.scheduleAfter(hadAudio, remaining);
+  }
+
+  /** Programa el colgado/transferencia tras la respuesta que acaba de terminar. */
+  private scheduleAfter(hadAudio: boolean, remaining: number) {
+    if (this.ended || this.responding) return;
     if (this.after && !hadAudio && this.needGoodbye) {
       this.needGoodbye = false;
       this.sendOpenAi({
@@ -427,6 +465,7 @@ export class RealtimeBridge {
   private onAssistantSaid(said: string) {
     if (said.trim()) this.deps.log(`[${this.id}] asistente: ${said.trim()}`);
     const c = this.deps.conversation;
+    c.noteReadBack(said);
     if (!isGoodbye(said) || (c.hasItems && !c.isConfirmed)) return;
     this.after = this.after ?? 'hangup';
     // Si la respuesta ya terminó, se espera su marca (o, si no hubo audio, solo el margen).
@@ -497,8 +536,7 @@ export class RealtimeBridge {
     this.after = 'hangup';
     // Mientras se despide, lo que diga el cliente no genera respuesta ni la interrumpe.
     this.setAutoReply(false);
-    const text =
-      this.deps.conversation.language === 'es' ? texts.es : texts.en;
+    const text = this.deps.conversation.language === 'es' ? texts.es : texts.en;
     this.sendOpenAi({
       type: 'response.create',
       response: {

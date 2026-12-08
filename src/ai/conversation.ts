@@ -53,6 +53,13 @@ export function missingDoneness(
 }
 
 /** "Sí" claro del cliente (inglés o español), sin un "no", "wait" o cambio en la misma frase. */
+/** La IA está leyendo el pedido para que el cliente lo confirme. */
+export function isReadBack(said: string): boolean {
+  return /(confirm (your|the) order|(your|the) total|confirm(e)?mos (tu|su) (orden|pedido)|(tu|su|el) total)/i.test(
+    said,
+  );
+}
+
 export function isAffirmative(said: string): boolean {
   const t = said.toLowerCase();
   if (/\b(no|nope|not|wrong|wait|change|actually|hold on|but)\b/.test(t)) {
@@ -372,6 +379,20 @@ export class Conversation {
   noteCallerTurn(said = ''): void {
     this.userTurns++;
     this.noteAnswer(said);
+  }
+
+  /**
+   * La IA leyó el pedido en voz alta ("let's confirm your order… does that sound right?"), aunque no haya
+   * llamado get_order. Cuenta como lectura: si el cliente contesta que sí, se puede confirmar. Sin esto,
+   * confirm_order se rechazaba, la IA volvía a leer el pedido y pedía el nombre otra vez (bucle).
+   */
+  noteReadBack(said: string): void {
+    if (!isReadBack(said) || this.draft.isEmpty || this.confirmed) return;
+    if (!this.reviewed) {
+      this.reviewedAtTurn = this.userTurns;
+      this.affirmed = false;
+    }
+    this.reviewed = true;
   }
 
   /** Si ya se leyó el pedido y el cliente contesta que sí, queda listo para confirmar. */

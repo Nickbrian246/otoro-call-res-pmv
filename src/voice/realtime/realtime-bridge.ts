@@ -81,6 +81,11 @@ export class RealtimeBridge {
   /** Turnos del cliente cuya transcripción aún no llega. */
   private pendingTranscripts = 0;
   private nudgeTimer?: NodeJS.Timeout;
+  /**
+   * Se está diciendo la despedida fija de los 2 minutos: un ruido o eco no la corta. Si el cliente de verdad
+   * dice algo (llega su transcripción), se cancela el colgado y la plática sigue.
+   */
+  private farewellPlaying = false;
   /** El modelo colgó sin despedirse: al terminar su respuesta se le pide una despedida corta. */
   private needGoodbye = false;
   private maxTimer?: NodeJS.Timeout;
@@ -163,7 +168,8 @@ export class RealtimeBridge {
             format: { type: 'audio/pcmu' },
             // semantic_vad: decide el fin de turno por lo que se dijo, no solo por silencio
             // (corta menos a quien hace pausas a media frase).
-            turn_detection: { type: 'semantic_vad', eagerness: 'high' },
+            // 'medium': deja terminar la idea antes de contestar y no se interrumpe por ruidos.
+            turn_detection: { type: 'semantic_vad', eagerness: 'medium' },
             // Transcripción de lo que dice el cliente: para exigir un "sí" real antes de confirmar.
             transcription: { model: 'gpt-4o-mini-transcribe' },
           },
@@ -218,6 +224,8 @@ export class RealtimeBridge {
         return;
 
       case 'input_audio_buffer.speech_started':
+        // Durante la despedida de los 2 minutos no se corta por un ruido: se decide con la transcripción.
+        if (this.farewellPlaying) return;
         // El cliente habla: se calla al instante (barge-in) y no se cuelga.
         this.sendTelnyx({ event: 'clear' });
         if (this.responding) this.sendOpenAi({ type: 'response.cancel' });
@@ -238,6 +246,12 @@ export class RealtimeBridge {
         if (said) {
           this.deps.log(`[${this.id}] cliente: ${said}`);
           this.deps.conversation.noteCallerTurn(said);
+          if (this.farewellPlaying) {
+            // Habló de verdad durante la despedida: no se cuelga; el modelo le contesta.
+            this.farewellPlaying = false;
+            this.after = undefined;
+            clearTimeout(this.afterTimer);
+          }
         }
         return;
       }
@@ -408,6 +422,7 @@ export class RealtimeBridge {
     // que termine de sonar. Si el cliente habla en ese momento, no se cuelga y la plática sigue.
     this.deps.log(`[${this.id}] 2 minutos sin pedido: despedida cordial`);
     this.after = 'hangup';
+    this.farewellPlaying = true;
     this.sendOpenAi({
       type: 'response.create',
       response: {

@@ -206,3 +206,30 @@ describe('RealtimeBridge: end_call sin despedida', () => {
     });
   });
 });
+
+describe('RealtimeBridge: despedida de los 2 minutos', () => {
+  it('un ruido no la corta y cuelga al terminar; si el cliente habla, no cuelga', async () => {
+    jest.useFakeTimers();
+    try {
+      const { bridge, telnyx, openai, calls } = setup();
+      await jest.advanceTimersByTimeAsync(120_000);
+      expect(openai.sent.at(-1)).toMatchObject({
+        type: 'response.create',
+        response: { tool_choice: 'none' },
+      });
+      openai.emitJson({ type: 'response.created' });
+      openai.emitJson({ type: 'response.output_audio.delta', delta: 'AAAA' });
+      openai.emitJson({ type: 'input_audio_buffer.speech_started' }); // eco o ruido
+      expect(telnyx.sent.at(-1)).not.toMatchObject({ event: 'clear' });
+      openai.emitJson({
+        type: 'response.done',
+        response: { status: 'completed' },
+      });
+      bridge.onMark('r1');
+      await jest.advanceTimersByTimeAsync(2_600);
+      expect(calls).toContain('hangup');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});

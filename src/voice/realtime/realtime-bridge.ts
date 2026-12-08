@@ -19,11 +19,43 @@ const PCMU_BYTES_PER_SECOND = 8000;
 const AFTER_SPEECH_GRACE_MS = 2_500;
 /** Si la marca de Telnyx no llega, margen extra sobre lo calculado (el audio empieza a sonar con retraso). */
 const FALLBACK_EXTRA_MS = 3_000;
-/** Despedida cordial cuando pasan 2 minutos sin pedido (se dice tal cual y luego se cuelga). */
-const NO_ORDER_FAREWELL =
-  "I'll give you a moment to look over the menu. Please give us a call back whenever you're ready, and we'll be happy to take your order. Thank you for calling, have a great night!";
-/** Sin pedido a los 2 minutos: la IA pide amablemente el pedido o invita a llamar después. */
-const NO_ORDER_NUDGE_MS = 120_000;
+/**
+ * Llamadas sin pedido (el ticket sigue vacío), por etapas:
+ *  - 2:00  intenta despedirse (cuando la IA no está hablando). Si se dice completa, cuelga; si el cliente
+ *          de verdad contesta, la plática sigue.
+ *  - 3:30  se despide amablemente y cuelga (espera a que la IA termine su frase). Igual que a las 2:00, si el
+ *          cliente de verdad habla, se calla y la plática sigue.
+ *  - 5:00  INVIOLABLE: interrumpe lo que se esté diciendo, se despide y cuelga, aunque el cliente siga hablando.
+ */
+const NO_ORDER_STAGES = [
+  {
+    atMs: 120_000,
+    kind: 'soft',
+    text: {
+      en: "I'll give you a moment to look over the menu. Please give us a call back whenever you're ready, and we'll be happy to take your order. Thank you for calling, have a great day!",
+      es: 'Te dejo un momento para que veas el menú con calma. Llámanos de nuevo cuando estés listo y con gusto tomamos tu orden. ¡Gracias por llamar, que tengas un buen día!',
+    },
+  },
+  {
+    atMs: 210_000,
+    kind: 'final',
+    text: {
+      en: "It sounds like you're still deciding, and that's totally fine! Please give us a call back whenever you're ready, and we'll be happy to take your order. Thank you for calling, have a great day!",
+      es: 'Parece que todavía lo estás pensando, ¡y está muy bien! Llámanos de nuevo cuando estés listo y con gusto tomamos tu orden. ¡Gracias por llamar, que tengas un buen día!',
+    },
+  },
+  {
+    atMs: 300_000,
+    kind: 'forced',
+    text: {
+      en: "I'm so sorry, I can't stay on the line any longer. Please think about what you'd like and give us a call back. Thank you, and have a great day!",
+      es: 'Disculpa, no puedo quedarme más tiempo en la línea. Piensa tu elección y nos vuelves a llamar. ¡Gracias, buen día!',
+    },
+  },
+] as const;
+type FarewellKind = (typeof NO_ORDER_STAGES)[number]['kind'];
+/** Respaldo de la etapa de 5 minutos: si por lo que sea no colgó, se cuelga aquí. */
+const FORCED_HANGUP_MS = 330_000;
 /** Duración máxima de una llamada (por si queda abierta sola). */
 const MAX_CALL_MS = 15 * 60_000;
 /** Lo que se espera a que llegue la transcripción del "sí" antes de confirmar. */
@@ -31,7 +63,7 @@ const TRANSCRIPT_WAIT_MS = 2_500;
 
 /** La IA se está despidiendo ("Have a great day!", "Bye!", "call us back when you're ready"). */
 export function isGoodbye(said: string): boolean {
-  return /\b(bye|goodbye|have a (great|good|nice|wonderful|lovely) (day|night|evening|one)|see you|take care|call (us )?back|talk to you (soon|later))\b/i.test(
+  return /\b(bye|goodbye|have a (great|good|nice|wonderful|lovely) (day|night|evening|one)|see you|take care|call (us )?back|talk to you (soon|later)|adi[oó]s|hasta luego|que tengas (un )?buen d[ií]a|gracias, buen d[ií]a|vuelves a llamar|ll[aá]manos)\b/i.test(
     said,
   );
 }
@@ -80,12 +112,14 @@ export class RealtimeBridge {
   private markCount = 0;
   /** Turnos del cliente cuya transcripción aún no llega. */
   private pendingTranscripts = 0;
-  private nudgeTimer?: NodeJS.Timeout;
+  private stageTimers: NodeJS.Timeout[] = [];
+  private retryTimer?: NodeJS.Timeout;
   /**
-   * Se está diciendo la despedida fija de los 2 minutos: un ruido o eco no la corta. Si el cliente de verdad
-   * dice algo (llega su transcripción), se cancela el colgado y la plática sigue.
+   * Despedida por tiempo sin pedido en curso: mientras suena, un ruido no la corta y lo que diga el cliente
+   * no genera respuesta. Solo en la de 2:00 ('soft') el cliente puede retomar la plática.
    */
-  private farewellPlaying = false;
+  private farewell: FarewellKind | null = null;
+  private replyAfterCancel = false;
   /** El modelo colgó sin despedirse: al terminar su respuesta se le pide una despedida corta. */
   private needGoodbye = false;
   private maxTimer?: NodeJS.Timeout;
@@ -140,7 +174,8 @@ export class RealtimeBridge {
     if (this.ended) return;
     this.ended = true;
     clearTimeout(this.afterTimer);
-    clearTimeout(this.nudgeTimer);
+    this.stageTimers.forEach(clearTimeout);
+    clearTimeout(this.retryTimer);
     clearTimeout(this.maxTimer);
     this.openai?.close();
   }
@@ -181,10 +216,19 @@ export class RealtimeBridge {
       },
     });
     this.addSystemNote(c.callState);
-    this.nudgeTimer = setTimeout(
-      () => this.nudgeIfNoOrder(),
-      NO_ORDER_NUDGE_MS,
-    ).unref();
+    this.stageTimers = NO_ORDER_STAGES.map((stage) =>
+      setTimeout(
+        () => this.noOrderStage(stage.kind, stage.text),
+        stage.atMs,
+      ).unref(),
+    );
+    this.stageTimers.push(
+      setTimeout(() => {
+        if (this.ended || this.deps.conversation.hasItems) return;
+        this.deps.log(`[${this.id}] 5:30 sin pedido: se cuelga (respaldo)`);
+        void this.deps.commands.hangup(this.id).catch(() => undefined);
+      }, FORCED_HANGUP_MS).unref(),
+    );
     this.maxTimer = setTimeout(() => {
       this.deps.log(`[${this.id}] duración máxima: se cuelga`);
       void this.deps.commands.hangup(this.id).catch(() => undefined);
@@ -225,7 +269,7 @@ export class RealtimeBridge {
 
       case 'input_audio_buffer.speech_started':
         // Durante la despedida de los 2 minutos no se corta por un ruido: se decide con la transcripción.
-        if (this.farewellPlaying) return;
+        if (this.farewell) return;
         // El cliente habla: se calla al instante (barge-in) y no se cuelga.
         this.sendTelnyx({ event: 'clear' });
         if (this.responding) this.sendOpenAi({ type: 'response.cancel' });
@@ -246,11 +290,18 @@ export class RealtimeBridge {
         if (said) {
           this.deps.log(`[${this.id}] cliente: ${said}`);
           this.deps.conversation.noteCallerTurn(said);
-          if (this.farewellPlaying) {
-            // Habló de verdad durante la despedida: no se cuelga; el modelo le contesta.
-            this.farewellPlaying = false;
+          if (this.farewell === 'soft' || this.farewell === 'final') {
+            // Contestó de verdad a la despedida de 2:00 o 3:30: se calla, no se cuelga y la plática sigue.
+            // (La de 5:00 no se detiene: se termina y se cuelga.)
+            this.sendTelnyx({ event: 'clear' });
+            if (this.responding) this.sendOpenAi({ type: 'response.cancel' });
+            this.farewell = null;
             this.after = undefined;
             clearTimeout(this.afterTimer);
+            this.setAutoReply(true);
+            // Se le contesta lo que dijo (si aún se estaba cancelando la despedida, al terminar de cancelarse).
+            if (this.responding) this.replyAfterCancel = true;
+            else this.sendOpenAi({ type: 'response.create' });
           }
         }
         return;
@@ -329,7 +380,13 @@ export class RealtimeBridge {
   private onResponseDone(event: Json) {
     this.responding = false;
     const response = event.response as { status?: string } | undefined;
-    if (response?.status === 'cancelled') return;
+    if (response?.status === 'cancelled') {
+      if (this.replyAfterCancel) {
+        this.replyAfterCancel = false;
+        this.sendOpenAi({ type: 'response.create' });
+      }
+      return;
+    }
     const hadAudio = this.responseAudioBytes > 0;
     // Respaldo por si Telnyx no regresa la marca: lo que falta por sonar según los bytes enviados.
     const audioMs = (this.responseAudioBytes / PCMU_BYTES_PER_SECOND) * 1000;
@@ -411,23 +468,62 @@ export class RealtimeBridge {
     }
   }
 
-  /** A los 2 minutos sin ningún platillo, pide el pedido con amabilidad o invita a llamar después. */
-  private nudgeIfNoOrder() {
+  /** Una etapa de "llamada sin pedido" (ver NO_ORDER_STAGES). */
+  private noOrderStage(
+    kind: FarewellKind,
+    texts: { readonly en: string; readonly es: string },
+  ) {
+    clearTimeout(this.retryTimer);
     if (this.ended || this.deps.conversation.hasItems) return;
+    // Una etapa más fuerte reemplaza a la anterior; una igual o más suave no hace nada.
+    const rank = { soft: 1, final: 2, forced: 3 } as const;
+    if (this.farewell && rank[this.farewell] >= rank[kind]) return;
     if (this.responding) {
-      this.nudgeTimer = setTimeout(() => this.nudgeIfNoOrder(), 3_000);
-      return;
+      if (kind !== 'forced') {
+        // Se espera a que la IA termine su frase.
+        this.retryTimer = setTimeout(
+          () => this.noOrderStage(kind, texts),
+          1_000,
+        );
+        return;
+      }
+      // 5 minutos: se interrumpe lo que se esté diciendo.
+      this.sendOpenAi({ type: 'response.cancel' });
+      this.sendTelnyx({ event: 'clear' });
+      this.responseAudioBytes = 0;
     }
-    // La despedida la dice el sistema tal cual (no depende del modelo) y se cuelga 2.5 s después de
-    // que termine de sonar. Si el cliente habla en ese momento, no se cuelga y la plática sigue.
-    this.deps.log(`[${this.id}] 2 minutos sin pedido: despedida cordial`);
+    this.deps.log(`[${this.id}] sin pedido, despedida por tiempo (${kind})`);
+    this.farewell = kind;
     this.after = 'hangup';
-    this.farewellPlaying = true;
+    // Mientras se despide, lo que diga el cliente no genera respuesta ni la interrumpe.
+    this.setAutoReply(false);
+    const text =
+      this.deps.conversation.language === 'es' ? texts.es : texts.en;
     this.sendOpenAi({
       type: 'response.create',
       response: {
-        instructions: `Say exactly this, warmly, and nothing else: "${NO_ORDER_FAREWELL}"`,
+        instructions: `Say exactly this, warmly, and nothing else: "${text}"`,
         tool_choice: 'none',
+      },
+    });
+  }
+
+  /** Activa o apaga que OpenAI conteste solo (y se interrumpa) cuando el cliente termina de hablar. */
+  private setAutoReply(on: boolean) {
+    this.sendOpenAi({
+      type: 'session.update',
+      session: {
+        type: 'realtime',
+        audio: {
+          input: {
+            turn_detection: {
+              type: 'semantic_vad',
+              eagerness: 'medium',
+              create_response: on,
+              interrupt_response: on,
+            },
+          },
+        },
       },
     });
   }

@@ -207,6 +207,85 @@ describe('RealtimeBridge: end_call sin despedida', () => {
   });
 });
 
+describe('RealtimeBridge: llamadas sin pedido por etapas', () => {
+  const farewellSent = (sent: Record<string, unknown>[]) =>
+    sent.filter(
+      (e) =>
+        e.type === 'response.create' &&
+        (e.response as { tool_choice?: string } | undefined)?.tool_choice ===
+          'none',
+    ).length;
+
+  it('2:00: si el cliente contesta de verdad, se calla y sigue la plática', async () => {
+    jest.useFakeTimers();
+    try {
+      const { telnyx, openai, calls } = setup();
+      await jest.advanceTimersByTimeAsync(120_000);
+      expect(farewellSent(openai.sent)).toBe(1);
+      openai.emitJson({ type: 'response.created' });
+      openai.emitJson({ type: 'input_audio_buffer.speech_started' }); // no corta por ruido
+      expect(telnyx.sent.at(-1)?.event).not.toBe('clear');
+      openai.emitJson({
+        type: 'conversation.item.input_audio_transcription.completed',
+        transcript: 'Wait, I want a chicken bowl',
+      });
+      expect(telnyx.sent.at(-1)?.event).toBe('clear');
+      openai.emitJson({
+        type: 'response.done',
+        response: { status: 'cancelled' },
+      });
+      expect(openai.sent.at(-1)).toEqual({ type: 'response.create' });
+      await jest.advanceTimersByTimeAsync(10_000);
+      expect(calls).not.toContain('hangup');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('5:00: interrumpe, se despide y cuelga aunque el cliente siga hablando', async () => {
+    jest.useFakeTimers();
+    try {
+      const { bridge, telnyx, openai, calls } = setup();
+      // Se queda platicando: las despedidas de 2:00 y 3:30 se interrumpen.
+      for (const at of [120_000, 90_000]) {
+        await jest.advanceTimersByTimeAsync(at);
+        openai.emitJson({
+          type: 'conversation.item.input_audio_transcription.completed',
+          transcript: 'Hold on, let me tell you something',
+        });
+      }
+      openai.emitJson({ type: 'response.created' }); // la IA está hablando
+      await jest.advanceTimersByTimeAsync(90_000); // 5:00
+      expect(openai.sent).toContainEqual({ type: 'response.cancel' });
+      expect(telnyx.sent.at(-1)?.event).toBe('clear');
+      openai.emitJson({
+        type: 'response.done',
+        response: { status: 'cancelled' },
+      });
+      openai.emitJson({ type: 'response.created' });
+      openai.emitJson({ type: 'response.output_audio.delta', delta: 'AAAA' });
+      openai.emitJson({
+        type: 'conversation.item.input_audio_transcription.completed',
+        transcript: 'No wait, one more thing',
+      });
+      openai.emitJson({
+        type: 'response.done',
+        response: { status: 'completed' },
+      });
+      bridge.onMark(
+        String(
+          telnyx.sent.at(-1)?.mark &&
+            (telnyx.sent.at(-1)?.mark as { name: string }).name,
+        ),
+      );
+      await jest.advanceTimersByTimeAsync(2_600);
+      expect(calls).toContain('hangup');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
+
 describe('RealtimeBridge: despedida de los 2 minutos', () => {
   it('un ruido no la corta y cuelga al terminar; si el cliente habla, no cuelga', async () => {
     jest.useFakeTimers();

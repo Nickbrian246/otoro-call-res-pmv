@@ -616,3 +616,12 @@ describe('isNegative / isQuestion: más casos de la revisión', () => {
     expect(isQuestion("I'm not sure")).toBe(true);
   });
 });
+
+describe('isQuestion: español', () => {
+  it('"Sí, no se preocupe" es un sí; "No lo sé" es duda', () => {
+    expect(isQuestion('Sí, no se preocupe')).toBe(false);
+    expect(isQuestion('Bueno, se ve bien')).toBe(false);
+    expect(isQuestion('No lo sé.')).toBe(true);
+    expect(isNegative('No more onions')).toBe(true);
+  });
+});

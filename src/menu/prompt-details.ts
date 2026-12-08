@@ -11,8 +11,7 @@ export function promptDetails(details: string): string {
       .replace(/;?\s*ask which rice\.?/gi, '.')
       .replace(/\bask flavor and rice\b/gi, 'Ask flavor')
       .replace(/\s*Substitutions:[^.]*\.?/gi, '')
-      // Se dicen una sola vez en el prompt (sección Menu): ahorran ~2k tokens por llamada.
-      .replace(/\s*Cooked to order \/ may contain raw ingredients\.?/gi, '')
+      // Se dicen una sola vez en el prompt (sección Menu). "Cooked to order / may contain raw ingredients" se deja por platillo (seguridad).
       .replace(/\s*Caller may ask for spicy mayo or eel sauce\.?/gi, '')
       .replace(/\s*\b8 pieces\.?/gi, '')
       .replace(/\.\s*\./g, '.')

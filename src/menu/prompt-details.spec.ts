@@ -11,7 +11,9 @@ describe('promptDetails', () => {
       promptDetails(
         'Comes with fried rice (egg only) or steamed rice; ask which rice. Cooked to order / may contain raw ingredients.',
       ),
-    ).toBe('Comes with fried rice (egg only) or steamed rice.');
+    ).toBe(
+      'Comes with fried rice (egg only) or steamed rice. Cooked to order / may contain raw ingredients.',
+    );
   });
   it('alitas: solo pregunta el sabor', () => {
     expect(

@@ -81,7 +81,7 @@ export function isNegative(said: string): boolean {
   const t = said.toLowerCase().replace(/[’]/g, "'");
   // Frases con "no" que en realidad son un sí ("No, that's all", "No changes", "No, está bien").
   const cleaned = t.replace(
-    /\b(no problem|no worries|nothing else|no,? thanks?|no,? thank you|no changes?|no rush|nothing to add|add nothing|keep the change|can'?t wait|oh no|(no|nope|nah)[ ,]+(no[ ,]+)?(that'?s|that is|it'?s) (all|it|everything|right|correct|perfect|fine|good)|yeah,? no|no hay cambios|no,? gracias|(no|nope|nah),? all good|no more|nothing missing|(no|nope),? (it'?s|that'?s) fine|no,? (eso es todo|est[aá] bien|as[ií] est[aá] bien))\b/gu,
+    /\b(no problem|no worries|nothing else|no,? thanks?|no,? thank you|no changes?|no rush|nothing to add|add nothing|keep the change|can'?t wait|oh no|(no|nope|nah)[ ,]+(no[ ,]+)?(that'?s|that is|it'?s) (all|it|everything|right|correct|perfect|fine|good)|yeah,? no|no hay cambios|no,? gracias|(no|nope|nah),? all good|(that'?s all|that'?s it),? no more|nothing missing|(no|nope),? (it'?s|that'?s) fine|no,? (eso es todo|est[aá] bien|as[ií] est[aá] bien))\b/gu,
     '',
   );
   const word = (alts: string) =>
@@ -95,7 +95,7 @@ export function isNegative(said: string): boolean {
 export function isQuestion(said: string): boolean {
   const t = said.trim().toLowerCase();
   if (
-    /^(hmm+|umm*|uh+)[.,!\s]*$|let me (ask|check|think|see)|ask my|not sure|i don'?t know|\bmaybe\b|d[eé]jame (ver|pensar|preguntar)|no s[eé]/u.test(
+    /^(hmm+|umm*|uh+)[.,!\s]*$|let me (ask|check|think)|ask my|not sure|i don'?t know|\bmaybe\b|d[eé]jame (pensar|preguntar)|no (lo )?s[eé][.!?]*$|no estoy segur/u.test(
       t,
     )
   )
@@ -781,10 +781,12 @@ export class Conversation {
     else if (!hasItems) next = 'Take the order.';
     else if (!readBack && missingDoneness(this.draft.snapshot().lines).length)
       next = `Keep taking items. When the caller is done, first ask once how the meat is cooked for: ${missingDoneness(this.draft.snapshot().lines).join(', ')}. Then read the order back.`;
+    else if (!readBack && this.everReadBack)
+      next =
+        'The order changed after the read-back. Keep taking items; when the caller is done, tell them only what changed and the new total before tax, and ask "Does that sound right?".';
     else if (!readBack)
-      next = this.everReadBack
-        ? 'The order changed after the read-back. Tell the caller only what changed and the new total before tax, and ask "Does that sound right?".'
-        : 'Keep taking items. When the caller is done (or asks to hear the order), read it back once and ask "Does that sound right?".';
+      next =
+        'If the caller already said they are done, read the order back now (no "anything else?"). Otherwise keep taking items, and when they are done (or ask to hear the order), read it back once and ask "Does that sound right?".';
     else if (!approved)
       next = this.awaitingYes
         ? 'Wait for the caller\'s answer to "Does that sound right?". Do not read the order again unless something changes or the caller asks.'

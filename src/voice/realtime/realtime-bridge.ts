@@ -16,9 +16,12 @@ import { encodeClientState } from '../../telnyx/client-state';
 /** µ-law a 8 kHz: 8000 bytes por segundo de audio. */
 const PCMU_BYTES_PER_SECOND = 8000;
 /** Espera tras terminar de hablar antes de colgar o transferir (si el cliente habla, se cancela). */
-const AFTER_SPEECH_GRACE_MS = 2_000;
+const AFTER_SPEECH_GRACE_MS = 2_500;
 /** Si la marca de Telnyx no llega, margen extra sobre lo calculado (el audio empieza a sonar con retraso). */
 const FALLBACK_EXTRA_MS = 3_000;
+/** Despedida cordial cuando pasan 2 minutos sin pedido (se dice tal cual y luego se cuelga). */
+const NO_ORDER_FAREWELL =
+  "I'll give you a moment to look over the menu. Please give us a call back whenever you're ready, and we'll be happy to take your order. Thank you for calling, have a great night!";
 /** Sin pedido a los 2 minutos: la IA pide amablemente el pedido o invita a llamar después. */
 const NO_ORDER_NUDGE_MS = 120_000;
 /** Duración máxima de una llamada (por si queda abierta sola). */
@@ -78,6 +81,8 @@ export class RealtimeBridge {
   /** Turnos del cliente cuya transcripción aún no llega. */
   private pendingTranscripts = 0;
   private nudgeTimer?: NodeJS.Timeout;
+  /** El modelo colgó sin despedirse: al terminar su respuesta se le pide una despedida corta. */
+  private needGoodbye = false;
   private maxTimer?: NodeJS.Timeout;
   private afterTimer?: NodeJS.Timeout;
 
@@ -288,8 +293,11 @@ export class RealtimeBridge {
       },
     });
     this.addSystemNote(c.callState);
-    if (endCall) this.after = 'hangup';
-    else if (transfer) this.after = 'transfer';
+    if (endCall) {
+      this.after = 'hangup';
+      // Colgó sin decir nada en esta respuesta: primero se despide.
+      if (!this.responseAudioBytes) this.needGoodbye = true;
+    } else if (transfer) this.after = 'transfer';
     // Pedido confirmado: tras la despedida se cuelga solo (aunque el modelo olvide end_call),
     // salvo que el cliente siga hablando.
     else if (
@@ -320,6 +328,18 @@ export class RealtimeBridge {
       this.pendingMark = `r${++this.markCount}`;
       this.sendTelnyx({ event: 'mark', mark: { name: this.pendingMark } });
     }
+    if (this.after && !hadAudio && this.needGoodbye) {
+      this.needGoodbye = false;
+      this.sendOpenAi({
+        type: 'response.create',
+        response: {
+          instructions:
+            'Say a short, warm goodbye: thank the caller for calling and wish them a great day. Nothing else.',
+          tool_choice: 'none',
+        },
+      });
+      return;
+    }
     // Una respuesta sin audio (solo una tool) no es la despedida: se espera la siguiente.
     if (!this.after || !hadAudio) return;
     clearTimeout(this.afterTimer);
@@ -334,6 +354,7 @@ export class RealtimeBridge {
    * termine de sonar la despedida, aunque el modelo no llame end_call. Si el cliente habla, no se cuelga.
    */
   private onAssistantSaid(said: string) {
+    if (said.trim()) this.deps.log(`[${this.id}] asistente: ${said.trim()}`);
     const c = this.deps.conversation;
     if (!isGoodbye(said) || (c.hasItems && !c.isConfirmed)) return;
     this.after = this.after ?? 'hangup';
@@ -383,10 +404,17 @@ export class RealtimeBridge {
       this.nudgeTimer = setTimeout(() => this.nudgeIfNoOrder(), 3_000);
       return;
     }
-    this.addSystemNote(
-      "This call has gone on for two minutes and nothing has been ordered yet. Kindly and professionally tell the caller you'll give them a moment to think about what they'd like and invite them to call back as soon as they're ready, for example: 'I'll give you a moment to look things over. Please give us a call back whenever you're ready, and we'll be happy to take your order!' If they start ordering right away, just take the order. Otherwise say goodbye and call end_call.",
-    );
-    this.sendOpenAi({ type: 'response.create' });
+    // La despedida la dice el sistema tal cual (no depende del modelo) y se cuelga 2.5 s después de
+    // que termine de sonar. Si el cliente habla en ese momento, no se cuelga y la plática sigue.
+    this.deps.log(`[${this.id}] 2 minutos sin pedido: despedida cordial`);
+    this.after = 'hangup';
+    this.sendOpenAi({
+      type: 'response.create',
+      response: {
+        instructions: `Say exactly this, warmly, and nothing else: "${NO_ORDER_FAREWELL}"`,
+        tool_choice: 'none',
+      },
+    });
   }
 
   private addSystemNote(text: string) {

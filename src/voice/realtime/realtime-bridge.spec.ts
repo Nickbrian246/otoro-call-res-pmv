@@ -141,7 +141,7 @@ describe('RealtimeBridge', () => {
       bridge.onMark('r1');
       await jest.advanceTimersByTimeAsync(1_500);
       expect(calls).not.toContain('hangup');
-      await jest.advanceTimersByTimeAsync(600);
+      await jest.advanceTimersByTimeAsync(1_100);
       expect(calls).toContain('hangup');
     } finally {
       jest.useRealTimers();
@@ -160,7 +160,7 @@ describe('isGoodbye', () => {
 });
 
 describe('RealtimeBridge: despedida sin end_call', () => {
-  it('cuelga 2 s después de que suena la despedida, aunque el modelo no cuelgue', async () => {
+  it('cuelga 2.5 s después de que suena la despedida, aunque el modelo no cuelgue', async () => {
     jest.useFakeTimers();
     try {
       const { bridge, openai, calls } = setup();
@@ -177,10 +177,32 @@ describe('RealtimeBridge: despedida sin end_call', () => {
       bridge.onMark('r1');
       await jest.advanceTimersByTimeAsync(1_500);
       expect(calls).not.toContain('hangup');
-      await jest.advanceTimersByTimeAsync(600);
+      await jest.advanceTimersByTimeAsync(1_100);
       expect(calls).toContain('hangup');
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+describe('RealtimeBridge: end_call sin despedida', () => {
+  it('si el modelo cuelga sin hablar, primero pide una despedida', async () => {
+    const { openai } = setup();
+    openai.emitJson({ type: 'response.created' });
+    openai.emitJson({
+      type: 'response.function_call_arguments.done',
+      name: 'end_call',
+      arguments: '{}',
+      call_id: 'x9',
+    });
+    await new Promise((r) => setImmediate(r));
+    openai.emitJson({
+      type: 'response.done',
+      response: { status: 'completed' },
+    });
+    expect(openai.sent.at(-1)).toMatchObject({
+      type: 'response.create',
+      response: { tool_choice: 'none' },
+    });
   });
 });

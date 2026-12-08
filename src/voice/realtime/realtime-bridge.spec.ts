@@ -510,30 +510,61 @@ describe('RealtimeBridge: lectura del pedido, totales y despedida de 5:00', () =
     expect(creates(openai, before)).toBe(1);
   });
 
-  it('si falta la transcripción del cliente, la lectura se registra hasta que llega', () => {
-    const { openai, conversation } = setup();
-    openai.emitJson({ type: 'input_audio_buffer.committed' });
-    openai.emitJson({ type: 'response.created' });
-    openai.emitJson({
-      type: 'response.output_audio_transcript.done',
-      transcript:
-        "Okay, let's confirm your order: one California Roll. Your total is six dollars before tax. Does that sound right?",
-    });
-    openai.emitJson({
-      type: 'response.done',
-      response: { status: 'completed' },
-    });
-    // eslint-disable-next-line @typescript-eslint/unbound-method
-    const noteReadBack = conversation.noteReadBack as jest.Mock;
-    // eslint-disable-next-line @typescript-eslint/unbound-method
-    const noteCallerTurn = conversation.noteCallerTurn as jest.Mock;
-    expect(noteReadBack).not.toHaveBeenCalled();
-    openai.emitJson({
-      type: 'conversation.item.input_audio_transcription.completed',
-      transcript: "that's all, thanks",
-    });
-    expect(noteCallerTurn.mock.invocationCallOrder[0]).toBeLessThan(
-      noteReadBack.mock.invocationCallOrder[0],
-    );
+  it('un turno del cliente dicho antes de la lectura (transcripción tardía) no cuenta como respuesta', async () => {
+    jest.useFakeTimers();
+    try {
+      const { openai, conversation } = setup();
+      (conversation.noteReadBack as jest.Mock).mockReturnValue(true);
+      openai.emitJson({ type: 'input_audio_buffer.committed', item_id: 'u1' });
+      await jest.advanceTimersByTimeAsync(50);
+      openai.emitJson({ type: 'response.created' });
+      openai.emitJson({
+        type: 'response.output_audio_transcript.done',
+        transcript:
+          "Okay, let's confirm your order: one California Roll. Your total is six dollars before tax. Does that sound right?",
+      });
+      openai.emitJson({
+        type: 'response.done',
+        response: { status: 'completed' },
+      });
+      openai.emitJson({
+        type: 'conversation.item.input_audio_transcription.completed',
+        item_id: 'u1',
+        transcript: "that's all, thanks",
+      });
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      expect(conversation.noteCallerTurn).toHaveBeenLastCalledWith(
+        "that's all, thanks",
+        true,
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('transferencia pedida sin decir nada: se intenta transferir y no se queda atorada', async () => {
+    jest.useFakeTimers();
+    try {
+      const { openai, executeTool } = setup();
+      executeTool.mockImplementationOnce(() =>
+        Promise.resolve({
+          result: { ok: true },
+          endCall: false,
+          transfer: true,
+        }),
+      );
+      openai.emitJson({ type: 'response.created' });
+      tool(openai, 'transfer_to_manager', 't1');
+      await jest.advanceTimersByTimeAsync(0);
+      openai.emitJson({
+        type: 'response.done',
+        response: { status: 'completed' },
+      });
+      await jest.advanceTimersByTimeAsync(3_000);
+      // Sin gerente disponible (en esta prueba): se le avisa al modelo, no se queda en silencio.
+      expect(JSON.stringify(openai.sent)).toContain('The transfer failed');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

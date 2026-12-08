@@ -166,6 +166,8 @@ export class Conversation {
   private heardReadBack = false;
   /** Ya se leyó el pedido alguna vez en la llamada: tras un cambio basta decir qué cambió y el total. */
   private everReadBack = false;
+  /** Valor de everReadBack antes de la última lectura (si se anula por interrupción, se restaura). */
+  private everReadBackBefore = false;
   language: CallLanguage = 'en';
   /** Resumen del pedido sin confirmar, para el log si la llamada se corta. Vacío si no hay nada abierto. */
   get openOrderSummary(): string {
@@ -402,8 +404,14 @@ export class Conversation {
   }
 
   /** El cliente terminó de hablar (un turno). Para exigir que conteste después de leer el pedido. */
-  noteCallerTurn(said = ''): void {
+  noteCallerTurn(said = '', beforeReadBack = false): void {
     this.userTurns++;
+    if (beforeReadBack) {
+      // Lo dijo antes de que se leyera el pedido (su transcripción llegó tarde): no es la respuesta a la
+      // lectura y tampoco cuenta como "ya contestó".
+      if (this.reviewedAtTurn === this.userTurns - 1) this.reviewedAtTurn++;
+      return;
+    }
     this.noteAnswer(said);
   }
 
@@ -427,6 +435,7 @@ export class Conversation {
     this.reviewedAtTurn = this.userTurns;
     this.reviewed = true;
     this.heardReadBack = true;
+    this.everReadBackBefore = this.everReadBack;
     this.everReadBack = true;
     this.awaitingYes = true;
     return true;
@@ -436,6 +445,7 @@ export class Conversation {
   cancelReadBack(): void {
     this.heardReadBack = false;
     this.awaitingYes = false;
+    this.everReadBack = this.everReadBackBefore;
   }
 
   /** Si ya se leyó el pedido y el cliente contesta que sí, queda listo para confirmar. */

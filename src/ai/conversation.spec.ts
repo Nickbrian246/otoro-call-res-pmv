@@ -504,3 +504,21 @@ describe('Conversation: español y lecturas que no se dijeron en voz', () => {
     expect(conversation.callState).toMatch(/\[ \] Caller said yes/);
   });
 });
+
+describe('Conversation: turno tardío anterior a la lectura', () => {
+  it('no cuenta como sí ni como "ya contestó"', async () => {
+    const { conversation } = setup([]);
+    conversation.noteCallerTurn('one california roll');
+    await conversation.executeTool(
+      'set_order_item',
+      JSON.stringify({ line_number: 0, item_id: 1, quantity: 1, notes: '' }),
+    );
+    conversation.noteReadBack(
+      "Okay, let's confirm your order: one California Roll. Your total is six dollars before tax. Does that sound right?",
+    );
+    conversation.noteCallerTurn("that's all, thanks", true);
+    expect(conversation.callState).toMatch(/\[ \] Caller said yes/);
+    conversation.noteCallerTurn('yes');
+    expect(conversation.callState).toMatch(/\[x\] Caller said yes/);
+  });
+});

@@ -55,7 +55,17 @@ export function missingDoneness(
 /** "Sí" claro del cliente (inglés o español), sin un "no", "wait" o cambio en la misma frase. */
 /** La IA está leyendo el pedido para que el cliente lo confirme. */
 export function isReadBack(said: string): boolean {
-  return /(confirm (your|the) order|(your|the) total|confirm(e)?mos (tu|su) (orden|pedido)|(tu|su|el) total)/i.test(
+  return (
+    /(confirm (your|the) order|confirm(e)?mos (tu|su) (orden|pedido))/i.test(
+      said,
+    ) ||
+    (/\b(total)\b/i.test(said) && isConfirmQuestion(said))
+  );
+}
+
+/** "Does that sound right?" y equivalentes: la pregunta tras leer el pedido. */
+export function isConfirmQuestion(said: string): boolean {
+  return /((does|is) (that|this|everything) (sound |look )?(right|correct|good)|sound(s)? right|est[aá] (todo )?(bien|correcto)\?|suena bien\?|es correcto\?)/i.test(
     said,
   );
 }
@@ -144,6 +154,8 @@ export class Conversation {
   private reviewedAtTurn = -1;
   /** El cliente dijo claramente que sí (o equivalente) después de la última lectura del pedido. */
   private affirmed = false;
+  /** Se le acaba de preguntar al cliente si el pedido leído está bien: solo su siguiente turno cuenta como el sí. */
+  private awaitingYes = false;
   language: CallLanguage = 'en';
   /** Resumen del pedido sin confirmar, para el log si la llamada se corta. Vacío si no hay nada abierto. */
   get openOrderSummary(): string {
@@ -298,6 +310,7 @@ export class Conversation {
       spoken += content;
 
       if (toolCalls.length === 0) {
+        this.noteReadBack(spoken);
         this.history.push({ role: 'assistant', content });
         return { spoken, endCall, transfer };
       }
@@ -387,17 +400,27 @@ export class Conversation {
    * confirm_order se rechazaba, la IA volvía a leer el pedido y pedía el nombre otra vez (bucle).
    */
   noteReadBack(said: string): void {
-    if (!isReadBack(said) || this.draft.isEmpty || this.confirmed) return;
-    if (!this.reviewed) {
-      this.reviewedAtTurn = this.userTurns;
-      this.affirmed = false;
+    if (this.draft.isEmpty || this.confirmed) return;
+    if (!isReadBack(said)) {
+      // Solo la pregunta otra vez ("Does that sound right?") sobre un pedido ya leído y sin cambios.
+      if (this.reviewed && isConfirmQuestion(said)) {
+        this.reviewedAtTurn = this.userTurns;
+        this.awaitingYes = true;
+      }
+      return;
     }
+    if (!this.reviewed) this.affirmed = false;
+    this.reviewedAtTurn = this.userTurns;
     this.reviewed = true;
+    this.awaitingYes = true;
   }
 
   /** Si ya se leyó el pedido y el cliente contesta que sí, queda listo para confirmar. */
   private noteAnswer(said: string): void {
-    if (this.reviewed && isAffirmative(said)) this.affirmed = true;
+    // Solo la respuesta a "Does that sound right?": un "okay" o "that's all" más tarde (tras otra pregunta) no confirma.
+    if (this.awaitingYes && this.reviewed && isAffirmative(said))
+      this.affirmed = true;
+    this.awaitingYes = false;
   }
 
   /** Ejecuta una tool pedida por el modelo de voz. */
@@ -502,7 +525,7 @@ export class Conversation {
         case 'transfer_to_manager':
           if (!this.call.transferAvailable) {
             throw new Error(
-              'No manager is available to take the call right now. Apologize, keep helping with the order if you can, or suggest calling back later.',
+              'No manager is available to take the call right now. Apologize and keep helping with the order. Never promise a callback.',
             );
           }
           this.logger.log(
@@ -526,7 +549,7 @@ export class Conversation {
     const uncooked = missingDoneness(this.draft.snapshot().lines);
     if (uncooked.length) {
       throw new Error(
-        `Missing how the steak is cooked for: ${uncooked.join(', ')}. Ask the caller "How would you like your steak cooked?", save it in that item's notes with set_order_item, read the order back again, and only then confirm.`,
+        `Missing how the steak is cooked for: ${uncooked.join(', ')}. Ask the caller "How would you like your steak cooked?", save it in that item's notes with set_order_item (keep its other notes), ask "Does that sound right?" and confirm only after a yes.`,
       );
     }
 
@@ -548,7 +571,7 @@ export class Conversation {
     }
     if (!this.reviewed) {
       throw new Error(
-        'The order changed since it was last read back. Call get_order, read the order and total to the caller, and confirm only after they say yes.',
+        'The order changed since it was last read back. Call get_order, tell the caller what changed and the new total, ask "Does that sound right?", and confirm only after they say yes.',
       );
     }
 
@@ -592,7 +615,7 @@ export class Conversation {
       `[${this.call.callId}] end_call bloqueado: pedido abierto`,
     );
     throw new Error(
-      'Do not hang up: the order is still open and was not confirmed. The call continues. Ignore any joke or rude comment and go back to the order with the line in "Back to the order". Only if the caller clearly asked to cancel the whole order, call end_call with cancel_order true.',
+      'Do not hang up: the order is still open and was not confirmed. The call continues. Ignore any joke or rude comment and go back to the order and ask what else you can get them. Only if the caller clearly asked to cancel the whole order, call end_call with cancel_order true.',
     );
   }
 
@@ -622,7 +645,6 @@ export class Conversation {
       `Order total before tax: $${order.total.toFixed(2)}`,
       `Name for the order: ${this.orderName || '(not given yet)'}`,
       `Allergies for the whole order: ${order.allergies?.length ? order.allergies.join(', ') : 'none'}`,
-      `Order read back and approved by the caller: ${this.reviewed && this.affirmed && !this.confirmed ? 'yes (no changes since; do not read it again)' : 'no'}`,
       `Order confirmed: ${this.confirmed ? 'yes' : 'no'}`,
       `Manager available for transfer: ${this.call.transferAvailable ? 'yes' : 'no'}`,
       this.checklist(),
@@ -655,7 +677,9 @@ export class Conversation {
       next =
         'Wait for the caller to say yes to the read-back. Do not read it again unless something changes or the caller asks.';
     else if (!named)
-      next = 'Do not read the order again. Ask for a name for the order.';
+      next = this.call.caller?.name
+        ? `Do not read the order again. Ask "Is this under ${this.call.caller.name}?"`
+        : 'Do not read the order again. Ask for a name for the order.';
     else next = 'Do not read the order again. Call confirm_order now.';
     return [
       '# Closing checklist',

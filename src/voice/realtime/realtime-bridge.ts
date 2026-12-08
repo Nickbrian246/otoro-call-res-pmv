@@ -292,6 +292,9 @@ export class RealtimeBridge {
         if (said) {
           this.deps.log(`[${this.id}] cliente: ${said}`);
           this.deps.conversation.noteCallerTurn(said);
+          // El modelo ve el estado (y la lista para cerrar) actualizado también tras turnos sin tools,
+          // p. ej. después del "sí" a la lectura del pedido.
+          this.pushStateIfChanged();
           if (this.farewell === 'soft' || this.farewell === 'final') {
             // Contestó de verdad a la despedida de 2:00 o 3:30: se calla, no se cuelga y la plática sigue.
             // (La de 5:00 no se detiene: se termina y se cuelga.)
@@ -566,7 +569,16 @@ export class RealtimeBridge {
     });
   }
 
+  private lastStateNote = '';
+
+  private pushStateIfChanged() {
+    const state = this.deps.conversation.callState;
+    if (state === this.lastStateNote) return;
+    this.addSystemNote(state);
+  }
+
   private addSystemNote(text: string) {
+    if (text.startsWith('# Call state')) this.lastStateNote = text;
     this.sendOpenAi({
       type: 'conversation.item.create',
       item: {

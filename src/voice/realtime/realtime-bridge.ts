@@ -52,6 +52,8 @@ export class RealtimeBridge {
   private responseAudioBytes = 0;
   private responseAudioStart = 0;
   private after?: 'hangup' | 'transfer';
+  /** Hay una respuesta de OpenAI en curso (para no mandar response.cancel de más). */
+  private responding = false;
   private afterTimer?: NodeJS.Timeout;
 
   constructor(
@@ -153,10 +155,14 @@ export class RealtimeBridge {
         return;
       }
 
+      case 'response.created':
+        this.responding = true;
+        return;
+
       case 'input_audio_buffer.speech_started':
         // El cliente habla: se calla al instante (barge-in) y no se cuelga.
         this.sendTelnyx({ event: 'clear' });
-        this.sendOpenAi({ type: 'response.cancel' });
+        if (this.responding) this.sendOpenAi({ type: 'response.cancel' });
         this.responseAudioBytes = 0;
         if (this.after) {
           this.after = undefined;
@@ -205,11 +211,22 @@ export class RealtimeBridge {
     this.addSystemNote(c.callState);
     if (endCall) this.after = 'hangup';
     else if (transfer) this.after = 'transfer';
+    // Pedido confirmado: tras la despedida se cuelga solo (aunque el modelo olvide end_call),
+    // salvo que el cliente siga hablando.
+    else if (
+      name === 'confirm_order' &&
+      (result as { ok?: boolean }).ok === true
+    ) {
+      this.after = 'hangup';
+      this.sendOpenAi({ type: 'response.create' });
+      return;
+    }
     // Tras colgar o transferir no se pide otra respuesta: la despedida ya se dijo.
     if (!endCall && !transfer) this.sendOpenAi({ type: 'response.create' });
   }
 
   private onResponseDone(event: Json) {
+    this.responding = false;
     const response = event.response as { status?: string } | undefined;
     if (response?.status === 'cancelled') return;
     // Lo que falta por sonar de esta respuesta, más un margen para que el cliente conteste.

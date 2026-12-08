@@ -88,6 +88,7 @@ describe('RealtimeBridge', () => {
       media: { payload: 'BBBB' },
       stream_id: 's1',
     });
+    openai.emitJson({ type: 'response.created' });
     openai.emitJson({ type: 'input_audio_buffer.speech_started' });
     expect(telnyx.sent.at(-1)).toEqual({ event: 'clear', stream_id: 's1' });
     expect(openai.sent.at(-1)).toEqual({ type: 'response.cancel' });

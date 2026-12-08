@@ -81,7 +81,7 @@ export function isNegative(said: string): boolean {
   const t = said.toLowerCase().replace(/[’]/g, "'");
   // Frases con "no" que en realidad son un sí ("No, that's all", "No changes", "No, está bien").
   const cleaned = t.replace(
-    /\b(no problem|no worries|nothing else|no,? thanks?|no,? thank you|no changes?|no rush|nothing to add|add nothing|keep the change|can'?t wait|oh no|(no|nope|nah)[ ,]+(no[ ,]+)?(that'?s|that is|it'?s) (all|it|everything|right|correct|perfect|fine|good)|yeah,? no|no hay cambios|no,? gracias|(no|nope|nah),? all good|(that'?s all|that'?s it),? no more|nothing missing|(no|nope),? (it'?s|that'?s) fine|no,? (eso es todo|est[aá] bien|as[ií] est[aá] bien))\b/gu,
+    /\b(no problem|no worries|nothing else|no,? thanks?|no,? thank you|no changes?|no rush|nothing to add|add nothing|keep the change|can'?t wait|oh no|(no|nope|nah)[ ,]+(no[ ,]+)?(that'?s|that is|it'?s) (all|it|everything|right|correct|perfect|fine|good)|yeah,? no|no hay cambios|no,? gracias|(no|nope|nah),? all good|(that'?s all|that'?s it),? no more|nothing missing|nope,? nothing (more|else)|no,? no changes?|s[ií],? no (se preocupe|hay problema|m[aá]s)|no,? (est[aá] perfecto|todo bien|nada m[aá]s)|(no|nope),? (it'?s|that'?s) fine|no,? (eso es todo|est[aá] bien|as[ií] est[aá] bien))\b/gu,
     '',
   );
   const word = (alts: string) =>
@@ -94,9 +94,15 @@ export function isNegative(said: string): boolean {
 /** Pregunta del cliente (aunque la transcripción no traiga "?") o duda ("hmm, let me ask my wife"). */
 export function isQuestion(said: string): boolean {
   const t = said.trim().toLowerCase();
-  if (
-    /^(hmm+|umm*|uh+)[.,!\s]*$|let me (ask|check|think)|ask my|not sure|i don'?t know|\bmaybe\b|d[eé]jame (pensar|preguntar)|no (lo )?s[eé][.!?]*$|no estoy segur/u.test(
+  const hesitation =
+    /^(hmm+|umm*|uh+)[.,!\s]*$|let me (ask|check|think|see)|ask my|not sure|i don'?t know|\bmaybe\b|d[eé]jame (ver|pensar|preguntar)|no (lo )?s[eé][.!?]*$|no estoy segur/u.exec(
       t,
+    );
+  // "Let me see... yes, that's right": si DESPUÉS de dudar dice que sí, no es duda.
+  if (
+    hesitation &&
+    !/(?<![\p{L}])(yes|yeah|yep|correct|that'?s right|s[ií]|correcto)(?![\p{L}])/u.test(
+      t.slice(hesitation.index + hesitation[0].length),
     )
   )
     return true;

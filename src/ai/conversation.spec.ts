@@ -625,3 +625,22 @@ describe('isQuestion: español', () => {
     expect(isNegative('No more onions')).toBe(true);
   });
 });
+
+describe('isNegative / isQuestion: tercera ronda', () => {
+  it('sí en español con "no" no es un no', () => {
+    for (const t of [
+      'Sí, no se preocupe',
+      'Sí, no hay problema',
+      'No, está perfecto',
+      'No, todo bien',
+      'No, nada más',
+      'Nope, nothing more',
+    ]) {
+      expect([t, isNegative(t)]).toEqual([t, false]);
+    }
+  });
+  it('"let me see" es duda salvo que diga que sí', () => {
+    expect(isQuestion('Yeah, let me see')).toBe(true);
+    expect(isQuestion("Let me see... yes, that's right")).toBe(false);
+  });
+});

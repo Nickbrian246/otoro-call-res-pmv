@@ -13,6 +13,8 @@ export interface ConfirmedOrder extends OrderSnapshot {
   customerPhone: string;
   customerName: string;
   confirmedAt: string;
+  /** Hora de recogida programada (ISO), si el cliente la pidió. */
+  pickupAt?: string | null;
 }
 
 /** Lo que el resto de la app necesita de OrdersService (para simularlo en pruebas). */
@@ -47,6 +49,7 @@ export class OrdersService implements OrderSink {
         lines: order.lines,
         total: order.total,
         status: 'pending',
+        pickupAt: order.pickupAt ? new Date(order.pickupAt) : null,
       }),
     );
     if (order.customerPhone) {

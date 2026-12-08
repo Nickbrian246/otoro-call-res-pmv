@@ -64,4 +64,8 @@ export class PhoneOrder {
 
   @Column({ name: 'closed_at', type: 'timestamptz', nullable: true })
   closedAt: Date | null;
+
+  /** Hora de recogida programada (mismo día). NULL = lo antes posible. */
+  @Column({ name: 'pickup_at', type: 'timestamptz', nullable: true })
+  pickupAt: Date | null;
 }

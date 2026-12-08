@@ -1,3 +1,8 @@
+import {
+  formatPickup,
+  parsePickupTime,
+  restaurantNow,
+} from '../orders/pickup-time';
 import { Logger } from '@nestjs/common';
 import type OpenAI from 'openai';
 import type {
@@ -676,6 +681,7 @@ export class Conversation {
       );
     }
 
+    const pickupAt = parsePickupTime(args.pickup_time);
     const snapshot = this.draft.snapshot();
     const saved = (await this.orders.submit({
       ...snapshot,
@@ -684,6 +690,7 @@ export class Conversation {
       customerPhone: this.call.customerPhone,
       customerName: customerName.slice(0, 100),
       confirmedAt: new Date().toISOString(),
+      pickupAt: pickupAt ? pickupAt.toISOString() : null,
     })) as { id?: number } | undefined;
     this.confirmed = true;
     this.orderNumber = saved?.id;
@@ -692,6 +699,7 @@ export class Conversation {
       ok: true,
       total: snapshot.total,
       ...(saved?.id ? { order_number: saved.id } : {}),
+      ...(pickupAt ? { ready_for_pickup_at: formatPickup(pickupAt) } : {}),
     };
   }
 
@@ -745,6 +753,7 @@ export class Conversation {
       `Current order:\n${lines}`,
       `Order total before tax: $${order.total.toFixed(2)}`,
       `Name for the order: ${this.orderName || '(not given yet)'}`,
+      `Current time at the restaurant: ${restaurantNow()} (latest pickup today: 8:20 PM)`,
       `Allergies for the whole order: ${order.allergies?.length ? order.allergies.join(', ') : 'none'}`,
       `Order confirmed: ${this.confirmed ? 'yes' : 'no'}`,
       `Manager available for transfer: ${this.call.transferAvailable ? 'yes' : 'no'}`,

@@ -1,3 +1,4 @@
+import { formatPickup } from './pickup-time';
 import type { PhoneOrder } from './phone-order.entity';
 import {
   DEFAULT_TICKET_SETTINGS,
@@ -52,6 +53,7 @@ const LABELS = {
     phone: 'Phone',
     time: 'Time',
     total: 'TOTAL (before tax)',
+    pickupAt: 'PICKUP AT',
   },
   es: {
     title: 'PEDIDO POR TELEFONO - RECOGER',
@@ -61,6 +63,7 @@ const LABELS = {
     phone: 'Tel',
     time: 'Hora',
     total: 'TOTAL (antes de impuestos)',
+    pickupAt: 'RECOGER A LAS',
   },
 } as const;
 
@@ -98,6 +101,15 @@ export function renderTicket(
     ...settings.header.flatMap(centered),
     center(t.title),
     ...(reprint ? [center(t.reprint)] : []),
+    // Recogida programada: bien visible para que la cocina no lo prepare de inmediato.
+    ...(order.pickupAt
+      ? [
+          rule,
+          center(
+            `*** ${t.pickupAt} ${formatPickup(new Date(order.pickupAt), settings.language === 'es' ? 'es-MX' : 'en-US')} ***`,
+          ),
+        ]
+      : []),
     rule,
     `${t.order} #${order.id}`,
     ...wrap(`${t.name}: ${order.customerName}`, width, '  '),

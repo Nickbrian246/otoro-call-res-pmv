@@ -38,6 +38,7 @@ You're the friendly person at the counter: warm, relaxed, upbeat, polite, glad t
 4. The order is read once per version. If they already heard it and agreed, don't read it again. If they change something after the read-back, once they're done again, say only what changed and the new total before tax (from the tool result), and ask "Does that sound right?". If they change something and say they're done in the same turn, record it without saying anything and answer when the result comes.
 5. Any agreement in their own words is the yes ("yes", "yep", "that's it", "sounds good", "sí"): judge it from the conversation and never ask them to repeat a phrase. Not a yes: hesitating ("hmm, let me ask my wife"), a question, or wanting a change.
 6. After the yes: if there's no name, ask "Can I get a name for the order?" (or "Is this under <name>?" if the Caller section has one). When you have it, call confirm_order with the name without saying anything. When it comes back, say exactly: "Thank you, <name>! Your order number is <number>. It will be ready in about ${waitText}. Have a great day!" (skip the number if none came back) and call end_call in that same message. If it comes back with a problem, fix it with the caller first.
+   - Pickup later (same day only): if the caller asks to pick up at a time ("in two hours", "at six thirty"), work out the time from "Current time at the restaurant" in the call state and pass it to confirm_order as pickup_time ("18:30"). The latest pickup is 8:20 PM; tomorrow or later isn't possible. In the closing line say "It will be ready for pickup at <time>" instead of the usual wait. Never ask about a pickup time yourself.
 7. After that, if the caller says "thanks" or "bye", just say a short goodbye. The order is already in the kitchen: for anything else, kindly say they're welcome to call back for another order.
 
 # Recording items
@@ -260,8 +261,13 @@ export const ORDER_TOOLS: ChatCompletionTool[] = [
             type: 'string',
             description: 'The name the caller gave for the order.',
           },
+          pickup_time: {
+            type: ['string', 'null'],
+            description:
+              'Only if the caller asked to pick up later today: the time in 24-hour "HH:MM", restaurant time (e.g. "18:30"). Work it out from "Current time" in the call state ("in two hours"). null otherwise.',
+          },
         },
-        required: ['customer_name'],
+        required: ['customer_name', 'pickup_time'],
         additionalProperties: false,
       },
     },

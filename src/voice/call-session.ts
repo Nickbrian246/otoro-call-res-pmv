@@ -206,13 +206,13 @@ export class CallSession {
       if (this.heard.length) this.scheduleReply();
       // Parcial: el cliente empezó a hablar mientras la IA contesta. Se deja de generar y de encolar
       // frases ya; la respuesta nueva (con la frase final) corta lo que se esté diciendo.
-      // Tres palabras o más, para no cortar por un "mm", ruido o eco de la línea.
-      if (
-        said.split(/\s+/).length >= 3 &&
-        (this.current || this.pendingSpeech > 0)
-      ) {
-        this.interruptNext = true;
-        this.interrupted = true;
+      // Si la IA ya está hablando, tres palabras o más (para no cortar por un "mm", ruido o eco).
+      // Si todavía no sale audio, basta una palabra: el cliente no había terminado y se le deja
+      // hablar; la respuesta se arma de nuevo con todo lo que dijo.
+      const words = said.split(/\s+/).length;
+      if (this.pendingSpeech > 0 ? words >= 3 : this.current && words >= 1) {
+        if (this.pendingSpeech > 0) this.interruptNext = true;
+        this.interrupted = this.pendingSpeech > 0;
         this.current?.abort();
       }
       return;

@@ -195,10 +195,40 @@ describe('isGoodbye', () => {
 });
 
 describe('RealtimeBridge: despedida sin end_call', () => {
-  it('cuelga 2.5 s después de que suena la despedida, aunque el modelo no cuelgue', async () => {
+  const sayGoodbye = (
+    bridge: ReturnType<typeof setup>['bridge'],
+    openai: ReturnType<typeof setup>['openai'],
+  ) => {
+    openai.emitJson({ type: 'response.created' });
+    openai.emitJson({ type: 'response.output_audio.delta', delta: 'AAAA' });
+    openai.emitJson({
+      type: 'response.output_audio_transcript.done',
+      transcript: "No problem, call us back whenever you're ready. Bye!",
+    });
+    openai.emitJson({
+      type: 'response.done',
+      response: { status: 'completed' },
+    });
+    bridge.onMark('r1');
+  };
+
+  it('con el pedido vacío, una frase de despedida ya no cuelga (solo 3:30 y 5:00 o end_call)', async () => {
     jest.useFakeTimers();
     try {
       const { bridge, openai, calls } = setup();
+      sayGoodbye(bridge, openai);
+      await jest.advanceTimersByTimeAsync(5_000);
+      expect(calls).not.toContain('hangup');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('con el pedido confirmado, cuelga 2.5 s después de que suena la despedida, aunque el modelo no cuelgue', async () => {
+    jest.useFakeTimers();
+    try {
+      const { bridge, openai, calls, conversation } = setup();
+      (conversation as unknown as { isConfirmed: boolean }).isConfirmed = true;
       openai.emitJson({ type: 'response.created' });
       openai.emitJson({ type: 'response.output_audio.delta', delta: 'AAAA' });
       openai.emitJson({

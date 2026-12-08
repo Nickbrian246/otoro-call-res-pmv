@@ -32,7 +32,7 @@ const NO_ORDER_STAGES = [
     kind: 'final',
     text: {
       en: "It sounds like you're still deciding, and that's totally fine! Please give us a call back whenever you're ready, and we'll be happy to take your order. Thank you for calling, have a great day!",
-      es: 'Parece que todavía lo estás pensando, ¡y está muy bien! Llámanos de nuevo cuando estés listo y con gusto tomamos tu orden. ¡Gracias por llamar, que tengas un buen día!',
+      es: 'Parece que todavía lo está pensando, ¡y está muy bien! Llámenos de nuevo cuando esté listo y con gusto tomamos su pedido. ¡Gracias por llamar, que tenga un buen día!',
     },
   },
   {
@@ -40,7 +40,7 @@ const NO_ORDER_STAGES = [
     kind: 'forced',
     text: {
       en: "I'm so sorry, I can't stay on the line any longer. Please think about what you'd like and give us a call back. Thank you, and have a great day!",
-      es: 'Disculpa, no puedo quedarme más tiempo en la línea. Piensa tu elección y nos vuelves a llamar. ¡Gracias, buen día!',
+      es: 'Disculpe, no puedo quedarme más tiempo en la línea. Piense qué le gustaría pedir y vuelva a llamarnos. ¡Gracias, que tenga un buen día!',
     },
   },
 ] as const;
@@ -54,7 +54,7 @@ const TRANSCRIPT_WAIT_MS = 2_500;
 
 /** La IA se está despidiendo ("Have a great day!", "Bye!", "call us back when you're ready"). */
 export function isGoodbye(said: string): boolean {
-  return /\b(bye|goodbye|have a (great|good|nice|wonderful|lovely) (day|night|evening|one)|see you|take care|call (us )?back|talk to you (soon|later)|adi[oó]s|hasta luego|que tengas (un )?buen d[ií]a|gracias, buen d[ií]a|vuelves a llamar|ll[aá]manos)\b/i.test(
+  return /\b(bye|goodbye|have a (great|good|nice|wonderful|lovely) (day|night|evening|one)|see you|take care|call (us )?back|talk to you (soon|later)|adi[oó]s|hasta luego|que tengas? (un )?(buen|excelente) d[ií]a|gracias, buen d[ií]a|vuelv(es|a) a llamar|ll[aá]m(a|e)nos)\b/i.test(
     said,
   );
 }
@@ -453,14 +453,16 @@ export class RealtimeBridge {
   }
 
   /**
-   * Si la IA se despidió y no hay un pedido abierto (está vacío o ya se confirmó), se cuelga 2 s después de que
-   * termine de sonar la despedida, aunque el modelo no llame end_call. Si el cliente habla, no se cuelga.
+   * Si la IA se despidió y el pedido YA SE CONFIRMÓ, se cuelga 2 s después de que termine de sonar la despedida,
+   * aunque el modelo no llame end_call. Si el cliente habla, no se cuelga. Con el pedido vacío ya no se cuelga
+   * por una frase de despedida (un "call us back" a un cliente molesto cortaba la llamada): ahí solo cuelgan
+   * las despedidas de 3:30 y 5:00, o end_call si el cliente quiere terminar.
    */
   private onAssistantSaid(said: string) {
     if (said.trim()) this.deps.log(`[${this.id}] asistente: ${said.trim()}`);
     const c = this.deps.conversation;
     c.noteReadBack(said);
-    if (!isGoodbye(said) || (c.hasItems && !c.isConfirmed)) return;
+    if (!isGoodbye(said) || !c.isConfirmed) return;
     this.after = this.after ?? 'hangup';
     // Si la respuesta ya terminó, se espera su marca (o, si no hubo audio, solo el margen).
     if (!this.responding && !this.pendingMark) {

@@ -31,4 +31,12 @@ describe('promptDetails', () => {
       'Comes with fried rice (egg only) or steamed rice; ask the wing flavor: Teriyaki.',
     );
   });
+
+  it('quita las sustituciones de los bentos (por ahora sin cambios)', () => {
+    expect(
+      promptDetails(
+        'Comes with fried rice. Substitutions: rice or vegetables only.',
+      ),
+    ).toBe('Comes with fried rice.');
+  });
 });

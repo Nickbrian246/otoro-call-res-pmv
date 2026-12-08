@@ -1,12 +1,12 @@
 import { spokenRestaurantName } from './restaurant-name';
 
 describe('spokenRestaurantName', () => {
-  it('marca, coma y sucursal', () => {
+  it('marca y sucursal de corrido', () => {
     expect(spokenRestaurantName('Otoro Hibachi', 'Hoover')).toBe(
-      'Otoro Hibachi, Hoover',
+      'Otoro Hibachi Hoover',
     );
     expect(spokenRestaurantName('Otoro Hibachi', '280')).toBe(
-      'Otoro Hibachi, 280',
+      'Otoro Hibachi 280',
     );
   });
   it('no repite la marca si la sucursal ya la trae', () => {

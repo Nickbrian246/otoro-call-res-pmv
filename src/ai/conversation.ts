@@ -73,6 +73,24 @@ export function isConfirmQuestion(said: string): boolean {
 }
 
 /** "Sí" claro del cliente (inglés o español), sin un "no", "wait" o cambio en la misma frase. */
+/**
+ * El cliente claramente NO aprueba (dice que no, que espere o pide un cambio). Todo lo demás lo juzga la IA
+ * con el contexto de la plática: el código no exige una frase concreta para el sí.
+ */
+export function isNegative(said: string): boolean {
+  const t = said.toLowerCase();
+  // "No problem", "nothing else", "no worries" no son un no.
+  const cleaned = t.replace(
+    /\b(no problem|no worries|nothing else|no thanks?)\b/g,
+    '',
+  );
+  const word = (alts: string) =>
+    new RegExp(`(?<![\\p{L}])(${alts})(?![\\p{L}])`, 'u');
+  return word(
+    'no|nope|not right|wrong|incorrect|wait|hold on|hang on|change|actually|instead|remove|take off|add|missing|forgot|espera|cambia|cambiar|quita|quitar|agrega|agregar|falta|no es|est[aá] mal|en vez',
+  ).test(cleaned);
+}
+
 export function isAffirmative(said: string): boolean {
   const t = said.toLowerCase();
   // Límites de palabra que entienden acentos ("sí."): \b de JS no toma la í como letra.
@@ -450,9 +468,11 @@ export class Conversation {
 
   /** Si ya se leyó el pedido y el cliente contesta que sí, queda listo para confirmar. */
   private noteAnswer(said: string): void {
-    // Solo la respuesta a "Does that sound right?": un "okay" o "that's all" más tarde (tras otra pregunta) no confirma.
-    if (this.awaitingYes && this.reviewed && isAffirmative(said))
-      this.affirmed = true;
+    // Tras leer el pedido, la última respuesta del cliente decide: si no es un "no" ni un cambio, la IA
+    // puede confirmar según el contexto (no se exige una frase concreta como "yes, that's correct").
+    // Una pregunta ("is it spicy?") todavía no es la respuesta.
+    if (this.reviewed && said.trim())
+      this.affirmed = !isNegative(said) && !/\?\s*$/.test(said.trim());
     this.awaitingYes = false;
   }
 
@@ -602,9 +622,7 @@ export class Conversation {
     }
     if (this.reviewed && !this.affirmed) {
       throw new Error(
-        this.heardReadBack
-          ? 'The caller has not clearly said yes to the read-back. Ask "Does that sound right?" and confirm only after a clear yes.'
-          : 'The caller did not hear the full read-back. Read the order and the total before tax, ask "Does that sound right?", and confirm only after a clear yes.',
+        "The caller's last answer sounds like a no or a change. Ask what they would like to change; confirm only once they agree with the order.",
       );
     }
     if (!this.reviewed) {

@@ -448,7 +448,7 @@ describe('Conversation: el sí cuenta solo como respuesta a la lectura', () => {
       JSON.stringify({ line_number: 0, item_id: 1, quantity: 1, notes: '' }),
     );
 
-  it('un "okay, that\'s all" después de otra pregunta no confirma el pedido', async () => {
+  it('una pregunta no cuenta como sí; cualquier respuesta afirmativa después sí (la IA juzga)', async () => {
     const { conversation } = setup([]);
     conversation.noteCallerTurn('one california roll');
     await add(conversation);
@@ -456,10 +456,26 @@ describe('Conversation: el sí cuenta solo como respuesta a la lectura', () => {
       "Okay, let's confirm your order: one California Roll. Your total is six dollars before tax. Does that sound right?",
     );
     conversation.noteCallerTurn('is it spicy?');
-    conversation.noteCallerTurn("okay, that's all");
     expect(conversation.callState).toMatch(
       /\[ \] Caller said yes to the read-back/,
     );
+    conversation.noteCallerTurn("okay, that's all");
+    expect(conversation.callState).toMatch(
+      /\[x\] Caller said yes to the read-back/,
+    );
+  });
+
+  it('un "Jes." mal transcrito cuenta; un "no, wait" no', async () => {
+    const { conversation } = setup([]);
+    conversation.noteCallerTurn('one california roll');
+    await add(conversation);
+    conversation.noteReadBack(
+      "Okay, let's confirm your order: one California Roll. Your total is six dollars before tax. Does that sound right?",
+    );
+    conversation.noteCallerTurn('Jes.');
+    expect(conversation.callState).toMatch(/\[x\] Caller said yes/);
+    conversation.noteCallerTurn('no, wait');
+    expect(conversation.callState).toMatch(/\[ \] Caller said yes/);
   });
 
   it('decir el total cuando el cliente lo pregunta no cuenta como lectura', async () => {

@@ -42,6 +42,13 @@ export class Location {
   @Column({ type: 'jsonb', nullable: true })
   ticket: TicketSettings | null;
 
+  /**
+   * Reglas del negocio que escribe el gerente en Staff Manager (texto libre, en inglés). Se agregan al prompt de
+   * la IA en cada llamada, sin deploy. null = sin reglas extra.
+   */
+  @Column({ name: 'house_rules', type: 'text', nullable: true })
+  houseRules: string | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 

@@ -82,6 +82,7 @@ export class AiService {
         spokenRestaurantName(this.brand, location.name),
         formatMenuForPrompt(items),
         this.pickupWait,
+        location.houseRules ?? '',
       ),
       new OrderDraft(items),
       this.orders,

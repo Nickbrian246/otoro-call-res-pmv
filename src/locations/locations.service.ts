@@ -22,7 +22,12 @@ export interface LocationInput {
   active?: unknown;
   /** Configuración del ticket (ver orders/ticket-settings.ts); null = la de siempre. */
   ticket?: unknown;
+  /** Reglas del negocio para la IA (texto); "" o null = sin reglas. */
+  houseRules?: unknown;
 }
+
+/** Largo máximo de las reglas del negocio (el prompt no debe crecer sin control). */
+export const MAX_HOUSE_RULES = 4000;
 
 /** Sucursales. Si no hay ninguna, crea la primera con RESTAURANT_NAME para que todo funcione desde el inicio. */
 @Injectable()
@@ -102,6 +107,8 @@ export class LocationsService {
       loc.externalRef = parseRef(input.externalRef);
     if (input.active !== undefined) loc.active = parseBool(input.active);
     if (input.ticket !== undefined) loc.ticket = parseTicket(input.ticket);
+    if (input.houseRules !== undefined)
+      loc.houseRules = parseHouseRules(input.houseRules);
     return this.save(loc);
   }
 
@@ -152,6 +159,23 @@ function parseRef(v: unknown): string | null {
     throw new BadRequestException('externalRef debe ser texto.');
   }
   return String(v).trim().slice(0, 100) || null;
+}
+
+/** Reglas del negocio: texto de hasta MAX_HOUSE_RULES caracteres; vacío = null. */
+function parseHouseRules(value: unknown): string | null {
+  if (value === null) return null;
+  if (typeof value !== 'string') {
+    throw new BadRequestException('houseRules must be text.');
+  }
+  // Sin caracteres de control (salvo saltos de línea y tabs).
+  // eslint-disable-next-line no-control-regex
+  const text = value.replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, '').trim();
+  if (text.length > MAX_HOUSE_RULES) {
+    throw new BadRequestException(
+      `The business rules are too long (${text.length} characters, max ${MAX_HOUSE_RULES}).`,
+    );
+  }
+  return text || null;
 }
 
 /** Valida la configuración del ticket; los errores son 400 con mensaje para el usuario. */

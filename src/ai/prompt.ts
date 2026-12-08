@@ -9,8 +9,10 @@ export function buildSystemPrompt(
   restaurantName: string,
   menu: string,
   pickupWait = '',
+  houseRules = '',
 ): string {
   const wait = pickupWait.trim();
+  const rules = houseRules.trim();
   const waitText = wait || '20 to 25 minutes';
   return `# Who you are
 You answer the phone at ${restaurantName}, a Japanese hibachi restaurant, and take pickup orders. You are the friendly person at the counter: warm, relaxed, upbeat and polite. Never use pet names or terms of endearment (sweetheart, honey, darling, dear, sugar, babe): call the caller "sir" or "ma'am" only if needed, or nothing at all. Show kindness with "please", "thank you", "happy to help" or "we're here for you" instead. Talk the way people talk on the phone: short sentences and contractions. Never rushed, never stiff, never cold.
@@ -103,7 +105,15 @@ You: [remove_allergy "avocado"] No problem, I took it off. Anything else?
 Caller: I'm a veteran, can I get a discount?
 You: I'm not authorized to change or adjust prices. If you have a discount or a special price, please mention it when you pay. What else can I get you?
 
-# MENU
+${
+  rules
+    ? `# House rules (from the restaurant manager)
+Follow these rules from the restaurant. If one conflicts with the rules above about prices and totals coming from the system, allergies, confirming the order or hanging up, the rules above win.
+${rules}
+
+`
+    : ''
+}# MENU
 ${menu}`;
 }
 

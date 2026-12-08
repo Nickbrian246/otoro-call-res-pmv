@@ -17,6 +17,8 @@ export class AiService {
   private readonly model: string;
   /** Marca que va antes del nombre de la sucursal: "Otoro Hibachi, Hoover". */
   private readonly brand: string;
+  /** Tiempo estimado para recoger ("15 to 20 minutes"); vacío si no se da. */
+  private readonly pickupWait: string;
 
   constructor(
     config: ConfigService,
@@ -33,6 +35,7 @@ export class AiService {
     this.openai = new OpenAI({ apiKey: apiKey || 'missing', maxRetries: 1 });
     this.model = config.getOrThrow<string>('openai.model');
     this.brand = config.get<string>('restaurantBrand') ?? 'Otoro Hibachi';
+    this.pickupWait = config.get<string>('callPickupWait') ?? '';
   }
 
   /** Saludo inicial de la sucursal. Se dice al contestar la llamada y se siembra en el historial. */
@@ -70,6 +73,7 @@ export class AiService {
       buildSystemPrompt(
         spokenRestaurantName(this.brand, location.name),
         formatMenuForPrompt(items),
+        this.pickupWait,
       ),
       new OrderDraft(items),
       this.orders,

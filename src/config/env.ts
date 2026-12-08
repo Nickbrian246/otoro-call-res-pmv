@@ -31,6 +31,8 @@ export interface AppConfig {
   restaurantName: string;
   /** Marca que la IA dice antes de la sucursal (RESTAURANT_BRAND). */
   restaurantBrand: string;
+  /** Tiempo estimado para recoger que dice la IA, en inglés ("15 to 20 minutes"). Vacío = no lo da (CALL_PICKUP_WAIT). */
+  callPickupWait: string;
   /** Silencio del cliente (ms) antes de la pregunta final "Is that all?" (CALL_SILENCE_MS). */
   callSilenceMs: number;
   /** Pausa tras "Certainly." antes de "Anything else?" (CALL_PAUSE_MS). */
@@ -92,6 +94,7 @@ export default (): AppConfig => {
     ),
     restaurantName: env.RESTAURANT_NAME || 'Otoro Hibachi Leeds',
     restaurantBrand: env.RESTAURANT_BRAND ?? 'Otoro Hibachi',
+    callPickupWait: (env.CALL_PICKUP_WAIT ?? '15 to 20 minutes').trim(),
     callSilenceMs: Math.max(0, Number(env.CALL_SILENCE_MS ?? 5_000) || 0),
     callPauseMs: Math.max(0, Number(env.CALL_PAUSE_MS ?? 1_800) || 0),
     callReplyDelayMs: Math.max(

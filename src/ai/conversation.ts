@@ -408,21 +408,29 @@ export class Conversation {
    * llamado get_order. Cuenta como lectura: si el cliente contesta que sí, se puede confirmar. Sin esto,
    * confirm_order se rechazaba, la IA volvía a leer el pedido y pedía el nombre otra vez (bucle).
    */
-  noteReadBack(said: string): void {
-    if (this.draft.isEmpty || this.confirmed) return;
+  noteReadBack(said: string): boolean {
+    if (this.draft.isEmpty || this.confirmed) return false;
     if (!isReadBack(said)) {
       // Solo la pregunta otra vez ("Does that sound right?") sobre un pedido ya leído y sin cambios.
       if (this.reviewed && this.heardReadBack && isConfirmQuestion(said)) {
         this.reviewedAtTurn = this.userTurns;
         this.awaitingYes = true;
+        return true;
       }
-      return;
+      return false;
     }
     if (!this.reviewed) this.affirmed = false;
     this.reviewedAtTurn = this.userTurns;
     this.reviewed = true;
     this.heardReadBack = true;
     this.awaitingYes = true;
+    return true;
+  }
+
+  /** El cliente interrumpió la lectura del pedido antes de oírla completa: no cuenta como leída. */
+  cancelReadBack(): void {
+    this.heardReadBack = false;
+    this.awaitingYes = false;
   }
 
   /** Si ya se leyó el pedido y el cliente contesta que sí, queda listo para confirmar. */

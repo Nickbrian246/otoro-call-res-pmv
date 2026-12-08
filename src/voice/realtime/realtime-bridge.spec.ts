@@ -36,7 +36,8 @@ function setup() {
     instructions: 'PROMPT',
     callState: 'STATE',
     noteCallerTurn: jest.fn(),
-    noteReadBack: jest.fn(),
+    noteReadBack: jest.fn(() => false),
+    cancelReadBack: jest.fn(),
     executeTool,
   } as unknown as Conversation;
   const bridge = new RealtimeBridge(
@@ -373,6 +374,109 @@ describe('RealtimeBridge: despedida de los 3:30', () => {
       bridge.onMark('r1');
       await jest.advanceTimersByTimeAsync(2_600);
       expect(calls).toContain('hangup');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
+
+describe('RealtimeBridge: lectura del pedido, totales y despedida de 5:00', () => {
+  const flush = () => new Promise((r) => setImmediate(r));
+  const tool = (openai: FakeSocket, name: string, id: string) =>
+    openai.emitJson({
+      type: 'response.function_call_arguments.done',
+      name,
+      arguments: '{}',
+      call_id: id,
+    });
+  const creates = (openai: FakeSocket, from: number) =>
+    openai.sent.slice(from).filter((e) => e.type === 'response.create').length;
+
+  it('si ya dijo "anything else?" junto con anotar el platillo, no pide otra respuesta', async () => {
+    const { openai } = setup();
+    const before = openai.sent.length;
+    openai.emitJson({ type: 'response.created' });
+    openai.emitJson({ type: 'response.output_audio.delta', delta: 'AAAA' });
+    tool(openai, 'set_order_item', 'a1');
+    openai.emitJson({
+      type: 'response.output_audio_transcript.done',
+      transcript: 'Perfect, anything else?',
+    });
+    openai.emitJson({
+      type: 'response.done',
+      response: { status: 'completed' },
+    });
+    await flush();
+    expect(creates(openai, before)).toBe(0);
+  });
+
+  it('un total dicho junto con un cambio no cuenta como lectura y se pide otra respuesta', async () => {
+    const { openai, conversation } = setup();
+    const before = openai.sent.length;
+    openai.emitJson({ type: 'response.created' });
+    openai.emitJson({ type: 'response.output_audio.delta', delta: 'AAAA' });
+    tool(openai, 'set_order_item', 'b1');
+    openai.emitJson({
+      type: 'response.output_audio_transcript.done',
+      transcript:
+        'Your total is forty dollars before tax. Does that sound right?',
+    });
+    openai.emitJson({
+      type: 'response.done',
+      response: { status: 'completed' },
+    });
+    await flush();
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    expect(conversation.noteReadBack).not.toHaveBeenCalled();
+    expect(creates(openai, before)).toBe(1);
+  });
+
+  it('si el cliente interrumpe la lectura antes de que termine, no cuenta', () => {
+    const { openai, conversation } = setup();
+    (conversation.noteReadBack as jest.Mock).mockReturnValue(true);
+    openai.emitJson({ type: 'response.created' });
+    // ~10 s de audio
+    openai.emitJson({
+      type: 'response.output_audio.delta',
+      delta: 'A'.repeat(108_000),
+    });
+    openai.emitJson({
+      type: 'response.output_audio_transcript.done',
+      transcript:
+        "Okay, let's confirm your order: one California Roll. Your total is six dollars before tax. Does that sound right?",
+    });
+    openai.emitJson({
+      type: 'response.done',
+      response: { status: 'completed' },
+    });
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    expect(conversation.noteReadBack).toHaveBeenCalled();
+    openai.emitJson({ type: 'input_audio_buffer.speech_started' });
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    expect(conversation.cancelReadBack).toHaveBeenCalled();
+  });
+
+  it('5:00: espera a que se cancele lo que decía y luego se despide completa', async () => {
+    jest.useFakeTimers();
+    try {
+      const { openai } = setup();
+      await jest.advanceTimersByTimeAsync(299_000);
+      openai.emitJson({ type: 'response.created' }); // la IA está hablando
+      const before = openai.sent.length;
+      await jest.advanceTimersByTimeAsync(1_000); // 5:00
+      expect(openai.sent.slice(before)).toContainEqual({
+        type: 'response.cancel',
+      });
+      const farewell = (e: Record<string, unknown>) =>
+        e.type === 'response.create' &&
+        (e.response as { tool_choice?: string } | undefined)?.tool_choice ===
+          'none';
+      expect(openai.sent.slice(before).some(farewell)).toBe(false);
+      openai.emitJson({
+        type: 'response.done',
+        response: { status: 'cancelled' },
+      });
+      expect(openai.sent.slice(before).some(farewell)).toBe(true);
     } finally {
       jest.useRealTimers();
     }

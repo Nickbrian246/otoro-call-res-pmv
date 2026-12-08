@@ -94,7 +94,7 @@ export default (): AppConfig => {
     ),
     restaurantName: env.RESTAURANT_NAME || 'Otoro Hibachi Leeds',
     restaurantBrand: env.RESTAURANT_BRAND ?? 'Otoro Hibachi',
-    callPickupWait: (env.CALL_PICKUP_WAIT ?? '15 to 20 minutes').trim(),
+    callPickupWait: (env.CALL_PICKUP_WAIT ?? '20 to 25 minutes').trim(),
     callSilenceMs: Math.max(0, Number(env.CALL_SILENCE_MS ?? 3_800) || 0),
     callPauseMs: Math.max(0, Number(env.CALL_PAUSE_MS ?? 1_300) || 0),
     callReplyDelayMs: Math.max(0, Number(env.CALL_REPLY_DELAY_MS ?? 700) || 0),

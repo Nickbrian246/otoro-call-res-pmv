@@ -84,6 +84,7 @@ function setup(
       silenceMs,
       pauseMs,
       replyDelayMs,
+      hangupGraceMs: 0,
       transferTarget: () => Promise.resolve(transferTarget),
       log: () => undefined,
       error: () => undefined,
@@ -402,5 +403,61 @@ describe('isShortAck', () => {
       ),
     ).toBe(false);
     expect(isShortAck('Perfect, two California Rolls.')).toBe(true);
+  });
+});
+
+describe('CallSession: despedida', () => {
+  it('cuelga 2 s después de despedirse, salvo que el cliente hable', async () => {
+    jest.useFakeTimers();
+    try {
+      const calls: string[] = [];
+      const session = new CallSession(
+        { callControlId: 'v3:x', from: '+1', to: '+2' },
+        {
+          commands: {
+            answer: () => Promise.resolve(),
+            speak: () => (calls.push('speak'), Promise.resolve()),
+            startTranscription: () => Promise.resolve(),
+            stopTranscription: () => Promise.resolve(),
+            transfer: () => Promise.resolve(),
+            hangup: () => (calls.push('hangup'), Promise.resolve()),
+          },
+          startConversation: () =>
+            Promise.resolve({
+              language: 'en' as const,
+              reply: (_t: string, h: ReplyHandlers) => {
+                h.onToken('Thank you, Nick! Have a great day!');
+                return Promise.resolve({
+                  spoken: 'Thank you, Nick! Have a great day!',
+                  endCall: true,
+                  transfer: false,
+                });
+              },
+            }),
+          greeting: 'Hi',
+          voice: {
+            en: { sttLanguage: 'en', ttsLanguage: 'en-US', ttsVoice: 'v' },
+            es: { sttLanguage: 'es', ttsLanguage: 'es-US', ttsVoice: 'v' },
+          },
+          stt: { engine: 'Deepgram', model: 'nova-3' },
+          transferTarget: () => Promise.resolve(null),
+          log: () => undefined,
+          error: () => undefined,
+        },
+      );
+      session.onAnswered();
+      await jest.runOnlyPendingTimersAsync();
+      session.onSpeakEnded();
+      session.onTranscript('yes', true);
+      await jest.advanceTimersByTimeAsync(10);
+      session.onSpeakEnded(); // las dos frases de la despedida
+      session.onSpeakEnded();
+      await jest.advanceTimersByTimeAsync(1_500);
+      expect(calls).not.toContain('hangup');
+      await jest.advanceTimersByTimeAsync(600);
+      expect(calls).toContain('hangup');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

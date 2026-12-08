@@ -19,6 +19,9 @@ const TRANSFER_FAILED: Record<CallLanguage, string> = {
   es: 'Disculpe, no pude comunicarme con un gerente en este momento. Puedo seguir ayudándole con su pedido.',
 };
 
+/** Espera tras la despedida antes de colgar (si el cliente habla, no se cuelga). */
+const HANGUP_GRACE_MS = 2_000;
+
 /** Despedida cuando nadie habla y el pedido sigue vacío. */
 const NO_ANSWER_FAREWELL: Record<CallLanguage, string> = {
   en: "I can't hear anyone on the line. Please call us back anytime. Goodbye!",
@@ -63,6 +66,8 @@ export interface CallSessionDeps {
   replyDelayMs?: number;
   /** Silencio del cliente (ms) tras el que la IA hace una última pregunta ("Anything else?"). 0 = nunca. */
   silenceMs?: number;
+  /** Espera (ms) tras la despedida antes de colgar; si el cliente habla, no se cuelga. */
+  hangupGraceMs?: number;
   /** Pausa corta (ms) tras un "Perfect." antes de preguntar "Anything else?". 0 = nunca. */
   pauseMs?: number;
   /** Teléfono del gerente al que se transfiere, o null si no hay ninguno activo. */
@@ -193,6 +198,10 @@ export class CallSession {
     clearTimeout(this.silenceTimer);
     this.silencePrompts = 0;
     if (!isFinal) {
+      // Habló después de la despedida: no se cuelga mientras termina de hablar.
+      if (this.after === 'hangup' && this.pendingSpeech === 0) {
+        this.afterGrace(); // vuelve a contar; si sigue hablando, la frase final lo cancela
+      }
       // Sigue hablando: se aplaza la respuesta a lo que ya dijo.
       if (this.heard.length) this.scheduleReply();
       // Parcial: el cliente empezó a hablar mientras la IA contesta. Se deja de generar y de encolar
@@ -241,7 +250,7 @@ export class CallSession {
     this.pendingSpeech = Math.max(0, this.pendingSpeech - 1);
     const done = this.speaking.shift();
     if (done) this.spokenHeard.push(done);
-    if (this.pendingSpeech === 0 && this.after) this.runAfter();
+    if (this.pendingSpeech === 0 && this.after) this.afterGrace();
     else if (this.pendingSpeech === 0) this.armSilence();
   }
 
@@ -424,9 +433,20 @@ export class CallSession {
   /** Cuelga o transfiere cuando termine de decirse lo pendiente (con tope por si no llega el evento). */
   private scheduleAfter(action: 'hangup' | 'transfer', spoken: string): void {
     this.after = action;
-    if (this.pendingSpeech === 0) return this.runAfter();
+    if (this.pendingSpeech === 0) return this.afterGrace();
     const ms = Math.min(15_000, 2_000 + spoken.length * 75);
     this.afterTimer = setTimeout(() => this.runAfter(), ms);
+  }
+
+  /**
+   * Terminó de hablar. Para colgar se esperan unos segundos: si el cliente dice algo después de la
+   * despedida, la llamada sigue y se le contesta.
+   */
+  private afterGrace(): void {
+    clearTimeout(this.afterTimer);
+    const grace = this.deps.hangupGraceMs ?? HANGUP_GRACE_MS;
+    if (this.after !== 'hangup' || grace <= 0) return this.runAfter();
+    this.afterTimer = setTimeout(() => this.runAfter(), grace);
   }
 
   private runAfter(): void {

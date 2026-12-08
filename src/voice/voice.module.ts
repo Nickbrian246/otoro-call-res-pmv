@@ -9,9 +9,17 @@ import { MenuModule } from '../menu/menu.module';
 import { OrdersModule } from '../orders/orders.module';
 import { VoiceController } from './voice.controller';
 import { RealtimeGateway } from './realtime/realtime.gateway';
+import { ReportsModule } from '../reports/reports.module';
 
 @Module({
-  imports: [AiModule, ManagersModule, TelnyxModule, MenuModule, OrdersModule],
+  imports: [
+    AiModule,
+    ManagersModule,
+    TelnyxModule,
+    MenuModule,
+    OrdersModule,
+    ReportsModule,
+  ],
   controllers: [VoiceController, DevOrdersController],
   providers: [CallSessionsService, DevChatServer, RealtimeGateway],
 })

@@ -9,6 +9,7 @@ import { decodeClientState, encodeClientState } from '../telnyx/client-state';
 import { TelnyxClient } from '../telnyx/telnyx.client';
 import { CallSession, TransferLegState } from './call-session';
 import { RealtimeGateway } from './realtime/realtime.gateway';
+import { ReportsService } from '../reports/reports.service';
 
 /** Webhook de Telnyx Call Control (solo los campos que usamos). */
 export interface TelnyxEvent {
@@ -52,6 +53,7 @@ export class CallSessionsService implements OnApplicationShutdown {
     private readonly config: ConfigService,
     private readonly locations: LocationsService,
     private readonly realtime: RealtimeGateway,
+    private readonly reports: ReportsService,
   ) {}
 
   get activeCalls(): number {
@@ -87,6 +89,7 @@ export class CallSessionsService implements OnApplicationShutdown {
             .forCalledNumber(payload.to ?? '')
             .catch(() => this.locations.main());
           this.logger.log(`[${id}] sucursal ${location.name}`);
+          this.reports.callStarted(id, location.id, payload.from ?? '');
           if (this.realtime.enabled) {
             // Voz en tiempo real: el audio va por WebSocket a OpenAI Realtime (ver realtime/).
             const streamUrl = this.realtime.register(
@@ -139,11 +142,13 @@ export class CallSessionsService implements OnApplicationShutdown {
         return;
 
       case 'call.bridged':
+        this.reports.callTransferred(id);
         this.sessions.get(id)?.onBridged();
         return;
 
       case 'call.hangup':
         this.realtime.end(id);
+        if (!transferLeg?.transferOf) this.reports.callEnded(id);
         if (transferLeg?.transferOf) {
           // Colgó la pierna del gerente: si nunca se conectó, la sesión retoma la llamada.
           this.sessions.get(transferLeg.transferOf)?.onTransferFailed();

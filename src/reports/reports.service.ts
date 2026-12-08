@@ -1,0 +1,178 @@
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { PhoneOrder } from '../orders/phone-order.entity';
+import { CallLog } from './call-log.entity';
+
+/** Zona de los restaurantes (Alabama): los días del reporte se cortan a medianoche local. */
+export const REPORT_TZ = 'America/Chicago';
+const MAX_DAYS = 93;
+const MAX_ROWS = 500;
+
+export interface DaySummary {
+  date: string;
+  calls: number;
+  orders: number;
+  /** Ventas del día: pedidos confirmados menos los cancelados (antes de impuestos). */
+  revenue: number;
+  noShows: number;
+}
+
+/**
+ * Registro de llamadas y reporte de llamadas, pedidos y ventas por día.
+ * Registrar nunca debe romper una llamada: los errores solo se anotan en el log.
+ */
+@Injectable()
+export class ReportsService {
+  private readonly logger = new Logger(ReportsService.name);
+  private readonly transferred = new Set<string>();
+
+  constructor(
+    @InjectRepository(CallLog) private readonly calls: Repository<CallLog>,
+    @InjectRepository(PhoneOrder)
+    private readonly orders: Repository<PhoneOrder>,
+  ) {}
+
+  callStarted(callId: string, locationId: number, callerPhone: string): void {
+    void this.calls
+      .upsert(
+        {
+          callId,
+          locationId,
+          callerPhone: callerPhone.slice(0, 32),
+          startedAt: new Date(),
+          outcome: 'in_progress',
+        },
+        { conflictPaths: ['callId'] },
+      )
+      .catch((e: Error) => this.logger.error(`call log: ${e.message}`));
+  }
+
+  callTransferred(callId: string): void {
+    this.transferred.add(callId);
+  }
+
+  callEnded(callId: string): void {
+    const transferred = this.transferred.delete(callId);
+    void (async () => {
+      const log = await this.calls.findOne({ where: { callId } });
+      if (!log || log.endedAt) return;
+      const order = await this.orders.findOne({
+        where: { callId },
+        order: { id: 'DESC' },
+      });
+      const endedAt = new Date();
+      await this.calls.update(log.id, {
+        endedAt,
+        durationSec: Math.round(
+          (endedAt.getTime() - log.startedAt.getTime()) / 1000,
+        ),
+        orderId: order?.id ?? null,
+        outcome: order ? 'ordered' : transferred ? 'transferred' : 'no_order',
+      });
+    })().catch((e: Error) => this.logger.error(`call log: ${e.message}`));
+  }
+
+  /** Llamadas, pedidos y resumen por día entre [from] y [to] (YYYY-MM-DD, hora local, ambos incluidos). */
+  async report(locationId: number, from: string, to: string) {
+    if (!Number.isInteger(locationId) || locationId < 1) {
+      throw new BadRequestException('locationId is required.');
+    }
+    const re = /^\d{4}-\d{2}-\d{2}$/;
+    if (!re.test(from) || !re.test(to) || from > to) {
+      throw new BadRequestException(
+        'from/to must be YYYY-MM-DD and from <= to.',
+      );
+    }
+    const days =
+      (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) /
+        86_400_000 +
+      1;
+    if (days > MAX_DAYS) {
+      throw new BadRequestException(
+        `The range can be at most ${MAX_DAYS} days.`,
+      );
+    }
+    // Límites en hora local de los restaurantes.
+    const start = `($2::date)::timestamp AT TIME ZONE '${REPORT_TZ}'`;
+    const end = `($3::date + 1)::timestamp AT TIME ZONE '${REPORT_TZ}'`;
+    const localDay = (col: string) =>
+      `to_char(${col} AT TIME ZONE '${REPORT_TZ}', 'YYYY-MM-DD')`;
+
+    const [calls, orders, callDays, orderDays] = await Promise.all([
+      this.calls.query<Record<string, unknown>[]>(
+        `SELECT c.id, c.call_id AS "callId", c.caller_phone AS "callerPhone", c.started_at AS "startedAt",
+                c.duration_sec AS "durationSec", c.outcome, c.order_id AS "orderId", o.total AS "orderTotal",
+                o.customer_name AS "customerName"
+           FROM call_logs c LEFT JOIN phone_orders o ON o.id = c.order_id
+          WHERE c.location_id = $1 AND c.started_at >= ${start} AND c.started_at < ${end}
+          ORDER BY c.started_at DESC LIMIT ${MAX_ROWS}`,
+        [locationId, from, to],
+      ),
+      this.orders.query<Record<string, unknown>[]>(
+        `SELECT id, customer_name AS "customerName", customer_phone AS "customerPhone", total, status,
+                lines, created_at AS "createdAt"
+           FROM phone_orders
+          WHERE location_id = $1 AND created_at >= ${start} AND created_at < ${end}
+          ORDER BY created_at DESC LIMIT ${MAX_ROWS}`,
+        [locationId, from, to],
+      ),
+      this.calls.query<{ day: string; calls: number }[]>(
+        `SELECT ${localDay('started_at')} AS day, count(*)::int AS calls
+           FROM call_logs WHERE location_id = $1 AND started_at >= ${start} AND started_at < ${end}
+          GROUP BY 1`,
+        [locationId, from, to],
+      ),
+      this.orders.query<
+        { day: string; orders: number; revenue: number; noShows: number }[]
+      >(
+        `SELECT ${localDay('created_at')} AS day,
+                count(*) FILTER (WHERE status <> 'cancelled')::int AS orders,
+                coalesce(sum(total) FILTER (WHERE status <> 'cancelled'), 0)::float AS revenue,
+                count(*) FILTER (WHERE status = 'no_show')::int AS "noShows"
+           FROM phone_orders WHERE location_id = $1 AND created_at >= ${start} AND created_at < ${end}
+          GROUP BY 1`,
+        [locationId, from, to],
+      ),
+    ]);
+
+    const byDay: DaySummary[] = [];
+    for (let i = 0; i < days; i++) {
+      const date = new Date(Date.parse(`${from}T00:00:00Z`) + i * 86_400_000)
+        .toISOString()
+        .slice(0, 10);
+      const c = callDays.find((d) => d.day === date);
+      const o = orderDays.find((d) => d.day === date);
+      byDay.push({
+        date,
+        calls: c?.calls ?? 0,
+        orders: o?.orders ?? 0,
+        revenue: Math.round((o?.revenue ?? 0) * 100) / 100,
+        noShows: o?.noShows ?? 0,
+      });
+    }
+    const sum = (k: 'calls' | 'orders' | 'revenue' | 'noShows') =>
+      byDay.reduce((s, d) => s + d[k], 0);
+    const totals = {
+      calls: sum('calls'),
+      orders: sum('orders'),
+      revenue: Math.round(sum('revenue') * 100) / 100,
+      noShows: sum('noShows'),
+    };
+    return {
+      from,
+      to,
+      timeZone: REPORT_TZ,
+      totals: {
+        ...totals,
+        averageTicket: totals.orders
+          ? Math.round((totals.revenue / totals.orders) * 100) / 100
+          : 0,
+        conversion: totals.calls ? totals.orders / totals.calls : 0,
+      },
+      days: byDay,
+      calls,
+      orders,
+    };
+  }
+}

@@ -238,8 +238,9 @@ export class CallSession {
   private scheduleReply(): void {
     clearTimeout(this.replyTimer);
     const base = this.deps.replyDelayMs ?? 0;
-    // Si se quedó a media frase ("Can I get,", "with", "uh"), está pensando: se le da el doble.
-    const ms = base && looksUnfinished(this.heard.join(' ')) ? base * 2 : base;
+    // Ya no se dobla la espera en frases "a medias": sumaba ~1 s. Si el cliente sigue hablando,
+    // la respuesta se cancela antes de que salga audio (ver onTranscript).
+    const ms = base;
     const fire = () => {
       const text = this.heard.join(' ').replace(/\s+/g, ' ').trim();
       this.heard = [];

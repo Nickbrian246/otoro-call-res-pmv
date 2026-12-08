@@ -26,6 +26,13 @@ const MAX_CALL_MS = 15 * 60_000;
 /** Lo que se espera a que llegue la transcripción del "sí" antes de confirmar. */
 const TRANSCRIPT_WAIT_MS = 2_500;
 
+/** La IA se está despidiendo ("Have a great day!", "Bye!", "call us back when you're ready"). */
+export function isGoodbye(said: string): boolean {
+  return /\b(bye|goodbye|have a (great|good|nice|wonderful|lovely) (day|night|evening|one)|see you|take care|call (us )?back|talk to you (soon|later))\b/i.test(
+    said,
+  );
+}
+
 export interface RealtimeConfig {
   apiKey: string;
   model: string;
@@ -242,6 +249,11 @@ export class RealtimeBridge {
         );
         return;
 
+      case 'response.output_audio_transcript.done':
+      case 'response.audio_transcript.done':
+        this.onAssistantSaid((event.transcript as string) ?? '');
+        return;
+
       case 'response.done':
         this.onResponseDone(event);
         return;
@@ -315,6 +327,24 @@ export class RealtimeBridge {
       () => void this.runAfter(),
       remaining + FALLBACK_EXTRA_MS + AFTER_SPEECH_GRACE_MS,
     );
+  }
+
+  /**
+   * Si la IA se despidió y no hay un pedido abierto (está vacío o ya se confirmó), se cuelga 2 s después de que
+   * termine de sonar la despedida, aunque el modelo no llame end_call. Si el cliente habla, no se cuelga.
+   */
+  private onAssistantSaid(said: string) {
+    const c = this.deps.conversation;
+    if (!isGoodbye(said) || (c.hasItems && !c.isConfirmed)) return;
+    this.after = this.after ?? 'hangup';
+    // Si la respuesta ya terminó, se espera su marca (o, si no hubo audio, solo el margen).
+    if (!this.responding && !this.pendingMark) {
+      clearTimeout(this.afterTimer);
+      this.afterTimer = setTimeout(
+        () => void this.runAfter(),
+        AFTER_SPEECH_GRACE_MS,
+      );
+    }
   }
 
   private async runAfter() {

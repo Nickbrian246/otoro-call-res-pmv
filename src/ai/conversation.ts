@@ -144,6 +144,11 @@ export class Conversation {
     return JSON.stringify({ name: this.orderName, ...this.draft.snapshot() });
   }
   /** true si el pedido tiene platillos (para no colgar por silencio con un pedido a medias). */
+  /** El pedido ya se mandó a cocina. */
+  get isConfirmed(): boolean {
+    return this.confirmed;
+  }
+
   get hasItems(): boolean {
     return !this.draft.isEmpty;
   }

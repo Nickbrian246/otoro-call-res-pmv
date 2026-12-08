@@ -1,7 +1,7 @@
 import { EventEmitter } from 'events';
 import { WebSocket } from 'ws';
 import type { Conversation } from '../../ai/conversation';
-import { RealtimeBridge } from './realtime-bridge';
+import { isGoodbye, RealtimeBridge } from './realtime-bridge';
 
 /** WebSocket de mentiras: abierto, guarda lo que se le manda. */
 class FakeSocket extends EventEmitter {
@@ -31,6 +31,8 @@ function setup() {
     }),
   );
   const conversation = {
+    hasItems: false,
+    isConfirmed: false,
     instructions: 'PROMPT',
     callState: 'STATE',
     noteCallerTurn: jest.fn(),
@@ -136,6 +138,42 @@ describe('RealtimeBridge', () => {
       });
       await jest.advanceTimersByTimeAsync(2_500);
       expect(calls).not.toContain('hangup'); // todavía sonando
+      bridge.onMark('r1');
+      await jest.advanceTimersByTimeAsync(1_500);
+      expect(calls).not.toContain('hangup');
+      await jest.advanceTimersByTimeAsync(600);
+      expect(calls).toContain('hangup');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
+
+describe('isGoodbye', () => {
+  it('reconoce despedidas', () => {
+    expect(isGoodbye('Thank you, Nick! Have a great day!')).toBe(true);
+    expect(isGoodbye("Please give us a call back whenever you're ready!")).toBe(
+      true,
+    );
+    expect(isGoodbye('Perfect, anything else?')).toBe(false);
+  });
+});
+
+describe('RealtimeBridge: despedida sin end_call', () => {
+  it('cuelga 2 s después de que suena la despedida, aunque el modelo no cuelgue', async () => {
+    jest.useFakeTimers();
+    try {
+      const { bridge, openai, calls } = setup();
+      openai.emitJson({ type: 'response.created' });
+      openai.emitJson({ type: 'response.output_audio.delta', delta: 'AAAA' });
+      openai.emitJson({
+        type: 'response.output_audio_transcript.done',
+        transcript: "No problem, call us back whenever you're ready. Bye!",
+      });
+      openai.emitJson({
+        type: 'response.done',
+        response: { status: 'completed' },
+      });
       bridge.onMark('r1');
       await jest.advanceTimersByTimeAsync(1_500);
       expect(calls).not.toContain('hangup');

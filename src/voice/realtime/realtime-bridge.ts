@@ -21,21 +21,12 @@ const AFTER_SPEECH_GRACE_MS = 2_500;
 const FALLBACK_EXTRA_MS = 3_000;
 /**
  * Llamadas sin pedido (el ticket sigue vacío), por etapas:
- *  - 2:00  intenta despedirse (cuando la IA no está hablando). Si se dice completa, cuelga; si el cliente
- *          de verdad contesta, la plática sigue.
- *  - 3:30  se despide amablemente y cuelga (espera a que la IA termine su frase). Igual que a las 2:00, si el
- *          cliente de verdad habla, se calla y la plática sigue.
+ *  - 3:30  FLEXIBLE: se despide amablemente y cuelga (espera a que la IA termine su frase). Si el cliente
+ *          de verdad habla, se calla y la plática sigue.
  *  - 5:00  INVIOLABLE: interrumpe lo que se esté diciendo, se despide y cuelga, aunque el cliente siga hablando.
+ * (La de 2:00 se quitó el 2026-12-08: solo quedan 3:30 y 5:00.)
  */
 const NO_ORDER_STAGES = [
-  {
-    atMs: 120_000,
-    kind: 'soft',
-    text: {
-      en: "I'll give you a moment to look over the menu. Please give us a call back whenever you're ready, and we'll be happy to take your order. Thank you for calling, have a great day!",
-      es: 'Te dejo un momento para que veas el menú con calma. Llámanos de nuevo cuando estés listo y con gusto tomamos tu orden. ¡Gracias por llamar, que tengas un buen día!',
-    },
-  },
   {
     atMs: 210_000,
     kind: 'final',
@@ -116,7 +107,7 @@ export class RealtimeBridge {
   private retryTimer?: NodeJS.Timeout;
   /**
    * Despedida por tiempo sin pedido en curso: mientras suena, un ruido no la corta y lo que diga el cliente
-   * no genera respuesta. Solo en la de 2:00 ('soft') el cliente puede retomar la plática.
+   * no genera respuesta. Solo en la de 3:30 ('final') el cliente puede retomar la plática.
    */
   private farewell: FarewellKind | null = null;
   private replyAfterCancel = false;
@@ -270,7 +261,7 @@ export class RealtimeBridge {
         return;
 
       case 'input_audio_buffer.speech_started':
-        // Durante la despedida de los 2 minutos no se corta por un ruido: se decide con la transcripción.
+        // Durante la despedida de los 3:30 no se corta por un ruido: se decide con la transcripción.
         if (this.farewell) return;
         // El cliente habla: se calla al instante (barge-in) y no se cuelga.
         this.sendTelnyx({ event: 'clear' });
@@ -295,8 +286,8 @@ export class RealtimeBridge {
           // El modelo ve el estado (y la lista para cerrar) actualizado también tras turnos sin tools,
           // p. ej. después del "sí" a la lectura del pedido.
           this.pushStateIfChanged();
-          if (this.farewell === 'soft' || this.farewell === 'final') {
-            // Contestó de verdad a la despedida de 2:00 o 3:30: se calla, no se cuelga y la plática sigue.
+          if (this.farewell === 'final') {
+            // Contestó de verdad a la despedida de 3:30: se calla, no se cuelga y la plática sigue.
             // (La de 5:00 no se detiene: se termina y se cuelga.)
             this.sendTelnyx({ event: 'clear' });
             if (this.responding) this.sendOpenAi({ type: 'response.cancel' });
@@ -518,7 +509,7 @@ export class RealtimeBridge {
     clearTimeout(this.retryTimer);
     if (this.ended || this.deps.conversation.hasItems) return;
     // Una etapa más fuerte reemplaza a la anterior; una igual o más suave no hace nada.
-    const rank = { soft: 1, final: 2, forced: 3 } as const;
+    const rank = { final: 1, forced: 2 } as const;
     if (this.farewell && rank[this.farewell] >= rank[kind]) return;
     if (this.responding) {
       if (kind !== 'forced') {

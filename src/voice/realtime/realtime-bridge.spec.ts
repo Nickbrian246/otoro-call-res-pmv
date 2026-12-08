@@ -252,11 +252,11 @@ describe('RealtimeBridge: llamadas sin pedido por etapas', () => {
           'none',
     ).length;
 
-  it('2:00: si el cliente contesta de verdad, se calla y sigue la plática', async () => {
+  it('3:30: si el cliente contesta de verdad, se calla y sigue la plática', async () => {
     jest.useFakeTimers();
     try {
       const { telnyx, openai, calls } = setup();
-      await jest.advanceTimersByTimeAsync(120_000);
+      await jest.advanceTimersByTimeAsync(210_000);
       expect(farewellSent(openai.sent)).toBe(1);
       openai.emitJson({ type: 'response.created' });
       openai.emitJson({ type: 'input_audio_buffer.speech_started' }); // no corta por ruido
@@ -282,8 +282,8 @@ describe('RealtimeBridge: llamadas sin pedido por etapas', () => {
     jest.useFakeTimers();
     try {
       const { bridge, telnyx, openai, calls } = setup();
-      // Se queda platicando: las despedidas de 2:00 y 3:30 se interrumpen.
-      for (const at of [120_000, 90_000]) {
+      // Se queda platicando: la despedida de 3:30 se interrumpe.
+      for (const at of [210_000]) {
         await jest.advanceTimersByTimeAsync(at);
         openai.emitJson({
           type: 'conversation.item.input_audio_transcription.completed',
@@ -322,12 +322,12 @@ describe('RealtimeBridge: llamadas sin pedido por etapas', () => {
   });
 });
 
-describe('RealtimeBridge: despedida de los 2 minutos', () => {
+describe('RealtimeBridge: despedida de los 3:30', () => {
   it('un ruido no la corta y cuelga al terminar; si el cliente habla, no cuelga', async () => {
     jest.useFakeTimers();
     try {
       const { bridge, telnyx, openai, calls } = setup();
-      await jest.advanceTimersByTimeAsync(120_000);
+      await jest.advanceTimersByTimeAsync(210_000);
       expect(openai.sent.at(-1)).toMatchObject({
         type: 'response.create',
         response: { tool_choice: 'none' },

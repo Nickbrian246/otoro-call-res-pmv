@@ -9,6 +9,7 @@ import {
   CallSession,
   ConversationLike,
   isFiller,
+  isShortAck,
   looksUnfinished,
 } from './call-session';
 import { SentenceChunker } from './sentence-chunker';
@@ -387,5 +388,16 @@ describe('CallSession: nadie contesta', () => {
     session.onSpeakEnded();
     await session.idle();
     expect(names()).toContain('hangup');
+  });
+});
+
+describe('isShortAck', () => {
+  it('cuenta respuestas cortas que no son pregunta', () => {
+    expect(isShortAck('Certainly.')).toBe(true);
+    expect(isShortAck('Sure thing!')).toBe(true);
+    expect(isShortAck('Go ahead, what else?')).toBe(false);
+    expect(
+      isShortAck('The teriyaki bowl comes with rice and vegetables.'),
+    ).toBe(false);
   });
 });

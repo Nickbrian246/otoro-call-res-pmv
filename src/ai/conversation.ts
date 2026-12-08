@@ -52,6 +52,14 @@ export function missingDoneness(
     .map((l) => l.name);
 }
 
+/** Tools que solo anotan: si salen bien y el modelo ya habló, no se le pide otra respuesta. */
+const QUICK_TOOLS = new Set([
+  'set_order_item',
+  'remove_order_item',
+  'set_customer_name',
+  'note_allergy',
+]);
+
 const TRANSFER_NOTICE: Record<CallLanguage, string> = {
   en: "One moment, please. I'll connect you with a manager.",
   es: 'Un momento, por favor. Le comunico con un gerente.',
@@ -253,6 +261,7 @@ export class Conversation {
         content: content || null,
         tool_calls: toolCalls,
       });
+      let allQuick = toolCalls.length > 0;
       for (const call of toolCalls) {
         if (call.type !== 'function') continue;
         const result = await this.runTool(
@@ -277,6 +286,17 @@ export class Conversation {
           tool_call_id: call.id,
           content: JSON.stringify(result),
         });
+        if (
+          !QUICK_TOOLS.has(call.function.name) ||
+          !(result as { ok?: boolean }).ok
+        ) {
+          allQuick = false;
+        }
+      }
+      // Ya dijo su respuesta ("Certainly.") junto con anotar el platillo y todo salió bien: no hace
+      // falta otra vuelta al modelo. Ahorra ~1 s por platillo.
+      if (allQuick && content.trim()) {
+        return { spoken, endCall, transfer };
       }
     }
 

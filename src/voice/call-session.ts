@@ -32,6 +32,8 @@ export interface ConversationLike {
   readonly hasItems?: boolean;
   /** Pedido sin confirmar, para el log si la llamada se corta. */
   readonly openOrderSummary?: string;
+  /** El cliente interrumpió: deja en el historial solo lo que alcanzó a oír. */
+  noteInterruption?(heard: string): void;
   reply(
     userText: string,
     handlers: ReplyHandlers,
@@ -93,8 +95,11 @@ export const SILENCE_MARK = '[silence]';
 export const PAUSE_MARK = '[pause]';
 
 /** Respuesta corta tras anotar un platillo: después viene la pausa corta y "Anything else?". */
-const SHORT_ACK =
-  /^(?:certainly|of course|got it|okay|claro|por supuesto|entendido)[.!]?$/i;
+/** Respuesta corta (hasta 4 palabras) que no es pregunta: "Certainly.", "Sure thing!", "Perfecto.". */
+export function isShortAck(spoken: string): boolean {
+  const t = spoken.trim();
+  return !!t && !/[?¿]/.test(t) && t.split(/\s+/).length <= 4;
+}
 
 /** Muletillas de cuando alguien piensa en voz alta. */
 const FILLER = /^(?:u+h+|u+m+|h?m+|e+h+|a+h+|e+r+|e+m+|e+|a+|o+h+)$/i;
@@ -128,6 +133,11 @@ export class CallSession {
   /** Cola: los eventos se procesan en orden para que el historial nunca se mezcle. */
   private queue: Promise<void> = Promise.resolve();
   private current?: AbortController;
+  /** Frases enviadas a Telnyx que aún no terminan de decirse, y las que el cliente sí alcanzó a oír. */
+  private speaking: string[] = [];
+  private spokenHeard: string[] = [];
+  /** El cliente cortó a la IA: antes de contestarle se corrige el historial con lo que sí oyó. */
+  private interrupted = false;
   /** Comandos speak enviados cuyo call.speak.ended aún no llega. */
   private pendingSpeech = 0;
   /** El siguiente speak debe cortar lo que se esté diciendo (el cliente habló encima). */
@@ -193,6 +203,7 @@ export class CallSession {
         (this.current || this.pendingSpeech > 0)
       ) {
         this.interruptNext = true;
+        this.interrupted = true;
         this.current?.abort();
       }
       return;
@@ -200,7 +211,10 @@ export class CallSession {
     // Si el cliente habla mientras la IA responde o cuelga, se cancela eso y se le atiende.
     clearTimeout(this.afterTimer);
     this.after = undefined;
-    if (this.current || this.pendingSpeech > 0) this.interruptNext = true;
+    if (this.current || this.pendingSpeech > 0) {
+      this.interruptNext = true;
+      this.interrupted = true;
+    }
     this.current?.abort();
     this.heard.push(said);
     this.scheduleReply();
@@ -225,6 +239,8 @@ export class CallSession {
   /** call.speak.ended */
   onSpeakEnded(): void {
     this.pendingSpeech = Math.max(0, this.pendingSpeech - 1);
+    const done = this.speaking.shift();
+    if (done) this.spokenHeard.push(done);
     if (this.pendingSpeech === 0 && this.after) this.runAfter();
     else if (this.pendingSpeech === 0) this.armSilence();
   }
@@ -313,6 +329,12 @@ export class CallSession {
   private async respond(text: string): Promise<void> {
     if (!this.conversation || this.ended) return;
     this.deps.log(`[${this.id}] cliente: ${text}`);
+    if (this.interrupted) {
+      // Lo que la IA no alcanzó a decir no debe quedar en el historial como si se hubiera dicho.
+      this.conversation.noteInterruption?.(this.spokenHeard.join(' '));
+      this.interrupted = false;
+    }
+    this.spokenHeard = [];
     const controller = (this.current = new AbortController());
     const sentences: string[] = [];
     const chunker = new SentenceChunker((sentence) => sentences.push(sentence));
@@ -346,7 +368,7 @@ export class CallSession {
       drain();
       await sent;
       this.deps.log(`[${this.id}] asistente: ${result.spoken}`);
-      this.shortAck = SHORT_ACK.test(result.spoken.trim());
+      this.shortAck = isShortAck(result.spoken);
       if (result.transfer) this.scheduleAfter('transfer', result.spoken);
       else if (result.endCall) this.scheduleAfter('hangup', result.spoken);
     } catch (error) {
@@ -365,6 +387,7 @@ export class CallSession {
     this.interruptNext = false;
     // Con stop=all Telnyx descarta la cola: solo queda pendiente este speak.
     this.pendingSpeech = stop ? 1 : this.pendingSpeech + 1;
+    this.speaking = stop ? [text] : [...this.speaking, text];
     try {
       await this.deps.commands.speak(this.id, text, {
         voice: voice.ttsVoice,

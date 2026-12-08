@@ -284,6 +284,27 @@ describe('Conversation: confirmar y turnos', () => {
   });
 });
 
+describe('Conversation: velocidad', () => {
+  it('si ya dijo su respuesta al anotar, no hace otra vuelta al modelo', async () => {
+    const { say } = setup([
+      {
+        say: 'Certainly.',
+        tools: [
+          [
+            'set_order_item',
+            { line_number: 0, item_id: 1, quantity: 1, notes: '' },
+          ],
+        ],
+      },
+      { say: 'Anything else?' },
+    ]);
+    const first = await say('one california roll');
+    expect(first.heard).toBe('Certainly.');
+    const second = await say('[pause]');
+    expect(second.heard).toBe('Anything else?');
+  });
+});
+
 describe('missingDoneness', () => {
   it('pide el término solo en platillos con steak o filet que no lo traen', () => {
     expect(

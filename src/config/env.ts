@@ -72,7 +72,7 @@ export default (): AppConfig => {
       /** Silencio (ms) que da por terminada una frase del cliente. Menos = responde antes. */
       sttUtteranceEndMs: Math.min(
         5000,
-        Math.max(300, Number(env.TELNYX_STT_UTTERANCE_END_MS) || 1000),
+        Math.max(300, Number(env.TELNYX_STT_UTTERANCE_END_MS) || 700),
       ),
     },
     voice: {
@@ -97,10 +97,7 @@ export default (): AppConfig => {
     callPickupWait: (env.CALL_PICKUP_WAIT ?? '15 to 20 minutes').trim(),
     callSilenceMs: Math.max(0, Number(env.CALL_SILENCE_MS ?? 3_800) || 0),
     callPauseMs: Math.max(0, Number(env.CALL_PAUSE_MS ?? 1_300) || 0),
-    callReplyDelayMs: Math.max(
-      0,
-      Number(env.CALL_REPLY_DELAY_MS ?? 1_100) || 0,
-    ),
+    callReplyDelayMs: Math.max(0, Number(env.CALL_REPLY_DELAY_MS ?? 700) || 0),
     db: {
       host: env.DB_HOST || 'localhost',
       port: Number(env.DB_PORT ?? 5433),

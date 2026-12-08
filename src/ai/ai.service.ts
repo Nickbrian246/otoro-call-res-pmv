@@ -46,8 +46,16 @@ export class AiService {
   /** Nombres del menú para que el reconocimiento de voz los entienda mejor ("Sesame Chicken"). */
   async menuKeyterms(locationId: number): Promise<string[]> {
     const items = await this.menu.getActiveItems(locationId);
-    const names = items.map((i) => i.displayName.replace(/\s+/g, ' ').trim());
-    return [...new Set(names)].filter((n) => n.length <= 50).slice(0, 100);
+    // Solo letras y espacios ("Steak & Shrimp" → "Steak Shrimp"): los símbolos pueden romper el STT.
+    const names = items.map((i) =>
+      i.displayName
+        .replace(/[^\p{L}\s]/gu, ' ')
+        .replace(/\s+/g, ' ')
+        .trim(),
+    );
+    return [...new Set(names)]
+      .filter((n) => n.length >= 3 && n.length <= 40)
+      .slice(0, 50);
   }
 
   async startConversation(

@@ -458,11 +458,16 @@ export class Conversation {
       if (this.reviewed && this.heardReadBack && isConfirmQuestion(said)) {
         this.reviewedAtTurn = this.userTurns;
         this.awaitingYes = true;
+        // Se volvió a preguntar: cuenta la nueva respuesta, no un sí de antes.
+        this.affirmed = false;
+        this.lastAnswer = '';
         return true;
       }
       return false;
     }
-    if (!this.reviewed) this.affirmed = false;
+    // Cada lectura pide una respuesta nueva: un "sí" anterior no confirma lo que se volvió a leer.
+    this.affirmed = false;
+    this.lastAnswer = '';
     this.reviewedAtTurn = this.userTurns;
     this.reviewed = true;
     this.heardReadBack = true;

@@ -19,7 +19,7 @@ class FakeSocket extends EventEmitter {
   }
 }
 
-function setup() {
+function setup(opts: { greeting?: boolean } = {}) {
   const telnyx = new FakeSocket();
   const openai = new FakeSocket();
   const calls: string[] = [];
@@ -59,6 +59,14 @@ function setup() {
   );
   bridge.start('s1');
   openai.emit('open');
+  // Por defecto el saludo ya terminó (sin audio): las pruebas parten de la plática normal.
+  if (!opts.greeting) {
+    openai.emitJson({ type: 'response.created' });
+    openai.emitJson({
+      type: 'response.done',
+      response: { status: 'completed' },
+    });
+  }
   return { bridge, telnyx, openai, calls, conversation, executeTool };
 }
 
@@ -596,5 +604,26 @@ describe('RealtimeBridge: lectura del pedido, totales y despedida de 5:00', () =
     });
     // eslint-disable-next-line @typescript-eslint/unbound-method
     expect(conversation.noteCallerTurn).toHaveBeenLastCalledWith('yes', false);
+  });
+
+  it('el saludo no se corta si el cliente dice "hello?" al contestar, y luego se le contesta', () => {
+    const { bridge, openai, telnyx } = setup({ greeting: true });
+    openai.emitJson({ type: 'response.created' });
+    openai.emitJson({ type: 'response.output_audio.delta', delta: 'AAAA' });
+    openai.emitJson({
+      type: 'input_audio_buffer.speech_started',
+      item_id: 'g1',
+    });
+    expect(telnyx.sent.some((e) => e.event === 'clear')).toBe(false);
+    openai.emitJson({ type: 'input_audio_buffer.committed', item_id: 'g1' });
+    openai.emitJson({
+      type: 'response.done',
+      response: { status: 'completed' },
+    });
+    const before = openai.sent.length;
+    bridge.onMark('r1');
+    expect(
+      openai.sent.slice(before).some((e) => e.type === 'response.create'),
+    ).toBe(true);
   });
 });

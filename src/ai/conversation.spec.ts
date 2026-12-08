@@ -580,3 +580,22 @@ describe('isNegative / isQuestion', () => {
     expect(isQuestion("yes that's it")).toBe(false);
   });
 });
+
+describe('Conversation: una nueva lectura pide una respuesta nueva', () => {
+  it('si se vuelve a leer el pedido, un "No." después ya no confirma con el sí de antes', async () => {
+    const { conversation } = setup([]);
+    conversation.noteCallerTurn('one california roll');
+    await conversation.executeTool(
+      'set_order_item',
+      JSON.stringify({ line_number: 0, item_id: 1, quantity: 1, notes: '' }),
+    );
+    const readBack =
+      "Okay, let's confirm your order: one California Roll. Your total is six dollars before tax. Does that sound right?";
+    conversation.noteReadBack(readBack);
+    conversation.noteCallerTurn('Yes.');
+    expect(conversation.callState).toMatch(/\[x\] Caller said yes/);
+    conversation.noteReadBack(readBack);
+    conversation.noteCallerTurn('No.');
+    expect(conversation.callState).toMatch(/\[ \] Caller said yes/);
+  });
+});

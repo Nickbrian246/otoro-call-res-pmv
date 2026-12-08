@@ -151,6 +151,10 @@ export class RealtimeBridge {
   private readBackStartedAt = 0;
   /** Hora en que termina de sonar la última lectura del pedido: si el cliente la interrumpe antes, no cuenta. */
   private readBackEndsAt = 0;
+  /** Está sonando el saludo: no se corta por lo que diga el cliente. */
+  private greeting = true;
+  private heardDuringGreeting = false;
+  private greetingTimer?: NodeJS.Timeout;
   /** Despedida de 5:00 en espera de que termine de cancelarse la respuesta anterior. */
   private pendingForced?: string;
   private maxTimer?: NodeJS.Timeout;
@@ -188,6 +192,10 @@ export class RealtimeBridge {
     // Una marca vieja (de una respuesta anterior) no cuenta si ya está sonando otra.
     if (this.responding || name !== this.pendingMark) return;
     this.pendingMark = '';
+    if (this.greeting) {
+      this.endGreeting();
+      return;
+    }
     if (!this.after) return;
     clearTimeout(this.afterTimer);
     this.afterTimer = setTimeout(
@@ -235,7 +243,14 @@ export class RealtimeBridge {
             // semantic_vad: decide el fin de turno por lo que se dijo, no solo por silencio
             // (corta menos a quien hace pausas a media frase).
             // 'medium': deja terminar la idea antes de contestar y no se interrumpe por ruidos.
-            turn_detection: { type: 'semantic_vad', eagerness: 'medium' },
+            // Durante el saludo no contesta ni se interrumpe sola (un "hello?" al contestar lo cortaba);
+            // al terminar de sonar el saludo se activa (endGreeting).
+            turn_detection: {
+              type: 'semantic_vad',
+              eagerness: 'medium',
+              create_response: false,
+              interrupt_response: false,
+            },
             // Transcripción de lo que dice el cliente: para exigir un "sí" real antes de confirmar.
             transcription: { model: 'gpt-4o-mini-transcribe' },
           },
@@ -307,6 +322,8 @@ export class RealtimeBridge {
         if (typeof event.item_id === 'string') {
           this.turnStartedAt.set(event.item_id, seq);
         }
+        // Durante el saludo no se corta: el cliente suele decir "hello?" al contestar.
+        if (this.greeting) return;
         // Durante la despedida de los 3:30 no se corta por un ruido: se decide con la transcripción.
         if (this.farewell) return;
         // El cliente habla: se calla al instante (barge-in) y no se cuelga.
@@ -329,6 +346,7 @@ export class RealtimeBridge {
 
       case 'input_audio_buffer.committed':
         this.pendingTranscripts++;
+        if (this.greeting) this.heardDuringGreeting = true;
         if (
           typeof event.item_id === 'string' &&
           !this.turnStartedAt.has(event.item_id)
@@ -513,6 +531,16 @@ export class RealtimeBridge {
       this.responseAudioStart + audioMs - Date.now(),
     );
     const endsAt = Date.now() + remaining;
+    if (this.greeting && !hadAudio) this.endGreeting();
+    if (this.greeting) {
+      // Respaldo por si no llega la marca de Telnyx: al terminar de sonar el saludo.
+      clearTimeout(this.greetingTimer);
+      this.greetingTimer = setTimeout(
+        () => this.endGreeting(),
+        remaining + 500,
+      );
+      this.greetingTimer.unref?.();
+    }
     this.responseAudioBytes = 0;
     if (hadAudio) {
       this.pendingMark = `r${++this.markCount}`;
@@ -723,6 +751,17 @@ export class RealtimeBridge {
         tool_choice: 'none',
       },
     });
+  }
+
+  /** Terminó de sonar el saludo: ya contesta y se puede interrumpir. Si el cliente habló encima, se le contesta. */
+  private endGreeting() {
+    if (!this.greeting || this.ended) return;
+    this.greeting = false;
+    clearTimeout(this.greetingTimer);
+    this.setAutoReply(true);
+    if (this.heardDuringGreeting && !this.responding) {
+      this.sendOpenAi({ type: 'response.create' });
+    }
   }
 
   /** Activa o apaga que OpenAI conteste solo (y se interrumpa) cuando el cliente termina de hablar. */

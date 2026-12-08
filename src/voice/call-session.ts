@@ -51,7 +51,7 @@ export interface CallSessionDeps {
   replyDelayMs?: number;
   /** Silencio del cliente (ms) tras el que la IA hace una última pregunta ("Is that all?"). 0 = nunca. */
   silenceMs?: number;
-  /** Pausa corta (ms) tras un "Got it." antes de preguntar "Anything else?". 0 = nunca. */
+  /** Pausa corta (ms) tras un "Certainly." antes de preguntar "Anything else?". 0 = nunca. */
   pauseMs?: number;
   /** Teléfono del gerente al que se transfiere, o null si no hay ninguno activo. */
   transferTarget: () => Promise<string | null>;
@@ -221,7 +221,7 @@ export class CallSession {
    */
   private armSilence(): void {
     clearTimeout(this.silenceTimer);
-    // Si la IA acaba de preguntar algo, se espera el silencio largo; si solo dijo "Got it.", la
+    // Si la IA acaba de preguntar algo, se espera el silencio largo; si solo dijo "Certainly.", la
     // pausa corta para que el cliente agregue o cambie algo antes de "Anything else?".
     const short = !this.askedQuestion;
     const ms = short ? (this.deps.pauseMs ?? 0) : (this.deps.silenceMs ?? 0);

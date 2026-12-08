@@ -33,7 +33,7 @@ export interface AppConfig {
   restaurantBrand: string;
   /** Silencio del cliente (ms) antes de la pregunta final "Is that all?" (CALL_SILENCE_MS). */
   callSilenceMs: number;
-  /** Pausa tras "Got it." antes de "Anything else?" (CALL_PAUSE_MS). */
+  /** Pausa tras "Certainly." antes de "Anything else?" (CALL_PAUSE_MS). */
   callPauseMs: number;
   /** Silencio (ms) que se espera, juntando lo dicho, antes de contestar (CALL_REPLY_DELAY_MS). */
   callReplyDelayMs: number;

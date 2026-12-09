@@ -40,6 +40,8 @@ export interface AppConfig {
     model: string;
     /** Voz de OpenAI. REALTIME_VOICE. */
     voice: string;
+    /** Razonamiento del modelo de voz. REALTIME_REASONING. */
+    reasoningEffort: string;
   };
   /** Tiempo estimado para recoger que dice la IA, en inglés ("15 to 20 minutes"). Vacío = no lo da (CALL_PICKUP_WAIT). */
   callPickupWait: string;
@@ -112,6 +114,8 @@ export default (): AppConfig => {
         'wss://d13xgh37041hty.cloudfront.net/realtime/stream',
       model: env.REALTIME_MODEL || 'gpt-realtime-2.1-mini',
       voice: env.REALTIME_VOICE || 'marin',
+      // Cuánto piensa antes de contestar (low | medium | high). medium: usa mejor el contexto del pedido, tarda un poco más.
+      reasoningEffort: env.REALTIME_REASONING || 'medium',
     },
     callPickupWait: (env.CALL_PICKUP_WAIT ?? '20 to 25 minutes').trim(),
     callSilenceMs: Math.max(0, Number(env.CALL_SILENCE_MS ?? 3_800) || 0),

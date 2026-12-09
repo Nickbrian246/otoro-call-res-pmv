@@ -147,6 +147,8 @@ export class RealtimeGateway
         apiKey: this.config.get<string>('openai.apiKey') ?? '',
         model: this.config.getOrThrow<string>('realtime.model'),
         voice: this.config.getOrThrow<string>('realtime.voice'),
+        reasoningEffort:
+          this.config.get<string>('realtime.reasoningEffort') ?? 'medium',
       },
       commands: this.telnyx,
       conversation,

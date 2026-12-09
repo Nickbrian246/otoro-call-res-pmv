@@ -65,6 +65,8 @@ export interface RealtimeConfig {
   apiKey: string;
   model: string;
   voice: string;
+  /** low | medium | high (vacío: el del modelo). */
+  reasoningEffort?: string;
 }
 
 export interface RealtimeCall {
@@ -292,6 +294,16 @@ export class RealtimeBridge {
         },
       },
     });
+    // El razonamiento va en su propio session.update: si OpenAI lo rechazara, no se pierde la configuración de arriba.
+    if (this.deps.config.reasoningEffort) {
+      this.sendOpenAi({
+        type: 'session.update',
+        session: {
+          type: 'realtime',
+          reasoning: { effort: this.deps.config.reasoningEffort },
+        },
+      });
+    }
     this.addSystemNote(c.callState);
     this.stageTimers = NO_ORDER_STAGES.map((stage) =>
       setTimeout(

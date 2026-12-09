@@ -78,7 +78,7 @@ export function isReadBack(said: string): boolean {
 
 /** "Does that sound right?" y equivalentes: la pregunta tras leer el pedido. */
 export function isConfirmQuestion(said: string): boolean {
-  return /((does|is) (that|this|everything) (sound |look )?(right|correct|good)|sound(s)? (right|good)|did i get (that|everything|it) right|how does that sound|is that (all )?(right|correct)|est[aá] (todo )?(bien|correcto)|suena bien|es correcto|le parece bien|todo (bien|correcto)\?)/iu.test(
+  return /((does|is) (that|this|everything) (sound |look )?(right|correct|good|okay|ok|alright|all right|fine)|sound(s)? (right|good|okay)|look(s)? (right|good|okay)|did i (get|miss) (that|everything|it|anything)( right)?|did i get it all|anything (you'?d like to|you want to|to) change|how does that (sound|look)|is that (all )?(right|correct|okay|ok)|all good\?|est[aá] (todo )?(bien|correcto)|suena bien|es correcto|le parece bien|todo (bien|correcto)\?)/iu.test(
     said,
   );
 }

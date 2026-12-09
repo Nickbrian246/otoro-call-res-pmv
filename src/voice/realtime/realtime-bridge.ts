@@ -220,6 +220,14 @@ export class RealtimeBridge {
   close(): void {
     if (this.ended) return;
     this.ended = true;
+    // Pedido sin confirmar al terminar la llamada (se cortó, colgó el cliente o se llegó al máximo):
+    // queda en el log para no perderlo sin rastro.
+    const open = this.deps.conversation.openOrderSummary;
+    if (open) {
+      this.deps.error(
+        `[${this.id}] llamada terminada con pedido SIN confirmar (${this.call.from}): ${open}`,
+      );
+    }
     clearTimeout(this.afterTimer);
     this.stageTimers.forEach(clearTimeout);
     clearTimeout(this.retryTimer);
@@ -287,7 +295,10 @@ export class RealtimeBridge {
       }, FORCED_HANGUP_MS).unref(),
     );
     this.maxTimer = setTimeout(() => {
-      this.deps.log(`[${this.id}] duración máxima: se cuelga`);
+      const open = this.deps.conversation.openOrderSummary;
+      this.deps.log(
+        `[${this.id}] duración máxima: se cuelga${open ? ` (pedido SIN confirmar de ${this.call.from}: ${open})` : ''}`,
+      );
       void this.deps.commands.hangup(this.id).catch(() => undefined);
     }, MAX_CALL_MS).unref();
     // El saludo, tal cual.
@@ -836,11 +847,30 @@ export class RealtimeBridge {
     this.addSystemNote(state);
   }
 
+  /** Id del último estado de la llamada enviado: se borra al mandar uno nuevo (solo queda el vigente). */
+  private lastStateItemId = '';
+  private stateCount = 0;
+
   private addSystemNote(text: string) {
-    if (text.startsWith('# Call state')) this.lastStateNote = text;
+    const isState = text.startsWith('# Call state');
+    let id: string | undefined;
+    if (isState) {
+      this.lastStateNote = text;
+      // El estado viejo se borra: el historial no crece con cada cambio (menos costo) y el modelo
+      // no puede tomar un total viejo.
+      if (this.lastStateItemId) {
+        this.sendOpenAi({
+          type: 'conversation.item.delete',
+          item_id: this.lastStateItemId,
+        });
+      }
+      id = `state_${this.stateCount++}_${Date.now().toString(36)}`.slice(0, 32);
+      this.lastStateItemId = id;
+    }
     this.sendOpenAi({
       type: 'conversation.item.create',
       item: {
+        ...(id ? { id } : {}),
         type: 'message',
         role: 'system',
         content: [{ type: 'input_text', text }],

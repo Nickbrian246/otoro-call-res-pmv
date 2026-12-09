@@ -178,8 +178,7 @@ export class ReportsService {
         | 'orders'
         | 'revenue'
         | 'noShows',
-    ) =>
-      byDay.reduce((s, d) => s + d[k], 0);
+    ) => byDay.reduce((s, d) => s + d[k], 0);
     const totals = {
       calls: sum('calls'),
       callsOrdered: sum('callsOrdered'),

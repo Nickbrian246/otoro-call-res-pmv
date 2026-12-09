@@ -2,7 +2,32 @@
  * Cómo se ve el ticket de cocina de una sucursal. Se edita desde Staff Manager (PATCH /admin/locations/:id con
  * { ticket }) y se guarda en locations.ticket. Campos en vez de una plantilla libre: así nunca se rompe el ticket.
  */
+/** Dato que puede mostrar un campo del ticket. "text" = texto fijo que escribe el gerente. */
+export const TICKET_FIELD_SOURCES = [
+  'order',
+  'name',
+  'phone',
+  'time',
+  'pickup',
+  'items',
+  'total',
+  'text',
+] as const;
+export type TicketFieldSource = (typeof TICKET_FIELD_SOURCES)[number];
+
+/** Un renglón del bloque de datos del pedido: "<label>: <valor>" (sin etiqueta, solo el valor). */
+export interface TicketField {
+  label: string;
+  source: TicketFieldSource;
+  /** Solo para source "text". */
+  text?: string;
+}
+
 export interface TicketSettings {
+  /** Título debajo del encabezado; null = el de siempre ("PHONE ORDER - PICKUP"). */
+  title: string | null;
+  /** Bloque de datos del pedido, en orden; null = el de siempre (pedido, nombre, teléfono, hora). */
+  fields: TicketField[] | null;
   /** Renglones debajo del nombre del restaurante (dirección, teléfono…), centrados. */
   header: string[];
   /** Renglones al final (p. ej. "Thank you!"), centrados. */
@@ -16,6 +41,8 @@ export interface TicketSettings {
 }
 
 export const DEFAULT_TICKET_SETTINGS: TicketSettings = {
+  title: null,
+  fields: null,
   header: [],
   footer: [],
   showPhone: true,
@@ -30,6 +57,8 @@ export const TICKET_LIMITS = {
   lineLength: 48,
   minWidth: 24,
   maxWidth: 64,
+  fields: 12,
+  labelLength: 24,
 } as const;
 
 /** Error de validación con mensaje para el usuario (el servicio lo convierte en 400). */
@@ -50,6 +79,21 @@ export function parseTicketSettings(input: unknown): TicketSettings | null {
   }
   const v = input as Record<string, unknown>;
   const out: TicketSettings = { ...DEFAULT_TICKET_SETTINGS };
+  if (v.title !== undefined && v.title !== null) {
+    if (typeof v.title !== 'string') {
+      throw new TicketSettingsError('title debe ser texto.');
+    }
+    const title = cleanLine(v.title);
+    if (title.length > TICKET_LIMITS.lineLength) {
+      throw new TicketSettingsError(
+        `title: máximo ${TICKET_LIMITS.lineLength} caracteres.`,
+      );
+    }
+    out.title = title || null;
+  }
+  if (v.fields !== undefined && v.fields !== null) {
+    out.fields = fields(v.fields);
+  }
   if (v.header !== undefined) out.header = lines(v.header, 'header');
   if (v.footer !== undefined) out.footer = lines(v.footer, 'footer');
   for (const key of ['showPhone', 'showPrices', 'showNotes'] as const) {
@@ -79,6 +123,43 @@ export function parseTicketSettings(input: unknown): TicketSettings | null {
     out.language = v.language;
   }
   return out;
+}
+
+function fields(v: unknown): TicketField[] {
+  if (!Array.isArray(v)) {
+    throw new TicketSettingsError('fields debe ser una lista.');
+  }
+  if (v.length > TICKET_LIMITS.fields) {
+    throw new TicketSettingsError(
+      `fields: máximo ${TICKET_LIMITS.fields} campos.`,
+    );
+  }
+  return v.map((raw, i) => {
+    const f = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<
+      string,
+      unknown
+    >;
+    const source = f.source as TicketFieldSource;
+    if (!TICKET_FIELD_SOURCES.includes(source)) {
+      throw new TicketSettingsError(
+        `fields[${i}].source debe ser uno de: ${TICKET_FIELD_SOURCES.join(', ')}.`,
+      );
+    }
+    const label = typeof f.label === 'string' ? cleanLine(f.label) : '';
+    if (label.length > TICKET_LIMITS.labelLength) {
+      throw new TicketSettingsError(
+        `fields[${i}].label: máximo ${TICKET_LIMITS.labelLength} caracteres.`,
+      );
+    }
+    if (source !== 'text') return { label, source };
+    const text = typeof f.text === 'string' ? cleanLine(f.text) : '';
+    if (!text || text.length > TICKET_LIMITS.lineLength) {
+      throw new TicketSettingsError(
+        `fields[${i}].text: obligatorio, máximo ${TICKET_LIMITS.lineLength} caracteres.`,
+      );
+    }
+    return { label, source, text };
+  });
 }
 
 function lines(v: unknown, name: string): string[] {

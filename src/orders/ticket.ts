@@ -2,6 +2,7 @@ import { formatPickup } from './pickup-time';
 import type { PhoneOrder } from './phone-order.entity';
 import {
   DEFAULT_TICKET_SETTINGS,
+  type TicketField,
   type TicketSettings,
 } from './ticket-settings';
 
@@ -54,6 +55,7 @@ const LABELS = {
     time: 'Time',
     total: 'TOTAL (before tax)',
     pickupAt: 'PICKUP AT',
+    asap: 'ASAP',
   },
   es: {
     title: 'PEDIDO POR TELEFONO - RECOGER',
@@ -64,6 +66,7 @@ const LABELS = {
     time: 'Hora',
     total: 'TOTAL (antes de impuestos)',
     pickupAt: 'RECOGER A LAS',
+    asap: 'LO ANTES POSIBLE',
   },
 } as const;
 
@@ -99,7 +102,7 @@ export function renderTicket(
   const lines = [
     ...centered(restaurantName),
     ...settings.header.flatMap(centered),
-    center(t.title),
+    ...centered(settings.title || t.title),
     ...(reprint ? [center(t.reprint)] : []),
     // Recogida programada: bien visible para que la cocina no lo prepare de inmediato.
     ...(order.pickupAt
@@ -111,12 +114,19 @@ export function renderTicket(
         ]
       : []),
     rule,
-    `${t.order} #${order.id}`,
-    ...wrap(`${t.name}: ${order.customerName}`, width, '  '),
-    ...(settings.showPhone
-      ? [`${t.phone}: ${order.customerPhone || '-'}`]
-      : []),
-    `${t.time}: ${when}`,
+    ...(settings.fields
+      ? settings.fields.flatMap((f) => {
+          const value = fieldValue(f, order, when, t, settings.language);
+          return wrap(f.label ? `${f.label}: ${value}` : value, width, '  ');
+        })
+      : [
+          `${t.order} #${order.id}`,
+          ...wrap(`${t.name}: ${order.customerName}`, width, '  '),
+          ...(settings.showPhone
+            ? [`${t.phone}: ${order.customerPhone || '-'}`]
+            : []),
+          `${t.time}: ${when}`,
+        ]),
     rule,
   ];
   // Alergias: siempre se imprimen (aunque las notas estén apagadas) y con aviso arriba.
@@ -148,6 +158,39 @@ export function renderTicket(
   return lines
     .map((l) => l.normalize('NFD').replace(/[\u0300-\u036f]/g, ''))
     .join('\n');
+}
+
+/** Valor de un campo configurable del ticket. */
+function fieldValue(
+  f: TicketField,
+  order: PhoneOrder,
+  when: string,
+  t: (typeof LABELS)[keyof typeof LABELS],
+  language: 'en' | 'es',
+): string {
+  switch (f.source) {
+    case 'order':
+      return `#${order.id}`;
+    case 'name':
+      return order.customerName;
+    case 'phone':
+      return order.customerPhone || '-';
+    case 'time':
+      return when;
+    case 'pickup':
+      return order.pickupAt
+        ? formatPickup(
+            new Date(order.pickupAt),
+            language === 'es' ? 'es-MX' : 'en-US',
+          )
+        : t.asap;
+    case 'items':
+      return String(order.lines.reduce((n, l) => n + l.quantity, 0));
+    case 'total':
+      return money(order.total);
+    case 'text':
+      return f.text ?? '';
+  }
 }
 
 /** Nota de alergia ("ALLERGY: shellfish", "alergia a nueces"). */

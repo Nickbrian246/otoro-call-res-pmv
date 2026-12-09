@@ -151,3 +151,31 @@ describe('ticket con alergia', () => {
     expect(text).toContain('!! ALLERGY: SHELLFISH');
   });
 });
+
+describe('ticket con campos del gerente', () => {
+  it('usa el título y los campos configurados, en orden', () => {
+    const order = {
+      id: 7,
+      customerName: 'Maria',
+      customerPhone: '+12055550123',
+      lines: [{ quantity: 2, name: 'Roll', subtotal: 10, notes: '' }],
+      total: 10,
+      createdAt: new Date('2026-12-08T18:00:00Z'),
+      pickupAt: null,
+    } as unknown as PhoneOrder;
+    const text = renderTicket(order, 'Otoro', 32, false, {
+      ...DEFAULT_TICKET_SETTINGS,
+      title: 'TO GO',
+      fields: [
+        { label: '', source: 'order' },
+        { label: 'Cliente', source: 'name' },
+        { label: 'Pickup', source: 'pickup' },
+        { label: '', source: 'text', text: 'Bag + chopsticks' },
+      ],
+    });
+    expect(text).toContain('TO GO');
+    expect(text).not.toContain('PHONE ORDER');
+    expect(text).toMatch(/#7\nCliente: Maria\nPickup: ASAP\nBag \+ chopsticks/);
+    expect(text).not.toContain('+12055550123');
+  });
+});

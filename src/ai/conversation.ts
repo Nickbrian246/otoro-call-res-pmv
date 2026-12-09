@@ -63,7 +63,7 @@ export function kitchenNotesProblem(notes: string): string | null {
   if (!t) return null;
   if (
     /\?/.test(t) ||
-    /\b(how would you|would you like|write |kitchen will|let me|the caller|caller asked|requested)\b|\(kitchen/i.test(
+    /\b(how would you|would you like|write |kitchen will|let me|the caller|caller asked|requested|customer requests|if possible|guarantee|may not)\b|\(kitchen/i.test(
       t,
     )
   ) {

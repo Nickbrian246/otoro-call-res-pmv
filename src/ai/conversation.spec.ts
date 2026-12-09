@@ -664,6 +664,7 @@ describe('kitchenNotesProblem', () => {
       'How would you like the steak in the bowl and the filet? Medium.',
       'swap rice for noodles, write extra noodles',
       'Swap rice for noodles. Extra noodles requested. (kitchen will see request)',
+      'no salad; customer requests additional vegetables if possible. Kitchen may not be able to guarantee extra vegetables.',
     ]) {
       expect(kitchenNotesProblem(n)).not.toBeNull();
     }

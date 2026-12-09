@@ -1,9 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import {
-  MENU_CATEGORIES,
   MENU_STATUSES,
   MENU_TEMPERATURES,
-  MenuCategoryName,
   MenuStatus,
   MenuTemperature,
 } from './menu.entities';
@@ -54,15 +52,6 @@ export function parseText(value: unknown, field: string): string | null {
     throw new BadRequestException(`${field}: máx. 500 caracteres.`);
   }
   return text || null;
-}
-
-export function parseCategory(value: unknown): MenuCategoryName {
-  if (!MENU_CATEGORIES.includes(value as MenuCategoryName)) {
-    throw new BadRequestException(
-      `categoryName debe ser uno de: ${MENU_CATEGORIES.join(', ')}.`,
-    );
-  }
-  return value as MenuCategoryName;
 }
 
 export function parseTemperature(value: unknown): MenuTemperature {

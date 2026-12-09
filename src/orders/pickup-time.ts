@@ -3,7 +3,7 @@
  * La cocina ve "PICKUP AT 6:30 PM" en el ticket y no lo prepara de inmediato.
  */
 export const RESTAURANT_TZ = 'America/Chicago';
-/** Última hora de recogida que se acepta (cierra a las 8:30). */
+/** Última hora de recogida si la sucursal no tiene horario en Staff Manager (cierra a las 8:30). */
 export const LAST_PICKUP = { hour: 20, minute: 20 };
 /** Menos de esto ya es "lo antes posible": se toma como pedido normal. */
 export const MIN_LEAD_MINUTES = 25;
@@ -69,7 +69,11 @@ export const restaurantNow = (now = new Date()) => formatPickup(now);
  * Valida la hora que dio la IA ("HH:MM", 24 h). Devuelve la fecha, `null` si es para ya (o vacía),
  * o lanza un error con lo que la IA debe decirle al cliente.
  */
-export function parsePickupTime(value: unknown, now = new Date()): Date | null {
+export function parsePickupTime(
+  value: unknown,
+  now = new Date(),
+  lastPickup: Date = defaultLastPickup(now),
+): Date | null {
   const text = typeof value === 'string' ? value.trim() : '';
   if (!text) return null;
   const m = /^(\d{1,2}):(\d{2})$/.exec(text);
@@ -79,7 +83,7 @@ export function parsePickupTime(value: unknown, now = new Date()): Date | null {
     );
   }
   const at = todayAt(Number(m[1]), Number(m[2]), now);
-  const last = todayAt(LAST_PICKUP.hour, LAST_PICKUP.minute, now);
+  const last = lastPickup;
   if (at.getTime() > last.getTime()) {
     throw new Error(
       `The latest pickup today is ${formatPickup(last)}. Kindly tell the caller and ask for an earlier time (same day only).`,
@@ -87,4 +91,9 @@ export function parsePickupTime(value: unknown, now = new Date()): Date | null {
   }
   if (at.getTime() - now.getTime() < MIN_LEAD_MINUTES * 60_000) return null;
   return at;
+}
+
+/** La última recogida fija (sucursales sin horario). */
+export function defaultLastPickup(now = new Date()): Date {
+  return todayAt(LAST_PICKUP.hour, LAST_PICKUP.minute, now);
 }

@@ -14,6 +14,7 @@ import {
   TicketSettingsError,
   type TicketSettings,
 } from '../orders/ticket-settings';
+import { parseHours } from './hours';
 
 export interface LocationInput {
   name?: unknown;
@@ -24,6 +25,8 @@ export interface LocationInput {
   ticket?: unknown;
   /** Reglas del negocio para la IA (texto); "" o null = sin reglas. */
   houseRules?: unknown;
+  /** Horario (ver hours.ts); null = sin horario. */
+  hours?: unknown;
 }
 
 /** Largo máximo de las reglas del negocio (el prompt no debe crecer sin control). */
@@ -109,6 +112,7 @@ export class LocationsService {
     if (input.ticket !== undefined) loc.ticket = parseTicket(input.ticket);
     if (input.houseRules !== undefined)
       loc.houseRules = parseHouseRules(input.houseRules);
+    if (input.hours !== undefined) loc.hours = parseHours(input.hours);
     return this.save(loc);
   }
 

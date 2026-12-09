@@ -7,6 +7,7 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import type { TicketSettings } from '../orders/ticket-settings';
+import type { Hours } from './hours';
 
 /**
  * Sucursal. Cada una tiene su menú, sus números de teléfono (la llamada entra por uno de ellos y así se sabe de
@@ -48,6 +49,10 @@ export class Location {
    */
   @Column({ name: 'house_rules', type: 'text', nullable: true })
   houseRules: string | null;
+
+  /** Horario por día (ver hours.ts), lo pone el gerente en Staff Manager. null = sin horario. */
+  @Column({ type: 'jsonb', nullable: true })
+  hours: Hours | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;

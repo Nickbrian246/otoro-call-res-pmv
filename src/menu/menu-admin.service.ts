@@ -5,10 +5,10 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { QueryFailedError, Repository } from 'typeorm';
-import { MENU_CATEGORIES, MenuCategoryName, MenuItem } from './menu.entities';
+import { MenuItem } from './menu.entities';
+import { CategoriesService } from './categories.service';
 import {
   MAX_PRICE,
-  parseCategory,
   parseName,
   parsePrice,
   parseStatus,
@@ -31,7 +31,7 @@ export interface MenuItemInput {
 }
 
 /** Categorías que se sirven frías si no se dice otra cosa. */
-const COLD_BY_DEFAULT: MenuCategoryName[] = ['sushi', 'drinks'];
+const COLD_BY_DEFAULT = ['sushi', 'drinks'];
 
 /**
  * Altas y cambios del menú desde fuera (Staff Manager, de servidor a servidor).
@@ -47,6 +47,7 @@ export class MenuAdminService {
     private readonly priceChanges: Repository<MenuPriceChange>,
     private readonly menu: MenuService,
     private readonly locations: LocationsService,
+    private readonly categories: CategoriesService,
   ) {}
 
   /** Todo el menú de una sucursal, activos e inactivos, en el orden de las categorías. */
@@ -56,7 +57,13 @@ export class MenuAdminService {
       where: { locationId },
       order: { id: 'ASC' },
     });
-    const rank = (c: MenuCategoryName) => MENU_CATEGORIES.indexOf(c);
+    const order = (await this.categories.forLocation(locationId)).map(
+      (c) => c.slug,
+    );
+    const rank = (slug: string) => {
+      const i = order.indexOf(slug);
+      return i === -1 ? order.length : i;
+    };
     return all.sort(
       (a, b) => rank(a.categoryName) - rank(b.categoryName) || a.id - b.id,
     );
@@ -81,7 +88,10 @@ export class MenuAdminService {
     changedBy = '',
   ): Promise<MenuItem> {
     const { id: locationId } = await this.locations.require(input.locationId);
-    const category = parseCategory(input.categoryName);
+    const category = await this.categories.requireSlug(
+      locationId,
+      input.categoryName,
+    );
     const item = this.items.create({
       locationId,
       displayName: parseName(input.displayName),
@@ -117,7 +127,10 @@ export class MenuAdminService {
     if (input.details !== undefined)
       item.details = parseText(input.details, 'details');
     if (input.categoryName !== undefined)
-      item.categoryName = parseCategory(input.categoryName);
+      item.categoryName = await this.categories.requireSlug(
+        item.locationId,
+        input.categoryName,
+      );
     if (input.categoryTemperature !== undefined)
       item.categoryTemperature = parseTemperature(input.categoryTemperature);
     if (input.extras !== undefined)

@@ -1,8 +1,14 @@
 import {
+  defaultLastPickup,
   formatPickup,
   parsePickupTime,
-  restaurantNow,
 } from '../orders/pickup-time';
+import {
+  hoursNote,
+  orderWindowError,
+  todaySchedule,
+  type Hours,
+} from '../locations/hours';
 import { Logger } from '@nestjs/common';
 import type OpenAI from 'openai';
 import type {
@@ -171,6 +177,8 @@ export interface CallContext {
   transferAvailable?: boolean;
   /** Lo que sabemos de quien llama (nombre, listas, pedido habitual). */
   caller?: CallerProfile | null;
+  /** Horario de la sucursal (Staff Manager). null/ausente = sin horario: como antes. */
+  hours?: Hours | null;
 }
 
 export interface ReplyHandlers {
@@ -681,7 +689,17 @@ export class Conversation {
       );
     }
 
-    const pickupAt = parsePickupTime(args.pickup_time);
+    const now = new Date();
+    const schedule = this.call.hours
+      ? todaySchedule(this.call.hours, now)
+      : null;
+    const pickupAt = parsePickupTime(
+      args.pickup_time,
+      now,
+      schedule?.lastPickupAt ?? defaultLastPickup(now),
+    );
+    const closed = orderWindowError(this.call.hours, now, pickupAt);
+    if (closed) throw new Error(closed);
     const snapshot = this.draft.snapshot();
     const saved = (await this.orders.submit({
       ...snapshot,
@@ -753,7 +771,7 @@ export class Conversation {
       `Current order:\n${lines}`,
       `Order total before tax: $${order.total.toFixed(2)}`,
       `Name for the order: ${this.orderName || '(not given yet)'}`,
-      `Current time at the restaurant: ${restaurantNow()} (latest pickup today: 8:20 PM)`,
+      hoursNote(this.call.hours, new Date(), defaultLastPickup()),
       `Allergies for the whole order: ${order.allergies?.length ? order.allergies.join(', ') : 'none'}`,
       `Order confirmed: ${this.confirmed ? 'yes' : 'no'}`,
       `Manager available for transfer: ${this.call.transferAvailable ? 'yes' : 'no'}`,

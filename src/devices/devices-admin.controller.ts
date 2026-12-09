@@ -19,7 +19,7 @@ import { DevicesAuthService } from './devices-auth.service';
 export class DevicesAdminController {
   constructor(private readonly auth: DevicesAuthService) {}
 
-  /** POST /admin/devices/pair/approve { code (o el texto del QR), locationId, approvedBy? } */
+  /** POST /admin/devices/pair/approve { code (o el texto del QR), locationId, approvedBy?, name? } */
   @Post('pair/approve')
   @HttpCode(200)
   approve(
@@ -28,13 +28,24 @@ export class DevicesAdminController {
       code?: unknown;
       locationId?: unknown;
       approvedBy?: unknown;
+      name?: unknown;
     },
   ) {
     return this.auth.approvePairing(
       body?.code,
       body?.locationId,
       body?.approvedBy,
+      body?.name,
     );
+  }
+
+  /** PATCH /admin/devices/:id { name } — le pone nombre a la tableta ("Caja", "Cocina"). */
+  @Patch(':id')
+  rename(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: { name?: unknown },
+  ) {
+    return this.auth.rename(id, body?.name);
   }
 
   /** GET /admin/devices?locationId=1 — tabletas conectadas (y revocadas). */

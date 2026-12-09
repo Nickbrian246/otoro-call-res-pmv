@@ -1,5 +1,16 @@
-import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
+import {
+  Column,
+  CreateDateColumn,
+  Entity,
+  Index,
+  PrimaryGeneratedColumn,
+  UpdateDateColumn,
+} from 'typeorm';
 
+/**
+ * Categorías con las que nace cada sucursal (su "slug"). Desde Staff Manager se pueden renombrar, ordenar,
+ * desactivar, borrar y crear otras (tabla menu_categories); el platillo guarda el slug en category_name.
+ */
 export const MENU_CATEGORIES = [
   'specials',
   'bowls',
@@ -11,7 +22,8 @@ export const MENU_CATEGORIES = [
   'dinners',
   'bento',
 ] as const;
-export type MenuCategoryName = (typeof MENU_CATEGORIES)[number];
+/** Slug de una categoría (de menu_categories). */
+export type MenuCategoryName = string;
 
 export const MENU_TEMPERATURES = ['cold', 'hot'] as const;
 export type MenuTemperature = (typeof MENU_TEMPERATURES)[number];
@@ -50,7 +62,7 @@ export class MenuItem {
   @Column({ type: 'text', nullable: true })
   details: string | null;
 
-  @Column({ name: 'category_name', type: 'enum', enum: MENU_CATEGORIES })
+  @Column({ name: 'category_name', type: 'varchar', length: 60 })
   categoryName: MenuCategoryName;
 
   @Column({
@@ -67,3 +79,56 @@ export class MenuItem {
   @Column({ type: 'enum', enum: MENU_STATUSES, default: 'active' })
   status: MenuStatus;
 }
+
+/** Categoría del menú de una sucursal. `rules` es texto libre del gerente que la IA recibe con esa sección. */
+@Entity('menu_categories')
+@Index(['locationId', 'slug'], { unique: true })
+@Index(['locationId', 'position'])
+export class MenuCategory {
+  @PrimaryGeneratedColumn()
+  id: number;
+
+  @Column({ name: 'location_id', type: 'int' })
+  locationId: number;
+
+  /** Lo que guardan los platillos en category_name. No cambia aunque se renombre la categoría. */
+  @Column({ type: 'varchar', length: 60 })
+  slug: string;
+
+  /** Como se ve en Staff Manager y como la IA titula la sección del menú. */
+  @Column({ type: 'varchar', length: 80 })
+  name: string;
+
+  /** Reglas para la IA (qué trae, qué se puede cambiar...). NULL = sin reglas. */
+  @Column({ type: 'text', nullable: true })
+  rules: string | null;
+
+  @Column({ type: 'int', default: 0 })
+  position: number;
+
+  /** Inactiva: sus platillos no salen en el menú de la IA. */
+  @Column({ default: true })
+  active: boolean;
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt: Date;
+
+  @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
+  updatedAt: Date;
+}
+
+/** Nombres con que nacen las categorías de siempre (en este orden). */
+export const DEFAULT_CATEGORY_NAMES: Record<
+  (typeof MENU_CATEGORIES)[number],
+  string
+> = {
+  specials: 'Specials',
+  sushi: 'Sushi',
+  bowls: 'Bowls',
+  combos: 'Combos',
+  dinners: 'Dinners',
+  bento: 'Bento Box',
+  wings: 'Wings',
+  sides_appetizers: 'Sides & Appetizers',
+  drinks: 'Drinks',
+};

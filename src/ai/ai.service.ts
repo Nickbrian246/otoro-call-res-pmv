@@ -62,7 +62,7 @@ export class AiService {
     call: Omit<CallContext, 'locationId'>,
     location: Location,
   ): Promise<Conversation> {
-    const items = await this.menu.getActiveItems(location.id);
+    const { items, categories } = await this.menu.getActiveMenu(location.id);
     // Si la base falla, la llamada sigue sin el perfil del cliente.
     const caller =
       call.caller !== undefined
@@ -80,13 +80,13 @@ export class AiService {
       this.model,
       buildSystemPrompt(
         spokenRestaurantName(this.brand, location.name),
-        formatMenuForPrompt(items),
+        formatMenuForPrompt(items, categories),
         this.pickupWait,
         location.houseRules ?? '',
       ),
       new OrderDraft(items),
       this.orders,
-      { ...call, caller, locationId: location.id },
+      { ...call, caller, locationId: location.id, hours: location.hours },
       this.greeting(location),
     );
   }

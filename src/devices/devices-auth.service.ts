@@ -138,6 +138,7 @@ export class DevicesAuthService {
     rawCode: unknown,
     rawLocationId: unknown,
     approvedBy: unknown,
+    rawName?: unknown,
   ) {
     const location = await this.locations.require(rawLocationId);
     const code = (typeof rawCode === 'string' ? rawCode : '')
@@ -149,6 +150,10 @@ export class DevicesAuthService {
       throw new NotFoundException('Código vencido o inexistente.');
     }
     if (!p.approvedAt) {
+      // El jefe le puede poner nombre al aprobar ("Caja", "Cocina"): hay locales con dos tabletas.
+      if (typeof rawName === 'string' && rawName.trim()) {
+        p.name = parseDeviceName(rawName);
+      }
       p.locationId = location.id;
       p.approvedAt = new Date();
       p.approvedBy = (typeof approvedBy === 'string' ? approvedBy : '').slice(
@@ -294,6 +299,17 @@ export class DevicesAuthService {
         order: { createdAt: 'DESC' },
       })
     ).map(view);
+  }
+
+  /** Cambia el nombre con que se ve la tableta en Staff Manager ("Caja", "Cocina"). */
+  async rename(id: number, rawName: unknown): Promise<DeviceView> {
+    const s = await this.sessions.findOneBy({ id });
+    if (!s) throw new NotFoundException('Tableta no encontrada.');
+    if (typeof rawName !== 'string' || !rawName.trim()) {
+      throw new BadRequestException('name es obligatorio.');
+    }
+    s.name = parseDeviceName(rawName);
+    return view(await this.sessions.save(s));
   }
 
   async revoke(id: number): Promise<DeviceView> {

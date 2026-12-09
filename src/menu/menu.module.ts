@@ -4,13 +4,16 @@ import { AdminKeyGuard } from '../managers/admin-key.guard';
 import { MenuAdminController } from './menu-admin.controller';
 import { MenuAdminService } from './menu-admin.service';
 import { MenuPriceChange } from './menu-price-change.entity';
-import { MenuItem } from './menu.entities';
+import { MenuCategory, MenuItem } from './menu.entities';
+import { CategoriesService } from './categories.service';
 import { MenuService } from './menu.service';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([MenuItem, MenuPriceChange])],
+  imports: [
+    TypeOrmModule.forFeature([MenuItem, MenuCategory, MenuPriceChange]),
+  ],
   controllers: [MenuAdminController],
-  providers: [MenuService, MenuAdminService, AdminKeyGuard],
+  providers: [MenuService, MenuAdminService, CategoriesService, AdminKeyGuard],
   exports: [MenuService],
 })
 export class MenuModule {}

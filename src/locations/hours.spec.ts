@@ -1,4 +1,5 @@
 import {
+  closedMessage,
   hoursNote,
   orderWindowError,
   parseHours,
@@ -58,5 +59,40 @@ describe('hours', () => {
     );
     expect(orderWindowError(hours, at('10:00'), at('11:30'))).toBeNull();
     expect(orderWindowError(null, at('23:00'), null)).toBeNull();
+  });
+});
+
+describe('mensaje fuera de horario', () => {
+  const hours = parseHours({
+    days: Array.from({ length: 7 }, () => ({ open: '10:00', close: '21:30' })),
+    lastOrderMinutes: 20,
+    lastPickupMinutes: 0,
+  })!;
+  const at = (hhmm: string) => new Date(`2026-12-08T${hhmm}:00-06:00`);
+  it('dentro del horario no hay mensaje', () => {
+    expect(
+      closedMessage(hours, 'Otoro Hibachi Hoover', at('12:00')),
+    ).toBeNull();
+    expect(
+      closedMessage(hours, 'Otoro Hibachi Hoover', at('21:10')),
+    ).toBeNull();
+    expect(closedMessage(null, 'X', at('23:00'))).toBeNull();
+  });
+  it('fuera de horario: disculpa y horario para pedir', () => {
+    const msg = closedMessage(hours, 'Otoro Hibachi Hoover', at('21:15'))!;
+    expect(msg).toMatch(
+      /^Thank you for calling Otoro Hibachi Hoover\. We're so sorry/,
+    );
+    expect(msg).toContain('every day from 10 AM to 9:10 PM');
+    expect(closedMessage(hours, 'X', at('09:00'))).toContain('10 AM');
+  });
+  it('días distintos: dice cuándo vuelve a abrir', () => {
+    const h = {
+      ...hours,
+      days: hours.days.map((d, i) => (i === 2 ? null : d)),
+    }; // miércoles cerrado
+    expect(closedMessage(h, 'X', at('22:00'))).toContain(
+      'again on Thursday, from 10 AM to 9:10 PM',
+    );
   });
 });

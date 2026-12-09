@@ -180,3 +180,52 @@ export function orderWindowError(
   }
   return null;
 }
+
+/**
+ * Fuera de horario (antes de abrir, después del último pedido o cerrado todo el día) la llamada no pasa por la IA:
+ * se contesta con este mensaje (disculpa + horario) y se cuelga. null = se aceptan pedidos (o no hay horario).
+ */
+export function closedMessage(
+  hours: Hours | null | undefined,
+  restaurant: string,
+  now = new Date(),
+): string | null {
+  if (!hours) return null;
+  const s = todaySchedule(hours, now);
+  const t = now.getTime();
+  if (
+    s.openToday &&
+    t >= s.opensAt!.getTime() &&
+    t <= s.lastOrderAt!.getTime()
+  ) {
+    return null;
+  }
+  // Todo cerrado no tiene sentido (sería rechazar todas las llamadas): mejor que conteste la IA.
+  if (hours.days.every((d) => d === null)) return null;
+  const clock = (minutes: number) => {
+    const h = Math.floor(minutes / 60);
+    const m = minutes % 60;
+    const h12 = h % 12 === 0 ? 12 : h % 12;
+    return `${m ? `${h12}:${String(m).padStart(2, '0')}` : h12} ${h < 12 ? 'AM' : 'PM'}`;
+  };
+  // Horario para pedir por teléfono: de que abre hasta el último pedido.
+  const window = (d: DayHours) =>
+    `from ${clock(minutesOf(d.open))} to ${clock(Math.max(minutesOf(d.close) - hours.lastOrderMinutes, minutesOf(d.open)))}`;
+  const open = hours.days.filter((d): d is DayHours => d !== null);
+  const sameEveryDay =
+    open.length === 7 &&
+    open.every((d) => d.open === open[0].open && d.close === open[0].close);
+  const today = restaurantWeekday(now);
+  let when: string;
+  if (sameEveryDay) {
+    when = `We take phone orders every day ${window(open[0])}.`;
+  } else if (s.openToday && t < s.opensAt!.getTime()) {
+    when = `Today we take phone orders ${window(hours.days[today]!)}.`;
+  } else {
+    let next = 1;
+    while (!hours.days[(today + next) % 7]) next++;
+    const day = next === 1 ? 'tomorrow' : `on ${WEEKDAYS[(today + next) % 7]}`;
+    when = `We take phone orders again ${day}, ${window(hours.days[(today + next) % 7]!)}.`;
+  }
+  return `Thank you for calling ${restaurant}. We're so sorry, we're not taking orders right now. ${when} Please give us a call then. Have a great night!`;
+}

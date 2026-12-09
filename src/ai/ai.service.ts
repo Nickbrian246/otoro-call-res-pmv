@@ -39,6 +39,11 @@ export class AiService {
   }
 
   /** Saludo inicial de la sucursal. Se dice al contestar la llamada y se siembra en el historial. */
+  /** Nombre de la sucursal como lo dice la IA ("Otoro Hibachi Hoover"). */
+  spokenName(location: Pick<Location, 'name'>): string {
+    return spokenRestaurantName(this.brand, location.name);
+  }
+
   greeting(location: Pick<Location, 'name'>): string {
     return `${spokenRestaurantName(this.brand, location.name)}. What can I get you?`;
   }

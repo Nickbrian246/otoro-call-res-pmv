@@ -2,6 +2,7 @@ import { Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AiService } from '../ai/ai.service';
 import type { VoiceLanguageConfig } from '../config/env';
+import { closedMessage } from '../locations/hours';
 import type { Location } from '../locations/location.entity';
 import { LocationsService } from '../locations/locations.service';
 import { ManagersService } from '../managers/managers.service';
@@ -56,6 +57,9 @@ export class CallSessionsService implements OnApplicationShutdown {
     private readonly reports: ReportsService,
   ) {}
 
+  /** Llamadas fuera de horario: solo se les dice este mensaje y se cuelga. */
+  private readonly closedCalls = new Map<string, string>();
+
   get activeCalls(): number {
     return this.sessions.size;
   }
@@ -90,6 +94,20 @@ export class CallSessionsService implements OnApplicationShutdown {
             .catch(() => this.locations.main());
           this.logger.log(`[${id}] sucursal ${location.name}`);
           this.reports.callStarted(id, location.id, payload.from ?? '');
+          // Fuera de horario no se enciende la IA: se contesta, se dice la disculpa con el horario y se cuelga.
+          const closed = closedMessage(
+            location.hours,
+            this.ai.spokenName(location),
+          );
+          if (closed) {
+            this.logger.log(`[${id}] fuera de horario: mensaje y se cuelga`);
+            this.closedCalls.set(id, closed);
+            await this.telnyx.answer(
+              id,
+              encodeClientState({ otoro: 'ai' } satisfies AnsweredState),
+            );
+            return;
+          }
           if (this.realtime.enabled) {
             // Voz en tiempo real: el audio va por WebSocket a OpenAI Realtime (ver realtime/).
             const streamUrl = this.realtime.register(
@@ -125,9 +143,19 @@ export class CallSessionsService implements OnApplicationShutdown {
         );
         return;
 
-      case 'call.answered':
+      case 'call.answered': {
+        const closed = this.closedCalls.get(id);
+        if (closed) {
+          const voice = this.config.getOrThrow<VoiceLanguageConfig>('voice.en');
+          await this.telnyx.speak(id, closed, {
+            voice: voice.ttsVoice,
+            language: voice.ttsLanguage,
+          });
+          return;
+        }
         this.sessions.get(id)?.onAnswered();
         return;
+      }
 
       case 'call.transcription': {
         const t = payload.transcription_data;
@@ -138,6 +166,10 @@ export class CallSessionsService implements OnApplicationShutdown {
       }
 
       case 'call.speak.ended':
+        if (this.closedCalls.delete(id)) {
+          await this.telnyx.hangup(id).catch(() => undefined);
+          return;
+        }
         this.sessions.get(id)?.onSpeakEnded();
         return;
 
@@ -147,6 +179,7 @@ export class CallSessionsService implements OnApplicationShutdown {
         return;
 
       case 'call.hangup':
+        this.closedCalls.delete(id);
         this.realtime.end(id);
         if (!transferLeg?.transferOf) this.reports.callEnded(id);
         if (transferLeg?.transferOf) {

@@ -42,6 +42,8 @@ export interface AppConfig {
     voice: string;
     /** Razonamiento del modelo de voz. REALTIME_REASONING. */
     reasoningEffort: string;
+    /** Velocidad de la voz. REALTIME_SPEED. */
+    speed: number;
   };
   /** Tiempo estimado para recoger que dice la IA, en inglés ("15 to 20 minutes"). Vacío = no lo da (CALL_PICKUP_WAIT). */
   callPickupWait: string;
@@ -116,6 +118,8 @@ export default (): AppConfig => {
       voice: env.REALTIME_VOICE || 'marin',
       // Cuánto piensa antes de contestar (low | medium | high). medium: usa mejor el contexto del pedido, tarda un poco más.
       reasoningEffort: env.REALTIME_REASONING || 'medium',
+      // Velocidad de la voz: un poco más lenta que la normal (hablaba muy rápido en partes).
+      speed: Number(env.REALTIME_SPEED) || 0.95,
     },
     callPickupWait: (env.CALL_PICKUP_WAIT ?? '20 to 25 minutes').trim(),
     callSilenceMs: Math.max(0, Number(env.CALL_SILENCE_MS ?? 3_800) || 0),

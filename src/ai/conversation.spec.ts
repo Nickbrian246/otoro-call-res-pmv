@@ -644,3 +644,28 @@ describe('isNegative / isQuestion: tercera ronda', () => {
     expect(isQuestion("Let me see... yes, that's right")).toBe(false);
   });
 });
+
+import { kitchenNotesProblem } from './conversation';
+describe('kitchenNotesProblem', () => {
+  it('deja pasar notas de cocina', () => {
+    for (const n of [
+      '',
+      'medium rare',
+      'no rice, extra noodles',
+      'ALLERGY: avocado, no avocado',
+      '1 extra yum yum sauce (extra charge)',
+      'customer asks: items separate',
+    ]) {
+      expect(kitchenNotesProblem(n)).toBeNull();
+    }
+  });
+  it('rechaza preguntas y frases copiadas', () => {
+    for (const n of [
+      'How would you like the steak in the bowl and the filet? Medium.',
+      'swap rice for noodles, write extra noodles',
+      'Swap rice for noodles. Extra noodles requested. (kitchen will see request)',
+    ]) {
+      expect(kitchenNotesProblem(n)).not.toBeNull();
+    }
+  });
+});

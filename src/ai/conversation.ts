@@ -54,6 +54,29 @@ const STEAK = /\b(?:steak|filet|filete|ribeye|sirloin)\b/i;
 const DONENESS =
   /\b(?:rare|medium(?![\s-]*(?:spicy|hot|heat|sauce|size|portion))|well[\s-]*done|blue|chef'?s\s+choice|bien\s+cocid[ao]|t[eé]rmino|tres\s+cuartos|rojo|jugos[ao])\b/i;
 
+/**
+ * Las notas van tal cual al ticket de cocina: solo la instrucción ("no rice, extra noodles", "medium rare").
+ * Rechaza preguntas o frases copiadas del prompt/reglas ("How would you like…?", "write…", "(kitchen will see…)").
+ */
+export function kitchenNotesProblem(notes: string): string | null {
+  const t = notes.trim();
+  if (!t) return null;
+  if (
+    /\?/.test(t) ||
+    /\b(how would you|would you like|write |kitchen will|let me|the caller|caller asked|requested)\b|\(kitchen/i.test(
+      t,
+    )
+  ) {
+    return 'Notes go on the kitchen ticket exactly as written: only the short kitchen instruction in plain words, like "no rice, extra noodles" or "medium rare". No questions, no explanations, no words copied from your instructions or the rules. Send set_order_item again with clean notes.';
+  }
+  return null;
+}
+
+function assertKitchenNotes(notes: string): void {
+  const problem = kitchenNotesProblem(notes);
+  if (problem) throw new Error(problem);
+}
+
 /** Nombres de los platillos con steak o filet que no traen el término en sus notas. */
 export function missingDoneness(
   lines: { name: string; notes: string }[],
@@ -599,6 +622,7 @@ export class Conversation {
         case 'set_order_item': {
           this.assertOpen();
           this.assertCanOrder();
+          assertKitchenNotes(text(args.notes));
           const before = this.orderKey();
           this.draft.setItem(
             Number(args.item_id),

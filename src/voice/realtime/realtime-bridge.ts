@@ -67,6 +67,8 @@ export interface RealtimeConfig {
   voice: string;
   /** low | medium | high (vacío: el del modelo). */
   reasoningEffort?: string;
+  /** Velocidad de la voz (0.25–1.5; 1 = normal). */
+  speed?: number;
 }
 
 export interface RealtimeCall {
@@ -121,6 +123,13 @@ export class RealtimeBridge {
   /** Bytes de audio enviados en la respuesta actual y cuándo empezó a sonar (para saber cuándo termina). */
   private responseAudioBytes = 0;
   private responseAudioStart = 0;
+  /**
+   * Último mensaje de voz de la IA (item de OpenAI) y cuánto audio suyo se mandó: si el cliente la interrumpe,
+   * se recorta en OpenAI a lo que de verdad alcanzó a sonar, así el modelo no cree que el cliente oyó todo.
+   */
+  private spokenItemId = '';
+  private spokenItemStart = 0;
+  private spokenItemBytes = 0;
   private after?: 'hangup' | 'transfer';
   /** Se pidió transferir al gerente: las despedidas por tiempo ya no aplican. */
   private transferring = false;
@@ -304,6 +313,14 @@ export class RealtimeBridge {
         },
       });
     }
+    // La velocidad de la voz también va aparte, por la misma razón.
+    const speed = this.deps.config.speed;
+    if (speed && speed !== 1) {
+      this.sendOpenAi({
+        type: 'session.update',
+        session: { type: 'realtime', audio: { output: { speed } } },
+      });
+    }
     this.addSystemNote(c.callState);
     this.stageTimers = NO_ORDER_STAGES.map((stage) =>
       setTimeout(
@@ -353,7 +370,15 @@ export class RealtimeBridge {
         const delta = event.delta as string;
         if (!delta) return;
         if (!this.responseAudioBytes) this.responseAudioStart = Date.now();
-        this.responseAudioBytes += Math.floor((delta.length * 3) / 4);
+        const bytes = Math.floor((delta.length * 3) / 4);
+        this.responseAudioBytes += bytes;
+        const itemId = typeof event.item_id === 'string' ? event.item_id : '';
+        if (itemId && itemId !== this.spokenItemId) {
+          this.spokenItemId = itemId;
+          this.spokenItemStart = Date.now();
+          this.spokenItemBytes = 0;
+        }
+        this.spokenItemBytes += bytes;
         this.sendTelnyx({ event: 'media', media: { payload: delta } });
         return;
       }
@@ -386,6 +411,7 @@ export class RealtimeBridge {
           this.pushStateIfChanged();
         }
         this.readBackEndsAt = 0;
+        this.truncateSpoken();
         this.sendTelnyx({ event: 'clear' });
         if (this.responding) this.sendOpenAi({ type: 'response.cancel' });
         this.responseAudioBytes = 0;
@@ -876,6 +902,22 @@ export class RealtimeBridge {
         },
       },
     });
+  }
+
+  /** Barge-in: recorta en OpenAI el último mensaje de la IA a lo que alcanzó a sonar (si todavía sonaba). */
+  private truncateSpoken() {
+    if (!this.spokenItemId) return;
+    const totalMs = (this.spokenItemBytes / PCMU_BYTES_PER_SECOND) * 1000;
+    const playedMs = Math.max(0, Date.now() - this.spokenItemStart);
+    if (playedMs < totalMs - 200) {
+      this.sendOpenAi({
+        type: 'conversation.item.truncate',
+        item_id: this.spokenItemId,
+        content_index: 0,
+        audio_end_ms: Math.floor(playedMs),
+      });
+    }
+    this.spokenItemId = '';
   }
 
   private lastStateNote = '';

@@ -149,6 +149,7 @@ export class RealtimeGateway
         voice: this.config.getOrThrow<string>('realtime.voice'),
         reasoningEffort:
           this.config.get<string>('realtime.reasoningEffort') ?? 'medium',
+        speed: this.config.get<number>('realtime.speed') ?? 0.95,
       },
       commands: this.telnyx,
       conversation,

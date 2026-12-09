@@ -153,6 +153,11 @@ const TRANSFER_NOTICE: Record<CallLanguage, string> = {
   es: 'Un momento, por favor. Le comunico con un gerente.',
 };
 
+/** Transcripción sin letras latinas (chino, ruso, coreano…): en estas llamadas es ruido de fondo. */
+export function isNoise(said: string): boolean {
+  return !/[a-zA-ZáéíóúñüÁÉÍÓÚÑÜ]/.test(said);
+}
+
 /** Despedida tras confirmar, con nombre y número de pedido (si la IA colgó sin decirla). */
 function confirmedFarewell(
   language: CallLanguage,
@@ -179,6 +184,8 @@ export interface CallContext {
   caller?: CallerProfile | null;
   /** Horario de la sucursal (Staff Manager). null/ausente = sin horario: como antes. */
   hours?: Hours | null;
+  /** Tiempo de espera que se dice al cerrar ("20 to 25 minutes"). */
+  pickupWait?: string;
 }
 
 export interface ReplyHandlers {
@@ -207,6 +214,8 @@ export class Conversation {
   private confirmed = false;
   /** Número y nombre del pedido confirmado (para la despedida si la IA no la dice). */
   private orderNumber?: number;
+  /** Hora de recogida programada ("6:30 PM"), si el cliente pidió una. */
+  private readyAt?: string;
   private orderName = '';
   /** true si la orden se leyó (get_order) después de su último cambio. */
   private reviewed = false;
@@ -232,6 +241,28 @@ export class Conversation {
   }
   /** true si el pedido tiene platillos (para no colgar por silencio con un pedido a medias). */
   /** El pedido ya se mandó a cocina. */
+  /** Línea de cierre tras confirmar: gracias, número de pedido, cuándo estará listo y despedida. */
+  get closingLine(): string {
+    const name = this.orderName;
+    const n = this.orderNumber;
+    const wait = this.call.pickupWait || '20 to 25 minutes';
+    if (this.language === 'es') {
+      const ready = this.readyAt
+        ? `Estará listo para recoger a las ${this.readyAt}.`
+        : `Estará listo en unos ${wait.replace(/\bto\b/, 'a').replace(/minutes/, 'minutos')}.`;
+      return `¡Gracias${name ? `, ${name}` : ''}!${n ? ` Su número de pedido es ${n}.` : ''} ${ready} ¡Que tenga un excelente día!`;
+    }
+    const ready = this.readyAt
+      ? `It will be ready for pickup at ${this.readyAt}.`
+      : `It will be ready in about ${wait}.`;
+    return `Thank you${name ? `, ${name}` : ''}!${n ? ` Your order number is ${n}.` : ''} ${ready} Have a great day!`;
+  }
+
+  /** Número del pedido confirmado (para saber si la IA ya lo dijo). */
+  get orderNumberSaid(): number | undefined {
+    return this.orderNumber;
+  }
+
   get isConfirmed(): boolean {
     return this.confirmed;
   }
@@ -516,7 +547,8 @@ export class Conversation {
     // Una pregunta ("is it spicy?") todavía no es la respuesta.
     // Una vez que dijo que sí, se queda así hasta que el pedido cambie (contestar el nombre con "No, it's
     // Mike" no lo deshace).
-    if (this.reviewed && !this.affirmed && said.trim()) {
+    // Ruido de la línea transcrito como otro idioma ("谢谢", "Далее"): no es una respuesta.
+    if (this.reviewed && !this.affirmed && said.trim() && !isNoise(said)) {
       this.lastAnswer = isNegative(said)
         ? 'negative'
         : isQuestion(said)
@@ -712,6 +744,7 @@ export class Conversation {
     })) as { id?: number } | undefined;
     this.confirmed = true;
     this.orderNumber = saved?.id;
+    this.readyAt = pickupAt ? formatPickup(pickupAt) : undefined;
     this.orderName = customerName.slice(0, 100);
     return {
       ok: true,

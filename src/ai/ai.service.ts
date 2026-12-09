@@ -91,7 +91,13 @@ export class AiService {
       ),
       new OrderDraft(items),
       this.orders,
-      { ...call, caller, locationId: location.id, hours: location.hours },
+      {
+        ...call,
+        caller,
+        locationId: location.id,
+        hours: location.hours,
+        pickupWait: this.pickupWait.trim() || '20 to 25 minutes',
+      },
       this.greeting(location),
     );
   }

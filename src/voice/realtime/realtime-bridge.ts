@@ -47,6 +47,8 @@ const NO_ORDER_STAGES = [
 type FarewellKind = (typeof NO_ORDER_STAGES)[number]['kind'];
 /** Respaldo de la etapa de 5 minutos: si por lo que sea no colgó, se cuelga aquí. */
 const FORCED_HANGUP_MS = 330_000;
+/** Tras confirmar o pedir colgar, se cuelga a más tardar en este tiempo (aunque algo falle). */
+const CLOSING_HANGUP_MS = 25_000;
 /** Duración máxima de una llamada (por si queda abierta sola). */
 const MAX_CALL_MS = 8 * 60_000;
 /** Lo que se espera a que llegue la transcripción del "sí" antes de confirmar. */
@@ -140,6 +142,12 @@ export class RealtimeBridge {
   private toolRuns: Promise<ToolRun>[] = [];
   /** El modelo colgó sin despedirse: al terminar su respuesta se le pide una despedida corta. */
   private needGoodbye = false;
+  /**
+   * Cierre: el pedido ya se confirmó o se pidió colgar. Desde aquí la IA ya no contesta ni se interrumpe por
+   * lo que se oiga (el ruido de la línea cancelaba el colgado): dice la despedida y se cuelga.
+   */
+  private closing = false;
+  private closingSaid = false;
   /** Lo que la IA dijo en la respuesta en curso: la lectura del pedido cuenta hasta que la respuesta termina bien. */
   private responseSaid = '';
   /** Cuándo empezó cada turno del cliente (item_id → hora) y cuándo empezó la respuesta en curso. */
@@ -251,6 +259,8 @@ export class RealtimeBridge {
               create_response: false,
               interrupt_response: false,
             },
+            // Reduce el ruido de fondo de la línea (tele, cocina): menos turnos falsos y transcripciones en otros idiomas.
+            noise_reduction: { type: 'near_field' },
             // Transcripción de lo que dice el cliente: para exigir un "sí" real antes de confirmar.
             transcription: { model: 'gpt-4o-mini-transcribe' },
           },
@@ -326,6 +336,8 @@ export class RealtimeBridge {
         if (this.greeting) return;
         // Durante la despedida de los 3:30 no se corta por un ruido: se decide con la transcripción.
         if (this.farewell) return;
+        // Ya se está despidiendo para colgar: no se corta ni se cancela el colgado.
+        if (this.closing) return;
         // El cliente habla: se calla al instante (barge-in) y no se cuelga.
         // Si interrumpe la lectura del pedido mucho antes de que termine (más de 3 s), no la oyó completa:
         // esa lectura no cuenta. Un "sí" o "mm-hmm" al final no la anula.
@@ -445,6 +457,12 @@ export class RealtimeBridge {
         output: JSON.stringify(result),
       },
     });
+    if (
+      endCall ||
+      (name === 'confirm_order' && (result as { ok?: boolean }).ok === true)
+    ) {
+      this.startClosing();
+    }
     if (endCall) {
       this.after = 'hangup';
       // Colgó sin decir nada en esta respuesta: primero se despide.
@@ -483,6 +501,17 @@ export class RealtimeBridge {
     const done = await Promise.all(runs);
     if (this.ended) return;
     this.addSystemNote(this.deps.conversation.callState);
+    // Pedido confirmado y todavía no se dijo el cierre (número de pedido): se dice tal cual y se cuelga,
+    // sin esperar a que el modelo lo decida (si la respuesta se canceló por ruido, nadie lo decía).
+    if (
+      done.some((d) => d.name === 'confirm_order' && d.ok) &&
+      !this.closingSaid
+    ) {
+      this.closingSaid = true;
+      this.after = 'hangup';
+      this.sendForcedFarewell(this.deps.conversation.closingLine);
+      return;
+    }
     // Tras colgar o transferir no se pide otra respuesta: la despedida ya se dijo (o la pide scheduleAfter).
     if (done.some((d) => d.endCall || d.transfer)) return;
     if (cancelled && !this.replyAfterCancel) return;
@@ -565,6 +594,9 @@ export class RealtimeBridge {
       }
       // Ya contestó con una pregunta ("Perfect, anything else?") junto con solo anotar: no se pide otra
       // respuesta (si no, repite). Si solo dijo algo como "let me check", sí se pide.
+      // El cierre ya se dijo en esta misma respuesta (con el número de pedido): no se repite.
+      const number = this.deps.conversation.orderNumberSaid;
+      if (number && said.includes(String(number))) this.closingSaid = true;
       const answered =
         hadAudio &&
         !stale &&
@@ -740,6 +772,18 @@ export class RealtimeBridge {
     this.setAutoReply(false);
     const text = this.deps.conversation.language === 'es' ? texts.es : texts.en;
     this.sendForcedFarewell(text);
+  }
+
+  /** Desde aquí solo queda despedirse y colgar: no contesta a lo que se oiga y hay un colgado de respaldo. */
+  private startClosing() {
+    if (this.closing) return;
+    this.closing = true;
+    this.setAutoReply(false);
+    setTimeout(() => {
+      if (this.ended) return;
+      this.deps.log(`[${this.id}] cierre: se cuelga (respaldo)`);
+      void this.deps.commands.hangup(this.id).catch(() => undefined);
+    }, CLOSING_HANGUP_MS).unref?.();
   }
 
   /** Pide decir tal cual una despedida por tiempo. */

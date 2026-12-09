@@ -12,6 +12,10 @@ const MAX_ROWS = 500;
 export interface DaySummary {
   date: string;
   calls: number;
+  /** Llamadas que terminaron en pedido, sin pedido o pasadas al gerente. */
+  callsOrdered: number;
+  callsNoOrder: number;
+  callsTransferred: number;
   orders: number;
   /** Ventas del día: pedidos confirmados menos los cancelados (antes de impuestos). */
   revenue: number;
@@ -117,8 +121,19 @@ export class ReportsService {
           ORDER BY created_at DESC LIMIT ${MAX_ROWS}`,
         [locationId, from, to],
       ),
-      this.calls.query<{ day: string; calls: number }[]>(
-        `SELECT ${localDay('started_at')} AS day, count(*)::int AS calls
+      this.calls.query<
+        {
+          day: string;
+          calls: number;
+          callsOrdered: number;
+          callsNoOrder: number;
+          callsTransferred: number;
+        }[]
+      >(
+        `SELECT ${localDay('started_at')} AS day, count(*)::int AS calls,
+                count(*) FILTER (WHERE outcome = 'ordered')::int AS "callsOrdered",
+                count(*) FILTER (WHERE outcome = 'no_order')::int AS "callsNoOrder",
+                count(*) FILTER (WHERE outcome = 'transferred')::int AS "callsTransferred"
            FROM call_logs WHERE location_id = $1 AND started_at >= ${start} AND started_at < ${end}
           GROUP BY 1`,
         [locationId, from, to],
@@ -146,15 +161,30 @@ export class ReportsService {
       byDay.push({
         date,
         calls: c?.calls ?? 0,
+        callsOrdered: c?.callsOrdered ?? 0,
+        callsNoOrder: c?.callsNoOrder ?? 0,
+        callsTransferred: c?.callsTransferred ?? 0,
         orders: o?.orders ?? 0,
         revenue: Math.round((o?.revenue ?? 0) * 100) / 100,
         noShows: o?.noShows ?? 0,
       });
     }
-    const sum = (k: 'calls' | 'orders' | 'revenue' | 'noShows') =>
+    const sum = (
+      k:
+        | 'calls'
+        | 'callsOrdered'
+        | 'callsNoOrder'
+        | 'callsTransferred'
+        | 'orders'
+        | 'revenue'
+        | 'noShows',
+    ) =>
       byDay.reduce((s, d) => s + d[k], 0);
     const totals = {
       calls: sum('calls'),
+      callsOrdered: sum('callsOrdered'),
+      callsNoOrder: sum('callsNoOrder'),
+      callsTransferred: sum('callsTransferred'),
       orders: sum('orders'),
       revenue: Math.round(sum('revenue') * 100) / 100,
       noShows: sum('noShows'),

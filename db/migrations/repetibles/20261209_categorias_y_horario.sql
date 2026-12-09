@@ -53,4 +53,7 @@ WHERE NOT EXISTS (
   SELECT 1 FROM menu_categories mc WHERE mc.location_id = mi.location_id AND mc.slug = mi.category_name
 );
 
+-- Al terminar cada llamada se busca su pedido por call_id: con índice no recorre toda la tabla.
+CREATE INDEX IF NOT EXISTS phone_orders_call_id_idx ON phone_orders (call_id);
+
 COMMIT;

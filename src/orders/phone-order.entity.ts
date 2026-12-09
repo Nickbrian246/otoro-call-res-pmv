@@ -27,6 +27,7 @@ export interface PhoneOrderLine {
 @Entity('phone_orders')
 @Index(['customerPhone', 'createdAt'])
 @Index(['status', 'createdAt'])
+@Index('phone_orders_call_id_idx', ['callId'])
 @Index(['locationId', 'status', 'createdAt'])
 export class PhoneOrder {
   @PrimaryGeneratedColumn()

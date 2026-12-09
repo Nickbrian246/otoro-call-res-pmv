@@ -37,7 +37,7 @@ describe('categorías', () => {
       ],
     );
     expect(text).toBe(
-      '## Tacos\nRules for this section: Come with salsa. No swaps.\n- [id 2] Item 2: $10.00 | hot\n\n## Combos\n- [id 1] Item 1: $10.00 | hot',
+      '## Tacos\nRules for this section: Come with salsa. No swaps.\n- [id 2] Item 2: $10.00\n\n## Combos\n- [id 1] Item 1: $10.00',
     );
   });
 

@@ -39,7 +39,6 @@ export function formatMenuForPrompt(
     const lines = inCategory.map((item) =>
       [
         `- [id ${item.id}] ${item.displayName}: $${item.price.toFixed(2)}`,
-        item.categoryTemperature,
         item.description && `ingredients: ${item.description}`,
         item.details && `details: ${promptDetails(item.details)}`,
         category.slug === 'sushi' && `sauces: ${item.extras ?? 'none'}`,

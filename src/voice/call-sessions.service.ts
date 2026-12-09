@@ -24,6 +24,9 @@ export interface TelnyxEvent {
       to?: string;
       client_state?: string;
       transcription_data?: { transcript?: string; is_final?: boolean };
+      /** call.cost */
+      total_cost?: string;
+      billed_duration_secs?: number;
     };
   };
 }
@@ -83,6 +86,20 @@ export class CallSessionsService implements OnApplicationShutdown {
     );
 
     switch (data.event_type) {
+      case 'call.cost': {
+        // Costo de Telnyx al terminar cada pierna; la del gerente se suma a la llamada original.
+        const callId = transferLeg?.transferOf || id;
+        this.logger.log(
+          `[${callId}] costo Telnyx: $${payload.total_cost ?? '?'} (${payload.billed_duration_secs ?? '?'} s)`,
+        );
+        this.reports.callCost(
+          callId,
+          payload.total_cost,
+          payload.billed_duration_secs,
+        );
+        return;
+      }
+
       case 'call.initiated':
         // Solo contestamos las llamadas que entran; la pierna saliente del gerente no.
         if (payload.direction !== 'incoming') return;

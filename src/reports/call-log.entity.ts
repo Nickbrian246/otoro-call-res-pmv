@@ -39,4 +39,18 @@ export class CallLog {
 
   @Column({ name: 'order_id', type: 'int', nullable: true })
   orderId: number | null;
+
+  /** Lo que cobró Telnyx por la llamada (webhook call.cost), en USD; incluye la pierna del gerente si se transfirió. */
+  @Column({
+    name: 'telnyx_cost',
+    type: 'numeric',
+    precision: 10,
+    scale: 4,
+    nullable: true,
+  })
+  telnyxCost: string | null;
+
+  /** Segundos que cobró Telnyx (call.cost). */
+  @Column({ name: 'billed_sec', type: 'int', nullable: true })
+  billedSec: number | null;
 }

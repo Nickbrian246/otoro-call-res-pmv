@@ -77,6 +77,27 @@ export class ReportsService {
     })().catch((e: Error) => this.logger.error(`call log: ${e.message}`));
   }
 
+  /**
+   * Costo de Telnyx de una pierna de la llamada (webhook call.cost). Se suma: la pierna del gerente
+   * (transferencia) se agrega a la llamada original. Nunca rompe nada: los errores solo van al log.
+   */
+  callCost(callId: string, totalCost: unknown, billedSec: unknown): void {
+    const cost = Number(totalCost);
+    if (!callId || !Number.isFinite(cost)) return;
+    const secs = Number.isFinite(Number(billedSec))
+      ? Math.round(Number(billedSec))
+      : 0;
+    void this.calls
+      .query(
+        `UPDATE call_logs
+            SET telnyx_cost = COALESCE(telnyx_cost, 0) + $2,
+                billed_sec = COALESCE(billed_sec, 0) + $3
+          WHERE call_id = $1`,
+        [callId, cost, secs],
+      )
+      .catch((e: Error) => this.logger.error(`call cost: ${e.message}`));
+  }
+
   /** Llamadas, pedidos y resumen por día entre [from] y [to] (YYYY-MM-DD, hora local, ambos incluidos). */
   async report(locationId: number, from: string, to: string) {
     if (!Number.isInteger(locationId) || locationId < 1) {
@@ -106,7 +127,7 @@ export class ReportsService {
     const [calls, orders, callDays, orderDays] = await Promise.all([
       this.calls.query<Record<string, unknown>[]>(
         `SELECT c.id, c.call_id AS "callId", c.caller_phone AS "callerPhone", c.started_at AS "startedAt",
-                c.duration_sec AS "durationSec", c.outcome, c.order_id AS "orderId", o.total AS "orderTotal",
+                c.duration_sec AS "durationSec", c.telnyx_cost::float AS "telnyxCost", c.billed_sec AS "billedSec", c.outcome, c.order_id AS "orderId", o.total AS "orderTotal",
                 o.customer_name AS "customerName"
            FROM call_logs c LEFT JOIN phone_orders o ON o.id = c.order_id
           WHERE c.location_id = $1 AND c.started_at >= ${start} AND c.started_at < ${end}

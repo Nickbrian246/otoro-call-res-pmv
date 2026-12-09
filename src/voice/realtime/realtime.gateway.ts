@@ -151,6 +151,7 @@ export class RealtimeGateway
       commands: this.telnyx,
       conversation,
       greeting: this.ai.greeting(location),
+      menuTerms: await this.ai.menuKeyterms(location.id).catch(() => []),
       transferTarget: async () =>
         (await this.managers.transferTarget(location.id))?.phone ?? null,
       log: (m) => this.logger.log(m),

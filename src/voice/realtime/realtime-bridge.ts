@@ -78,6 +78,8 @@ export interface RealtimeDeps {
   commands: CallCommands;
   conversation: Conversation;
   greeting: string;
+  /** Nombres del menú: ayudan a la transcripción a escribir bien los platillos (y los "sí"). */
+  menuTerms?: string[];
   transferTarget: () => Promise<string | null>;
   log: (message: string) => void;
   error: (message: string) => void;
@@ -270,7 +272,18 @@ export class RealtimeBridge {
             // Reduce el ruido de fondo de la línea (tele, cocina): menos turnos falsos y transcripciones en otros idiomas.
             noise_reduction: { type: 'near_field' },
             // Transcripción de lo que dice el cliente: para exigir un "sí" real antes de confirmar.
-            transcription: { model: 'gpt-4o-mini-transcribe' },
+            transcription: {
+              model: 'gpt-4o-mini-transcribe',
+              ...(this.deps.menuTerms?.length
+                ? {
+                    prompt:
+                      `Phone order at a restaurant. Menu: ${this.deps.menuTerms.join(', ')}.`.slice(
+                        0,
+                        1000,
+                      ),
+                  }
+                : {}),
+            },
           },
           output: {
             format: { type: 'audio/pcmu' },

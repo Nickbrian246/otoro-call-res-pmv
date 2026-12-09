@@ -508,6 +508,7 @@ export class RealtimeBridge {
     runs: Promise<ToolRun>[],
     cancelled: boolean,
     answered = false,
+    alreadySaid = '',
   ) {
     const done = await Promise.all(runs);
     if (this.ended) return;
@@ -530,7 +531,16 @@ export class RealtimeBridge {
     // Ya contestó ("Perfect, anything else?") junto con anotar y todo salió bien: no se pide otra
     // respuesta (si no, repite "anything else?"). Igual que el modo clásico.
     if (answered && done.every((d) => d.ok && QUICK_TOOLS.has(d.name))) return;
-    if (!this.responding) this.sendOpenAi({ type: 'response.create' });
+    if (this.responding) return;
+    // Ya dijo algo en esta misma respuesta ("Okay, let me check that"): la que sigue no lo repite ni anuncia
+    // nada, solo dice lo nuevo (si no, se oía "let me check… okay, I added it").
+    const said = alreadySaid.trim();
+    if (said) {
+      this.addSystemNote(
+        `You just told the caller: "${said.slice(0, 300)}". Don't repeat it, don't say you added or checked anything, and don't announce anything. Say only what is still needed (the answer, or just "anything else?"), in one short sentence.`,
+      );
+    }
+    this.sendOpenAi({ type: 'response.create' });
   }
 
   private onResponseDone(event: Json) {
@@ -613,8 +623,8 @@ export class RealtimeBridge {
         !stale &&
         /\?\s*$/.test(said.trim()) &&
         done.every((d) => d.ok && QUICK_TOOLS.has(d.name));
-      return this.afterTools(runs, false, answered).then(() =>
-        this.scheduleAfter(hadAudio, remaining),
+      return this.afterTools(runs, false, answered, hadAudio ? said : '').then(
+        () => this.scheduleAfter(hadAudio, remaining),
       );
     });
   }

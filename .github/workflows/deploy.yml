@@ -87,7 +87,8 @@ jobs:
           docker stop otoro-call || true
           docker rm otoro-call || true
           docker run -d --name otoro-call --restart unless-stopped --memory 300m -p 127.0.0.1:$APP_PORT:$APP_PORT --env-file /root/otoro-call.env -e PORT=$APP_PORT -e NODE_ENV=production --log-opt max-size=10m --log-opt max-file=3 $IMAGE
-          for i in \$(seq 1 45); do if curl -fsS -o /dev/null http://127.0.0.1:$APP_PORT/health; then echo OK; docker image prune -f >/dev/null; exit 0; fi; sleep 2; done
+          # Al quedar sana: se deja solo la imagen en uso y la anterior de respaldo (el disco de la EC2 es de 8 GB).
+          for i in \$(seq 1 45); do if curl -fsS -o /dev/null http://127.0.0.1:$APP_PORT/health; then echo OK; docker images $ECR_REGISTRY/$ECR_REPOSITORY --format '{{.ID}}' | tail -n +3 | xargs -r docker rmi >/dev/null 2>&1 || true; docker image prune -f >/dev/null; exit 0; fi; sleep 2; done
           docker logs --tail 80 otoro-call
           exit 1
           EOF

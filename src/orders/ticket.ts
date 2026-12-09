@@ -100,7 +100,7 @@ export function renderTicket(
     },
   );
   const lines = [
-    ...centered(restaurantName),
+    ...centered(settings.name || restaurantName),
     ...settings.header.flatMap(centered),
     ...centered(settings.title || t.title),
     ...(reprint ? [center(t.reprint)] : []),

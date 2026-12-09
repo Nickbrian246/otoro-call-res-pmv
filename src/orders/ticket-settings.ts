@@ -24,6 +24,8 @@ export interface TicketField {
 }
 
 export interface TicketSettings {
+  /** Nombre arriba de todo; null = marca + sucursal ("Otoro Hibachi Hoover"). */
+  name: string | null;
   /** Título debajo del encabezado; null = el de siempre ("PHONE ORDER - PICKUP"). */
   title: string | null;
   /** Bloque de datos del pedido, en orden; null = el de siempre (pedido, nombre, teléfono, hora). */
@@ -41,6 +43,7 @@ export interface TicketSettings {
 }
 
 export const DEFAULT_TICKET_SETTINGS: TicketSettings = {
+  name: null,
   title: null,
   fields: null,
   header: [],
@@ -79,6 +82,18 @@ export function parseTicketSettings(input: unknown): TicketSettings | null {
   }
   const v = input as Record<string, unknown>;
   const out: TicketSettings = { ...DEFAULT_TICKET_SETTINGS };
+  if (v.name !== undefined && v.name !== null) {
+    if (typeof v.name !== 'string') {
+      throw new TicketSettingsError('name debe ser texto.');
+    }
+    const name = cleanLine(v.name);
+    if (name.length > TICKET_LIMITS.lineLength) {
+      throw new TicketSettingsError(
+        `name: máximo ${TICKET_LIMITS.lineLength} caracteres.`,
+      );
+    }
+    out.name = name || null;
+  }
   if (v.title !== undefined && v.title !== null) {
     if (typeof v.title !== 'string') {
       throw new TicketSettingsError('title debe ser texto.');

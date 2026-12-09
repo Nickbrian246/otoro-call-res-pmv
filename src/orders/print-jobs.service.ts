@@ -13,6 +13,7 @@ import {
   PrintJob,
   PrintJobStatus,
 } from './print-job.entity';
+import { spokenRestaurantName } from '../ai/restaurant-name';
 import { DEFAULT_TICKET_WIDTH, renderTicket } from './ticket';
 import { resolveTicketSettings, type TicketSettings } from './ticket-settings';
 import type { PhoneOrder as Order } from './phone-order.entity';
@@ -32,6 +33,14 @@ export class PrintJobsService {
     config: ConfigService,
   ) {
     this.width = config.get<number>('printTicketWidth') ?? DEFAULT_TICKET_WIDTH;
+    this.brand = config.get<string>('restaurantBrand') ?? 'Otoro Hibachi';
+  }
+
+  private readonly brand: string;
+
+  /** Nombre de arriba del ticket si el gerente no puso otro: "Otoro Hibachi Hoover". */
+  private nameOf(location: { name: string }): string {
+    return spokenRestaurantName(this.brand, location.name);
   }
 
   /** Crea el ticket de un pedido y avisa a los dispositivos conectados. */
@@ -47,7 +56,7 @@ export class PrintJobsService {
         kind,
         text: renderTicket(
           order,
-          location.name,
+          this.nameOf(location),
           this.width,
           kind === 'reprint',
           resolveTicketSettings(location.ticket),
@@ -96,7 +105,13 @@ export class PrintJobsService {
       createdAt: new Date(),
     } as unknown as Order;
     return {
-      text: renderTicket(sample, location.name, this.width, false, resolved),
+      text: renderTicket(
+        sample,
+        this.nameOf(location),
+        this.width,
+        false,
+        resolved,
+      ),
       width: resolved.width ?? this.width,
     };
   }

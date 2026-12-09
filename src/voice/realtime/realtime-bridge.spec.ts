@@ -19,7 +19,7 @@ class FakeSocket extends EventEmitter {
   }
 }
 
-function setup(opts: { greeting?: boolean } = {}) {
+function setup(opts: { greeting?: boolean; manager?: string } = {}) {
   const telnyx = new FakeSocket();
   const openai = new FakeSocket();
   const calls: string[] = [];
@@ -48,10 +48,14 @@ function setup(opts: { greeting?: boolean } = {}) {
       config: { apiKey: 'k', model: 'm', voice: 'v' },
       commands: {
         hangup: () => (calls.push('hangup'), Promise.resolve()),
+        transfer: (_id: string, o: { to: string }) => (
+          calls.push(`transfer:${o.to}`),
+          Promise.resolve()
+        ),
       } as never,
       conversation,
       greeting: 'Otoro Hibachi. What can I get you?',
-      transferTarget: () => Promise.resolve(null),
+      transferTarget: () => Promise.resolve(opts.manager ?? null),
       log: () => undefined,
       error: () => undefined,
       connect: () => openai as unknown as WebSocket,
@@ -627,5 +631,42 @@ describe('RealtimeBridge: lectura del pedido, totales y despedida de 5:00', () =
     expect(
       openai.sent.slice(before).some((e) => e.type === 'response.create'),
     ).toBe(true);
+  });
+});
+
+describe('RealtimeBridge: guardián de silencio', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it('si la IA no contesta, primero le pide contestar y luego pasa la llamada al gerente', async () => {
+    const { openai, calls } = setup({ manager: '+12055550000' });
+    const before = openai.sent.length;
+    openai.emitJson({ type: 'input_audio_buffer.committed', item_id: 'i1' });
+    await jest.advanceTimersByTimeAsync(9_100);
+    const nudges = openai.sent
+      .slice(before)
+      .filter((e) => e.type === 'response.create');
+    expect(nudges.length).toBe(1);
+    expect(calls).toEqual([]);
+    await jest.advanceTimersByTimeAsync(9_100);
+    expect(calls).toEqual(['transfer:+12055550000']);
+  });
+
+  it('si la IA contesta (suena), el guardián no hace nada', async () => {
+    const { openai, calls } = setup({ manager: '+12055550000' });
+    const before = openai.sent.length;
+    openai.emitJson({ type: 'input_audio_buffer.committed', item_id: 'i1' });
+    openai.emitJson({ type: 'response.created' });
+    openai.emitJson({
+      type: 'response.output_audio.delta',
+      delta: 'AAAA',
+      item_id: 'a1',
+    });
+    await jest.advanceTimersByTimeAsync(20_000);
+    expect(
+      openai.sent.slice(before).filter((e) => e.type === 'response.create')
+        .length,
+    ).toBe(0);
+    expect(calls.filter((c) => c.startsWith('transfer'))).toEqual([]);
   });
 });

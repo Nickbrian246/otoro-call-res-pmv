@@ -15,6 +15,12 @@ import { encodeClientState } from '../../telnyx/client-state';
 
 /** µ-law a 8 kHz: 8000 bytes por segundo de audio. */
 const PCMU_BYTES_PER_SECOND = 8000;
+/**
+ * Guardián: si el cliente termina de hablar y la IA no suena en este tiempo, se le pide contestar;
+ * si a la segunda tampoco, la llamada pasa al gerente (o, sin gerente, se insiste una vez más).
+ */
+const GUARDIAN_SILENCE_MS = 9_000;
+
 /** Espera tras terminar de hablar antes de colgar o transferir (si el cliente habla, se cancela). */
 const AFTER_SPEECH_GRACE_MS = 2_500;
 /** Si la marca de Telnyx no llega, margen extra sobre lo calculado (el audio empieza a sonar con retraso). */
@@ -120,6 +126,9 @@ export class RealtimeBridge {
   private openai?: WebSocket;
   private streamId = '';
   private ended = false;
+  /** Guardián de silencio (ver GUARDIAN_SILENCE_MS). */
+  private guardianTimer?: NodeJS.Timeout;
+  private guardianStrikes = 0;
   /** Bytes de audio enviados en la respuesta actual y cuándo empezó a sonar (para saber cuándo termina). */
   private responseAudioBytes = 0;
   private responseAudioStart = 0;
@@ -245,6 +254,7 @@ export class RealtimeBridge {
     this.stageTimers.forEach(clearTimeout);
     clearTimeout(this.retryTimer);
     clearTimeout(this.maxTimer);
+    clearTimeout(this.guardianTimer);
     this.openai?.close();
   }
 
@@ -370,6 +380,9 @@ export class RealtimeBridge {
         const delta = event.delta as string;
         if (!delta) return;
         if (!this.responseAudioBytes) this.responseAudioStart = Date.now();
+        // La IA ya suena: el guardián se apaga.
+        clearTimeout(this.guardianTimer);
+        this.guardianStrikes = 0;
         const bytes = Math.floor((delta.length * 3) / 4);
         this.responseAudioBytes += bytes;
         const itemId = typeof event.item_id === 'string' ? event.item_id : '';
@@ -393,6 +406,8 @@ export class RealtimeBridge {
         return;
 
       case 'input_audio_buffer.speech_started':
+        // El cliente vuelve a hablar: el guardián espera a que termine.
+        clearTimeout(this.guardianTimer);
         // El turno cuenta desde que el cliente EMPIEZA a hablar (no desde que termina).
         if (typeof event.item_id === 'string') {
           this.turnStartedAt.set(event.item_id, seq);
@@ -424,6 +439,7 @@ export class RealtimeBridge {
 
       case 'input_audio_buffer.committed':
         this.pendingTranscripts++;
+        if (!this.greeting) this.armGuardian();
         if (this.greeting) this.heardDuringGreeting = true;
         if (
           typeof event.item_id === 'string' &&
@@ -474,6 +490,8 @@ export class RealtimeBridge {
         return;
 
       case 'response.function_call_arguments.done':
+        // Está trabajando (tools): el guardián vuelve a contar desde aquí.
+        if (this.guardianTimer) this.armGuardian();
         this.toolRuns.push(
           this.runTool(
             event.name as string,
@@ -902,6 +920,68 @@ export class RealtimeBridge {
         },
       },
     });
+  }
+
+  /** El cliente terminó de hablar: si la IA no suena en GUARDIAN_SILENCE_MS, actúa el guardián. */
+  private armGuardian() {
+    clearTimeout(this.guardianTimer);
+    this.guardianTimer = setTimeout(
+      () => void this.guardianFire(),
+      GUARDIAN_SILENCE_MS,
+    );
+  }
+
+  private async guardianFire() {
+    this.guardianTimer = undefined;
+    if (
+      this.ended ||
+      this.greeting ||
+      this.closing ||
+      this.farewell ||
+      this.transferring ||
+      this.after
+    ) {
+      return;
+    }
+    this.guardianStrikes += 1;
+    if (this.guardianStrikes === 1) {
+      this.deps.log(
+        `[${this.id}] guardián: la IA no contestó, se le pide contestar`,
+      );
+      if (this.responding) this.sendOpenAi({ type: 'response.cancel' });
+      this.addSystemNote(
+        "The caller finished talking and is waiting for you. Answer now in one short sentence; if you didn't understand, ask them to repeat.",
+      );
+      this.sendOpenAi({ type: 'response.create' });
+      this.armGuardian();
+      return;
+    }
+    // Segunda vez sin contestar: la IA no puede seguir esta llamada.
+    const target = await this.deps.transferTarget().catch(() => null);
+    if (!target || this.ended) {
+      this.deps.error(
+        `[${this.id}] guardián: la IA sigue sin contestar y no hay gerente disponible`,
+      );
+      this.sendOpenAi({ type: 'response.create' });
+      if (this.guardianStrikes < 3) this.armGuardian();
+      return;
+    }
+    this.deps.error(
+      `[${this.id}] guardián: la IA sigue sin contestar, se transfiere al gerente`,
+    );
+    this.transferring = true;
+    if (this.responding) this.sendOpenAi({ type: 'response.cancel' });
+    try {
+      await this.deps.commands.transfer(this.id, {
+        to: target,
+        from: this.call.to,
+        timeoutSecs: 30,
+        targetLegClientState: encodeClientState({ transferOf: this.id }),
+      });
+    } catch (error) {
+      this.transferring = false;
+      this.deps.error(`[${this.id}] guardián: ${(error as Error).message}`);
+    }
   }
 
   /** Barge-in: recorta en OpenAI el último mensaje de la IA a lo que alcanzó a sonar (si todavía sonaba). */

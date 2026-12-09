@@ -50,7 +50,7 @@ const FORCED_HANGUP_MS = 330_000;
 /** Duración máxima de una llamada (por si queda abierta sola). */
 const MAX_CALL_MS = 15 * 60_000;
 /** Lo que se espera a que llegue la transcripción del "sí" antes de confirmar. */
-const TRANSCRIPT_WAIT_MS = 2_500;
+const TRANSCRIPT_WAIT_MS = 1_000;
 
 /** La IA se está despidiendo ("Have a great day!", "Bye!", "call us back when you're ready"). */
 export function isGoodbye(said: string): boolean {
@@ -242,12 +242,12 @@ export class RealtimeBridge {
             format: { type: 'audio/pcmu' },
             // semantic_vad: decide el fin de turno por lo que se dijo, no solo por silencio
             // (corta menos a quien hace pausas a media frase).
-            // 'medium': deja terminar la idea antes de contestar y no se interrumpe por ruidos.
+            // 'high': contesta en cuanto el cliente termina (la espera la pone el propio modelo, no nosotros).
             // Durante el saludo no contesta ni se interrumpe sola (un "hello?" al contestar lo cortaba);
             // al terminar de sonar el saludo se activa (endGreeting).
             turn_detection: {
               type: 'semantic_vad',
-              eagerness: 'medium',
+              eagerness: 'high',
               create_response: false,
               interrupt_response: false,
             },
@@ -774,7 +774,7 @@ export class RealtimeBridge {
           input: {
             turn_detection: {
               type: 'semantic_vad',
-              eagerness: 'medium',
+              eagerness: 'high',
               create_response: on,
               interrupt_response: on,
             },

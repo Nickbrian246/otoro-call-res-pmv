@@ -21,3 +21,16 @@ describe('spokenRestaurantName', () => {
     expect(spokenRestaurantName('', 'Hoover')).toBe('Hoover');
   });
 });
+
+import { greetingName } from './restaurant-name';
+describe('greetingName', () => {
+  it('marca, sucursal', () => {
+    expect(greetingName('Otoro Hibachi', 'Hoover')).toBe(
+      'Otoro Hibachi, Hoover',
+    );
+    expect(greetingName('Otoro Hibachi', 'Otoro Hibachi Hoover')).toBe(
+      'Otoro Hibachi, Hoover',
+    );
+    expect(greetingName('Otoro Hibachi', '')).toBe('Otoro Hibachi');
+  });
+});

@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
 import { formatMenuForPrompt, MenuService } from '../menu/menu.service';
-import { spokenRestaurantName } from './restaurant-name';
+import { spokenRestaurantName, greetingName } from './restaurant-name';
 import { OrderDraft } from '../orders/order-draft';
 import { CustomersService } from '../customers/customers.service';
 import { OrdersService } from '../orders/orders.service';
@@ -45,7 +45,7 @@ export class AiService {
   }
 
   greeting(location: Pick<Location, 'name'>): string {
-    return `${spokenRestaurantName(this.brand, location.name)}. What can I get you?`;
+    return `${greetingName(this.brand, location.name)}. What can I get you?`;
   }
 
   /** Nombres del menú para que el reconocimiento de voz los entienda mejor ("Sesame Chicken"). */

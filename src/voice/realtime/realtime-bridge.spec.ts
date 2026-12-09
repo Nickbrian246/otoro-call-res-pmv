@@ -289,7 +289,9 @@ describe('RealtimeBridge: llamadas sin pedido por etapas', () => {
       (e) =>
         e.type === 'response.create' &&
         (e.response as { tool_choice?: string } | undefined)?.tool_choice ===
-          'none',
+          'none' &&
+        // El saludo también va sin tools, pero sin contexto (input vacío): no es una despedida.
+        !(e.response as { input?: unknown } | undefined)?.input,
     ).length;
 
   it('3:30: si el cliente contesta de verdad, se calla y sigue la plática', async () => {

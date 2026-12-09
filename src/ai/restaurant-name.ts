@@ -10,3 +10,12 @@ export function spokenRestaurantName(brand: string, branch: string): string {
   if (name.toLowerCase().startsWith(b.toLowerCase())) return name;
   return `${b} ${name}`;
 }
+
+/** Saludo: "<marca>, <sucursal>" con una pausa (p. ej. "Otoro Hibachi, Hoover"). La sucursal sale de Staff Manager. */
+export function greetingName(brand: string, branch: string): string {
+  const full = spokenRestaurantName(brand, branch);
+  const b = brand.trim();
+  if (!b || full === b || !full.toLowerCase().startsWith(`${b.toLowerCase()} `))
+    return full;
+  return `${b}, ${full.slice(b.length).trim()}`;
+}

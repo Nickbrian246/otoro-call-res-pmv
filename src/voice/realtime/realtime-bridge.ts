@@ -315,10 +315,14 @@ export class RealtimeBridge {
       void this.deps.commands.hangup(this.id).catch(() => undefined);
     }, MAX_CALL_MS).unref();
     // El saludo, tal cual.
+    // Sin contexto (input vacío) y sin tools: solo dice el saludo tal cual. Con el contexto a veces
+    // agregaba algo antes ("Hi there, let me jump right in…").
     this.sendOpenAi({
       type: 'response.create',
       response: {
-        instructions: `Say exactly this greeting and nothing else: "${this.deps.greeting}"`,
+        instructions: `You are answering the phone. Say exactly these words, with nothing before or after them, then stop: "${this.deps.greeting}"`,
+        input: [],
+        tool_choice: 'none',
       },
     });
   }

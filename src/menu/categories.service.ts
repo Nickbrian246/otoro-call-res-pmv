@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
@@ -137,16 +136,19 @@ export class CategoriesService {
     return { deleted: true };
   }
 
-  /** Para validar el categoryName de un platillo. */
-  async requireSlug(locationId: number, slug: unknown): Promise<string> {
+  /**
+   * La categoría de un platillo: el slug de una que ya existe, o su nombre ("Desserts", sin importar mayúsculas).
+   * Si no existe ninguna con ese nombre, se crea al final (así el gerente no tiene que darla de alta antes).
+   */
+  async requireSlug(locationId: number, value: unknown): Promise<string> {
     const all = await this.forLocation(locationId);
-    const found = all.find((c) => c.slug === slug);
-    if (!found) {
-      throw new BadRequestException(
-        `categoryName debe ser una categoría de la sucursal: ${all.map((c) => c.slug).join(', ')}.`,
-      );
-    }
-    return found.slug;
+    const bySlug = all.find((c) => c.slug === value);
+    if (bySlug) return bySlug.slug;
+    const name = parseCategoryName(value);
+    const fold = (t: string) => t.toLocaleLowerCase().replace(/\s+/g, ' ');
+    const byName = all.find((c) => fold(c.name) === fold(name));
+    if (byName) return byName.slug;
+    return (await this.create({ locationId, name })).slug;
   }
 
   private async get(id: number): Promise<MenuCategory> {

@@ -48,7 +48,7 @@ type FarewellKind = (typeof NO_ORDER_STAGES)[number]['kind'];
 /** Respaldo de la etapa de 5 minutos: si por lo que sea no colgó, se cuelga aquí. */
 const FORCED_HANGUP_MS = 330_000;
 /** Duración máxima de una llamada (por si queda abierta sola). */
-const MAX_CALL_MS = 15 * 60_000;
+const MAX_CALL_MS = 8 * 60_000;
 /** Lo que se espera a que llegue la transcripción del "sí" antes de confirmar. */
 const TRANSCRIPT_WAIT_MS = 1_000;
 

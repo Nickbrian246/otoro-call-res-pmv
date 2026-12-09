@@ -151,6 +151,10 @@ export class CallSessionsService implements OnApplicationShutdown {
             voice: voice.ttsVoice,
             language: voice.ttsLanguage,
           });
+          // Respaldo: si no llega call.speak.ended, se cuelga cuando el mensaje ya debió terminar
+          // (unas 2.5 palabras por segundo, más 3 s de margen).
+          const ms = (closed.split(/\s+/).length / 2.5 + 3) * 1000;
+          setTimeout(() => void this.hangupClosed(id, 'tiempo'), ms).unref?.();
           return;
         }
         this.sessions.get(id)?.onAnswered();
@@ -166,8 +170,8 @@ export class CallSessionsService implements OnApplicationShutdown {
       }
 
       case 'call.speak.ended':
-        if (this.closedCalls.delete(id)) {
-          await this.telnyx.hangup(id).catch(() => undefined);
+        if (this.closedCalls.has(id)) {
+          await this.hangupClosed(id, 'fin del mensaje');
           return;
         }
         this.sessions.get(id)?.onSpeakEnded();
@@ -195,6 +199,17 @@ export class CallSessionsService implements OnApplicationShutdown {
       default:
         return;
     }
+  }
+
+  /** Cuelga una llamada fuera de horario (una sola vez). */
+  private async hangupClosed(id: string, why: string): Promise<void> {
+    if (!this.closedCalls.delete(id)) return;
+    this.logger.log(`[${id}] fuera de horario: se cuelga (${why})`);
+    await this.telnyx
+      .hangup(id)
+      .catch((e: Error) =>
+        this.logger.error(`[${id}] no se pudo colgar: ${e.message}`),
+      );
   }
 
   onApplicationShutdown() {

@@ -109,7 +109,6 @@ describe('Conversation', () => {
       { tools: [['get_order', {}]] },
       { say: 'Two California Rolls, twelve dollars. Is that right?' },
       { tools: [['confirm_order', { customer_name: 'Nick' }]] },
-      { say: 'Thanks Nick, bye!', tools: [['end_call', {}]] },
     ]);
 
     expect((await say('two california rolls')).endCall).toBe(false);
@@ -118,7 +117,12 @@ describe('Conversation', () => {
     expect(submit).not.toHaveBeenCalled();
 
     const last = await say('yes');
-    expect(last).toMatchObject({ heard: 'Thanks Nick, bye!', endCall: true });
+    // La despedida la dice el servidor justo después de confirmar, sin otra vuelta al modelo.
+    expect(last).toMatchObject({
+      heard:
+        'Thank you, Nick! It will be ready in about 20 to 25 minutes. Have a great day!',
+      endCall: true,
+    });
     expect(submit).toHaveBeenCalledWith(
       expect.objectContaining({
         customerName: 'Nick',
@@ -673,5 +677,78 @@ describe('kitchenNotesProblem', () => {
     ]) {
       expect(kitchenNotesProblem(n)).not.toBeNull();
     }
+  });
+});
+
+describe('Precios solo después de que el servidor los calcula', () => {
+  it('un total dicho junto con un cambio no se dice: el modelo contesta otra vez con el total real', async () => {
+    const { say } = setup([
+      {
+        say: 'Got it. That makes it six dollars, anything else?',
+        tools: [['set_order_item', { item_id: 1, quantity: 2, notes: '' }]],
+      },
+      { say: 'Your total is twelve dollars before tax, anything else?' },
+    ]);
+    const { heard } = await say(
+      'make it two california rolls, how much is it?',
+    );
+    expect(heard).toBe(
+      'Got it. Your total is twelve dollars before tax, anything else?',
+    );
+    expect(heard).not.toContain('six dollars');
+  });
+
+  it('sin cambio al pedido el total sí se dice (lectura con get_order)', async () => {
+    const { say } = setup([
+      { tools: [['set_order_item', { item_id: 1, quantity: 1, notes: '' }]] },
+      { say: 'Perfect, anything else?' },
+      {
+        say: "Okay, let's confirm your order: one California Roll. Your total is six dollars before tax. Does that sound right?",
+        tools: [['get_order', {}]],
+      },
+    ]);
+    await say('a california roll');
+    const { heard } = await say("that's all");
+    expect(heard).toContain('Your total is six dollars before tax.');
+  });
+
+  it('"Perfect, anything else?" al anotar sale igual de rápido (sin otra vuelta)', async () => {
+    const { say } = setup([
+      {
+        say: 'Perfect, anything else?',
+        tools: [['set_order_item', { item_id: 1, quantity: 1, notes: '' }]],
+      },
+    ]);
+    expect((await say('a california roll')).heard).toBe(
+      'Perfect, anything else?',
+    );
+  });
+});
+
+describe('Después de mandar el pedido', () => {
+  it('cualquier respuesta posterior termina la llamada y no se puede agregar nada', async () => {
+    const { say, conversation } = setup([
+      { tools: [['set_order_item', { item_id: 1, quantity: 1, notes: '' }]] },
+      { say: 'Perfect, anything else?' },
+      { tools: [['get_order', {}]] },
+      {
+        say: "Okay, let's confirm your order: one California Roll. Your total is six dollars before tax. Does that sound right?",
+      },
+      { say: 'Is this under Nick?' },
+      { tools: [['confirm_order', { customer_name: 'Nick' }]] },
+      // El cliente quiere pedir otra cosa: la tool falla y la IA lo dice.
+      { tools: [['set_order_item', { item_id: 2, quantity: 1, notes: '' }]] },
+      {
+        say: 'Your order is already in; please call again for a new one.',
+      },
+    ]);
+    await say('a california roll');
+    await say("that's all");
+    await say('yes');
+    expect((await say('yes, Nick')).endCall).toBe(true);
+    expect(conversation.isConfirmed).toBe(true);
+    const after = await say('can I order something else?');
+    expect(after.endCall).toBe(true);
+    expect(after.heard).toContain('call again');
   });
 });

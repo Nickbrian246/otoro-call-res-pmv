@@ -12,6 +12,7 @@ import {
 import { Logger } from '@nestjs/common';
 import type OpenAI from 'openai';
 import type {
+  ChatCompletionAssistantMessageParam,
   ChatCompletionMessageParam,
   ChatCompletionMessageToolCall,
 } from 'openai/resources/chat/completions';
@@ -164,6 +165,59 @@ export function isAffirmative(said: string): boolean {
   return word(
     "yes|yeah|yep|yup|ya|mm-?hmm|uh-?huh|correct|right|sure|ok|okay|perfect|great|absolutely|confirm|exactly|go ahead|sounds (good|great|right|perfect)|looks good|all good|that'?s (it|right|correct|all|good)|s[ií]|correcto|claro|perfecto|dale|est[aá] bien|as[ií] es|de acuerdo",
   ).test(t);
+}
+
+/** Una frase con un precio o un total ("fourteen dollars", "your total is…", "$12"). */
+export const MENTIONS_PRICE =
+  /\$|\b(dollars?|bucks|cents?|total|before tax)\b|d[oó]lares?|centavos|antes de impuestos|\btotal\b/i;
+
+/**
+ * Separa el texto que va llegando en frases. Las que mencionan un precio (y todo lo que sigue, para no
+ * cambiar el orden) se guardan hasta saber si en el mismo mensaje se cambió el pedido: un total dicho
+ * antes de anotar el cambio sería el viejo. Lo demás sale a la voz en cuanto se completa la frase.
+ */
+export class PriceGate {
+  private pending = '';
+  readonly held: string[] = [];
+  released = '';
+
+  constructor(private readonly emit: (text: string) => void) {}
+
+  push(delta: string): void {
+    this.pending += delta;
+    let m: RegExpExecArray | null;
+    while ((m = /[.!?]+\s+/.exec(this.pending))) {
+      const end = m.index + m[0].length;
+      this.handle(this.pending.slice(0, end));
+      this.pending = this.pending.slice(end);
+    }
+  }
+
+  /** Fin del mensaje: lo que quedó sin punto final también es una frase. */
+  end(): void {
+    if (this.pending) this.handle(this.pending);
+    this.pending = '';
+  }
+
+  /** El total que se iba a decir sigue siendo el bueno: sale a la voz. */
+  releaseHeld(): void {
+    for (const text of this.held.splice(0)) this.out(text);
+  }
+
+  /** Se cambió el pedido en el mismo mensaje: el precio guardado puede ser viejo y no se dice. */
+  dropHeld(): string {
+    return this.held.splice(0).join('');
+  }
+
+  private handle(text: string): void {
+    if (this.held.length || MENTIONS_PRICE.test(text)) this.held.push(text);
+    else this.out(text);
+  }
+
+  private out(text: string): void {
+    this.released += text;
+    this.emit(text);
+  }
 }
 
 /** Tools que solo anotan: si salen bien y el modelo ya habló, no se le pide otra respuesta. */
@@ -364,6 +418,7 @@ export class Conversation {
     this.trimHistory();
 
     let spoken = '';
+    const confirmedBefore = this.confirmed;
     let endCall = false;
     let transfer = false;
 
@@ -372,8 +427,8 @@ export class Conversation {
       round < MAX_TOOL_ROUNDS && !endCall && !transfer;
       round++
     ) {
-      let content = '';
       const toolCalls: ChatCompletionMessageToolCall[] = [];
+      const gate = new PriceGate(onToken);
 
       try {
         const stream = await this.openai.chat.completions.create(
@@ -410,12 +465,12 @@ export class Conversation {
           }
           const delta = chunk.choices[0]?.delta;
           if (delta?.content) {
-            content += delta.content;
-            onToken(delta.content);
+            gate.push(delta.content);
           }
           if (delta?.tool_calls?.length && !flushed) {
             flushed = true;
-            if (content) onFlush?.();
+            gate.end();
+            if (gate.released) onFlush?.();
           }
           for (const part of delta?.tool_calls ?? []) {
             const call = (toolCalls[part.index] ??= {
@@ -432,24 +487,29 @@ export class Conversation {
         }
       } catch (error) {
         // Interrumpido (el cliente habló encima) o error: conserva lo ya dicho en el historial.
-        if (content) this.history.push({ role: 'assistant', content });
+        // Solo lo que de verdad salió a la voz (un precio guardado nunca se dijo).
+        if (gate.released)
+          this.history.push({ role: 'assistant', content: gate.released });
         throw error;
       }
-
-      spoken += content;
+      gate.end();
 
       if (toolCalls.length === 0) {
+        gate.releaseHeld();
+        spoken += gate.released;
         this.noteReadBack(spoken);
-        this.history.push({ role: 'assistant', content });
-        return { spoken, endCall, transfer };
+        this.history.push({ role: 'assistant', content: gate.released });
+        return { spoken, endCall: endCall || this.confirmed, transfer };
       }
 
       // El mensaje con tool_calls y sus resultados se agregan juntos para no dejar el historial a medias.
-      this.history.push({
+      // Su texto se llena al final: lo que de verdad se dijo, ya decidido lo del precio.
+      const assistantMessage: ChatCompletionAssistantMessageParam = {
         role: 'assistant',
-        content: content || null,
+        content: null,
         tool_calls: toolCalls,
-      });
+      };
+      this.history.push(assistantMessage);
       let allQuick = toolCalls.length > 0;
       const versionBefore = this.orderKey();
       for (const call of toolCalls) {
@@ -460,7 +520,8 @@ export class Conversation {
           onLanguage,
         );
         if (
-          call.function.name === 'end_call' &&
+          (call.function.name === 'end_call' ||
+            call.function.name === 'confirm_order') &&
           (result as { ok?: boolean }).ok
         ) {
           endCall = true;
@@ -483,13 +544,39 @@ export class Conversation {
           allQuick = false;
         }
       }
+      // Un precio o total dicho junto con un cambio al pedido sería el de antes del cambio: no se dice.
+      // El modelo vuelve a contestar con el total que ya calculó el servidor.
+      if (gate.held.length) {
+        if (this.orderKey() !== versionBefore) {
+          const dropped = gate.dropHeld();
+          this.logger.log(
+            `[${this.call.callId}] precio sin confirmar, no se dijo: ${dropped.trim()}`,
+          );
+          allQuick = false;
+        } else {
+          gate.releaseHeld();
+        }
+      }
+      assistantMessage.content = gate.released || null;
+      spoken += gate.released;
+
       // Ya dijo su respuesta ("Perfect.") junto con anotar el platillo y todo salió bien: no hace
       // falta otra vuelta al modelo. Ahorra ~1 s por platillo.
-      if (allQuick && content.trim()) {
+      if (allQuick && gate.released.trim()) {
         // Un total dicho junto con un cambio puede ser el anterior: no cuenta como lectura.
         if (this.orderKey() === versionBefore) this.noteReadBack(spoken);
-        return { spoken, endCall, transfer };
+        return { spoken, endCall: endCall || this.confirmed, transfer };
       }
+    }
+
+    // Recién confirmado: la despedida la dice el servidor (con número de pedido) y se cuelga al terminar.
+    // No depende de que el modelo se acuerde de colgar.
+    if (endCall && !transfer && this.confirmed && !confirmedBefore) {
+      const closing = this.closingLine;
+      onToken((spoken.trim() ? ' ' : '') + closing);
+      spoken = spoken.trim() ? `${spoken.trim()} ${closing}` : closing;
+      this.history.push({ role: 'assistant', content: closing });
+      return { spoken, endCall: true, transfer: false };
     }
 
     if ((endCall || transfer) && !spoken.trim()) {
@@ -501,8 +588,13 @@ export class Conversation {
       onToken(spoken);
       this.history.push({ role: 'assistant', content: spoken });
     }
-    // Si se pidió transferir, eso gana: no se cuelga.
-    return { spoken, endCall: endCall && !transfer, transfer };
+    // Si se pidió transferir, eso gana: no se cuelga. Con el pedido ya mandado, después de contestar
+    // se cuelga (si el cliente sigue hablando, la llamada sigue y se le contesta otra vez).
+    return {
+      spoken,
+      endCall: (endCall || this.confirmed) && !transfer,
+      transfer,
+    };
   }
 
   // ---- Para el modo de voz en tiempo real (OpenAI Realtime): el modelo de voz lleva la plática,
@@ -896,7 +988,8 @@ export class Conversation {
     const box = (done: boolean) => (done ? '[x]' : '[ ]');
     let next: string;
     if (this.confirmed)
-      next = 'Say the closing line with the order number and hang up.';
+      next =
+        'The order was already sent to the kitchen and the system already said goodbye. Answer in one short sentence; if they want to add or order something else, kindly say this order is already in and they can call again for a new one. The call ends after your answer.';
     else if (!hasItems) next = 'Take the order.';
     else if (!readBack && missingDoneness(this.draft.snapshot().lines).length)
       next = `Keep taking items. When the caller is done, first ask once how the meat is cooked for: ${missingDoneness(this.draft.snapshot().lines).join(', ')}. Then read the order back.`;

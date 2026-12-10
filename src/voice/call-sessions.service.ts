@@ -11,6 +11,7 @@ import { TelnyxClient } from '../telnyx/telnyx.client';
 import { CallSession, TransferLegState } from './call-session';
 import { RealtimeGateway } from './realtime/realtime.gateway';
 import { ReportsService } from '../reports/reports.service';
+import { keytermsFor } from './keyterms-for';
 
 /** Webhook de Telnyx Call Control (solo los campos que usamos). */
 export interface TelnyxEvent {
@@ -158,7 +159,7 @@ export class CallSessionsService implements OnApplicationShutdown {
                 from: payload.from ?? '',
                 to: payload.to ?? '',
               },
-              this.sessionDeps(location),
+              this.sessionDeps(location, payload.from ?? ''),
             ),
           );
         }
@@ -242,7 +243,7 @@ export class CallSessionsService implements OnApplicationShutdown {
     this.sessions.clear();
   }
 
-  private sessionDeps(location: Location) {
+  private sessionDeps(location: Location, from = '') {
     return {
       commands: this.telnyx,
       startConversation: (call) => this.ai.startConversation(call, location),
@@ -255,9 +256,9 @@ export class CallSessionsService implements OnApplicationShutdown {
         engine: this.config.getOrThrow<string>('telnyx.sttEngine'),
         model: this.config.get<string>('telnyx.sttModel') ?? '',
         utteranceEndMs: this.config.get<number>('telnyx.sttUtteranceEndMs'),
-        // Desactivado: con keyterms Telnyx dejó de mandar transcripciones (llamadas sordas). Solo con
-        // TELNYX_STT_KEYTERMS=true, para probarlo aparte.
-        ...(process.env.TELNYX_STT_KEYTERMS === 'true'
+        // Una vez Telnyx dejó de mandar transcripciones con keyterms (llamadas sordas): por eso solo
+        // con TELNYX_STT_KEYTERMS=true (todos) o para los números de TELNYX_STT_KEYTERMS_CALLERS (prueba).
+        ...(keytermsFor(from)
           ? { keyterms: () => this.ai.menuKeyterms(location.id) }
           : {}),
       },

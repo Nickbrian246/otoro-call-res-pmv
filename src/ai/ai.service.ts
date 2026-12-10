@@ -10,6 +10,35 @@ import type { Location } from '../locations/location.entity';
 import { CallContext, Conversation } from './conversation';
 import { buildSystemPrompt } from './prompt';
 
+/** Palabras del menú que el teléfono suele confundir ("crab rangoon" → "crappling room"). */
+export const MENU_KEYTERMS = [
+  'Crab Rangoon',
+  'Gyoza',
+  'Edamame',
+  'Calamari',
+  'Shrimp Tempura',
+  'Soft Shell Crab',
+  'Fire Cracker Shrimp',
+  'Teriyaki',
+  'Sriracha',
+  'Sweet Chili',
+  'Hibachi',
+  'Bento',
+  'Filet Mignon',
+  'Mahi Mahi',
+  'Scallops',
+  'Sesame',
+  'yum yum',
+  'medium rare',
+  'medium well',
+  'well done',
+  'combo',
+  'dinner',
+  'noodles',
+  'fried rice',
+  'steamed rice',
+];
+
 @Injectable()
 export class AiService {
   private readonly logger = new Logger(AiService.name);
@@ -48,17 +77,21 @@ export class AiService {
     return `${greetingName(this.brand, location.name)}. What can I get you?`;
   }
 
-  /** Nombres del menú para que el reconocimiento de voz los entienda mejor ("Sesame Chicken"). */
+  /**
+   * Términos para el reconocimiento de voz (Deepgram keyterms): solo lo difícil de oír por teléfono.
+   * Pocos y relevantes (~40): con demasiados, el reconocimiento "oye" platillos que nadie dijo.
+   */
   async menuKeyterms(locationId: number): Promise<string[]> {
     const items = await this.menu.getActiveItems(locationId);
-    // Solo letras y espacios ("Steak & Shrimp" → "Steak Shrimp"): los símbolos pueden romper el STT.
-    const names = items.map((i) =>
-      i.displayName
+    const clean = (s: string) =>
+      s
         .replace(/[^\p{L}\s]/gu, ' ')
         .replace(/\s+/g, ' ')
-        .trim(),
-    );
-    return [...new Set(names)]
+        .trim();
+    const rolls = items
+      .filter((i) => i.categoryName === 'sushi')
+      .map((i) => clean(i.displayName));
+    return [...new Set([...MENU_KEYTERMS, ...rolls])]
       .filter((n) => n.length >= 3 && n.length <= 40)
       .slice(0, 50);
   }

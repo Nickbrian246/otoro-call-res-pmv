@@ -33,6 +33,8 @@ export interface AppConfig {
   restaurantBrand: string;
   /** "classic" (Deepgram + modelo de texto + speak) o "realtime" (OpenAI Realtime por WebSocket). VOICE_ENGINE. */
   voiceEngine: 'classic' | 'realtime';
+  /** Números de prueba que usan el modo por partes aunque VOICE_ENGINE sea realtime. CLASSIC_TEST_CALLERS. */
+  classicTestCallers: string[];
   realtime: {
     /** URL pública wss del stream de audio (CloudFront → nginx → 3200). REALTIME_STREAM_URL. */
     streamUrl: string;
@@ -110,6 +112,15 @@ export default (): AppConfig => {
     restaurantName: env.RESTAURANT_NAME || 'Otoro Hibachi Leeds',
     restaurantBrand: env.RESTAURANT_BRAND ?? 'Otoro Hibachi',
     voiceEngine: env.VOICE_ENGINE === 'realtime' ? 'realtime' : 'classic',
+    /**
+     * Números (de quien llama, formato +1…) que usan el modo por partes (Deepgram + modelo de texto + voz)
+     * aunque VOICE_ENGINE sea realtime: para comparar los dos con llamadas de prueba sin tocar a los clientes.
+     * CLASSIC_TEST_CALLERS, separados por comas.
+     */
+    classicTestCallers: (env.CLASSIC_TEST_CALLERS ?? '')
+      .split(',')
+      .map((n) => n.replace(/[^\d+]/g, ''))
+      .filter(Boolean),
     realtime: {
       streamUrl:
         env.REALTIME_STREAM_URL ||

@@ -125,7 +125,15 @@ export class CallSessionsService implements OnApplicationShutdown {
             );
             return;
           }
-          if (this.realtime.enabled) {
+          const classicTest = (
+            this.config.get<string[]>('classicTestCallers') ?? []
+          ).includes((payload.from ?? '').replace(/[^\d+]/g, ''));
+          if (classicTest) {
+            this.logger.log(
+              `[${id}] número de prueba: modo por partes (Deepgram + modelo de texto + voz)`,
+            );
+          }
+          if (this.realtime.enabled && !classicTest) {
             // Voz en tiempo real: el audio va por WebSocket a OpenAI Realtime (ver realtime/).
             const streamUrl = this.realtime.register(
               {

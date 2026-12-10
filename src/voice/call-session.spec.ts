@@ -461,3 +461,81 @@ describe('CallSession: despedida', () => {
     }
   });
 });
+
+describe('CallSession: relleno mientras el modelo piensa', () => {
+  function session(delayMs: number, spoken: string[]) {
+    return new CallSession(
+      { callControlId: 'v3:f', from: '+1', to: '+2' },
+      {
+        commands: {
+          answer: () => Promise.resolve(),
+          speak: (_id: string, text: string) => (
+            spoken.push(text),
+            Promise.resolve()
+          ),
+          startTranscription: () => Promise.resolve(),
+          stopTranscription: () => Promise.resolve(),
+          transfer: () => Promise.resolve(),
+          hangup: () => Promise.resolve(),
+        },
+        startConversation: () =>
+          Promise.resolve({
+            language: 'en' as const,
+            reply: async (_t: string, h: ReplyHandlers) => {
+              await new Promise((r) => setTimeout(r, delayMs));
+              h.onToken('Perfect, anything else?');
+              return {
+                spoken: 'Perfect, anything else?',
+                endCall: false,
+                transfer: false,
+              };
+            },
+          }),
+        greeting: 'Hi',
+        voice: {
+          en: { sttLanguage: 'en', ttsLanguage: 'en-US', ttsVoice: 'v' },
+          es: { sttLanguage: 'es', ttsLanguage: 'es-US', ttsVoice: 'v' },
+        },
+        stt: { engine: 'Deepgram', model: 'nova-3' },
+        transferTarget: () => Promise.resolve(null),
+        log: () => undefined,
+        error: () => undefined,
+      },
+    );
+  }
+
+  it('si tarda, dice una frase corta antes de la respuesta', async () => {
+    jest.useFakeTimers();
+    try {
+      const spoken: string[] = [];
+      const s = session(3_000, spoken);
+      s.onAnswered();
+      await jest.runOnlyPendingTimersAsync();
+      s.onSpeakEnded();
+      s.onTranscript('a chicken dinner', true);
+      await jest.advanceTimersByTimeAsync(4_000);
+      expect(spoken.slice(1)).toEqual([
+        'One moment, please.',
+        'Perfect, anything else?',
+      ]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('si contesta rápido, no hay relleno', async () => {
+    jest.useFakeTimers();
+    try {
+      const spoken: string[] = [];
+      const s = session(500, spoken);
+      s.onAnswered();
+      await jest.runOnlyPendingTimersAsync();
+      s.onSpeakEnded();
+      s.onTranscript('a chicken dinner', true);
+      await jest.advanceTimersByTimeAsync(4_000);
+      expect(spoken.slice(1)).toEqual(['Perfect, anything else?']);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});

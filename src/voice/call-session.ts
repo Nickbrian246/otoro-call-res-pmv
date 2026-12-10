@@ -9,6 +9,20 @@ import type { CallCommands } from '../telnyx/call-commands';
 import { encodeClientState } from '../telnyx/client-state';
 import { SentenceChunker } from './sentence-chunker';
 
+/**
+ * Si el modelo tarda en contestar, una frase corta y tranquila para que el cliente no se quede en silencio.
+ * Una sola por turno, y se van turnando para no repetir la misma.
+ */
+export const FILLER_AFTER_MS = 1500;
+const FILLERS: Record<CallLanguage, string[]> = {
+  en: ['One moment, please.', 'Sure, just a second.', 'Okay, one moment.'],
+  es: [
+    'Un momento, por favor.',
+    'Claro, permítame un segundo.',
+    'Muy bien, un momento.',
+  ],
+};
+
 const APOLOGY: Record<CallLanguage, string> = {
   en: 'Sorry, I had a technical problem. Could you say that again, please?',
   es: 'Disculpe, tuve un problema técnico. ¿Me puede repetir lo que dijo, por favor?',
@@ -163,6 +177,8 @@ export class CallSession {
   /** Lo que el cliente lleva dicho y aún no se contesta (ver replyDelayMs). */
   private heard: string[] = [];
   private replyTimer?: NodeJS.Timeout;
+  private fillerTimer?: NodeJS.Timeout;
+  private fillerCount = 0;
 
   constructor(
     readonly call: CallInfo,
@@ -334,6 +350,7 @@ export class CallSession {
     clearTimeout(this.silenceTimer);
     clearTimeout(this.replyTimer);
     clearTimeout(this.afterTimer);
+    clearTimeout(this.fillerTimer);
     this.current?.abort();
   }
 
@@ -353,6 +370,18 @@ export class CallSession {
     const controller = (this.current = new AbortController());
     this.replyStartedAt = Date.now();
     this.firstAudioAt = 0;
+    // Si la respuesta tarda, una frase de relleno tranquila (no en pausas/silencios del sistema).
+    clearTimeout(this.fillerTimer);
+    if (!/^\[(?:pause|silence)\]$/.test(text.trim())) {
+      this.fillerTimer = setTimeout(() => {
+        if (this.ended || controller.signal.aborted || this.firstAudioAt)
+          return;
+        const options = FILLERS[this.language];
+        const filler = options[this.fillerCount++ % options.length];
+        this.deps.log(`[${this.id}] relleno: ${filler}`);
+        void this.speakFiller(filler).catch(() => undefined);
+      }, FILLER_AFTER_MS);
+    }
     const sentences: string[] = [];
     const chunker = new SentenceChunker((sentence) => sentences.push(sentence));
     let sent = Promise.resolve();
@@ -397,12 +426,31 @@ export class CallSession {
       this.deps.error(`[${this.id}] ${(error as Error).message}`);
       await this.speak(APOLOGY[this.language]).catch(() => undefined);
     } finally {
+      clearTimeout(this.fillerTimer);
       if (this.current === controller) this.current = undefined;
+    }
+  }
+
+  /** Frase de relleno: suena como cualquier otra, pero no cuenta para la latencia ni para el historial. */
+  private async speakFiller(text: string): Promise<void> {
+    if (this.ended) return;
+    const voice = this.deps.voice[this.language];
+    this.pendingSpeech += 1;
+    this.speaking = [...this.speaking, text];
+    try {
+      await this.deps.commands.speak(this.id, text, {
+        voice: voice.ttsVoice,
+        language: voice.ttsLanguage,
+      });
+    } catch (error) {
+      this.pendingSpeech = Math.max(0, this.pendingSpeech - 1);
+      throw error;
     }
   }
 
   private async speak(text: string): Promise<void> {
     if (this.ended) return;
+    clearTimeout(this.fillerTimer);
     if (!this.firstAudioAt && this.replyStartedAt) {
       this.firstAudioAt = Date.now();
       const heard = this.lastHeardAt

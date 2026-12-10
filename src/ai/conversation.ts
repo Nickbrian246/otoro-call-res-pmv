@@ -1002,7 +1002,7 @@ export class Conversation {
     else if (!approved)
       next = this.awaitingYes
         ? 'Wait for the caller\'s answer to "Does that sound right?". Do not read the order again unless something changes or the caller asks.'
-        : 'The caller heard the order but has not said yes. When they are done, read it back once more and ask "Does that sound right?".';
+        : 'The caller heard the order but has not said yes. If they said no, ask what to change. Otherwise do not read it again (unless they ask to hear it): just ask "Sorry, does everything sound right?".';
     else if (!named)
       next = this.call.caller?.name
         ? `Do not read the order again. Ask "Is this under ${this.call.caller.name}?"`

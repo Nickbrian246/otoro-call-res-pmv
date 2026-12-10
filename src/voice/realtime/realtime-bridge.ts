@@ -462,6 +462,8 @@ export class RealtimeBridge {
         if (said) {
           this.deps.log(`[${this.id}] cliente: ${said}`);
           this.deps.conversation.noteCallerTurn(said, beforeReadBack);
+          const usual = this.deps.conversation.usualOrderNoteFor?.(said);
+          if (usual) this.addSystemNote(usual);
           // El modelo ve el estado (y la lista para cerrar) actualizado también tras turnos sin tools,
           // p. ej. después del "sí" a la lectura del pedido.
           this.pushStateIfChanged();
@@ -994,7 +996,8 @@ export class RealtimeBridge {
         type: 'conversation.item.truncate',
         item_id: this.spokenItemId,
         content_index: 0,
-        audio_end_ms: Math.floor(playedMs),
+        // OpenAI rechaza un corte más largo que su audio: se deja margen.
+        audio_end_ms: Math.floor(Math.min(playedMs, totalMs * 0.9)),
       });
     }
     this.spokenItemId = '';

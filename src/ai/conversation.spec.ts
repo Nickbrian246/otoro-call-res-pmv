@@ -467,7 +467,7 @@ describe('Conversation: el sí cuenta solo como respuesta a la lectura', () => {
     );
   });
 
-  it('un "no, wait" no cuenta; un "Jes." sí, y luego no se deshace', async () => {
+  it('un "no, wait" no cuenta; tras el no hay que volver a preguntar; un "Jes." sí, y luego no se deshace', async () => {
     const { conversation } = setup([]);
     conversation.noteCallerTurn('one california roll');
     await add(conversation);
@@ -476,6 +476,11 @@ describe('Conversation: el sí cuenta solo como respuesta a la lectura', () => {
     );
     conversation.noteCallerTurn('no, wait');
     expect(conversation.callState).toMatch(/\[ \] Caller said yes/);
+    // Después de un "no", lo siguiente no confirma (p. ej. "okay" al pedirle el nombre)…
+    conversation.noteCallerTurn('Okay.');
+    expect(conversation.callState).toMatch(/\[ \] Caller said yes/);
+    // …hasta que la IA vuelve a preguntar.
+    conversation.noteReadBack('Does that sound right?');
     conversation.noteCallerTurn('Jes.');
     expect(conversation.callState).toMatch(/\[x\] Caller said yes/);
     // Ya dijo que sí: contestar el nombre con "No, it's Mike" no lo deshace.

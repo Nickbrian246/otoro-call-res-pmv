@@ -1,6 +1,11 @@
 import type { PhoneOrderLine } from '../orders/phone-order.entity';
 import { nextList, WHITELIST_AFTER_PICKUPS } from './list-rules';
-import { callerContext, usualOrder } from './usual-order';
+import {
+  asksForUsual,
+  callerContext,
+  usualOrder,
+  usualOrderContext,
+} from './usual-order';
 
 const line = (
   itemId: number,
@@ -94,7 +99,23 @@ describe('callerContext', () => {
       },
     });
     expect(note).toMatch(/"Nick"/);
-    expect(note).toMatch(/2 x Rainbow Roll \[id 7\]/);
+    // Lo de siempre ya no va en el contexto fijo: el modelo lo mezclaba con el pedido nuevo.
+    expect(note).not.toMatch(/Rainbow Roll/);
+  });
+
+  it('lo de siempre solo cuando lo pide', () => {
+    const profile = {
+      name: 'Nick',
+      list: 'whitelist' as const,
+      usual: {
+        times: 3,
+        lines: [{ itemId: 7, name: 'Rainbow Roll', quantity: 2, notes: '' }],
+      },
+    };
+    expect(asksForUsual("I'll get the usual")).toBe(true);
+    expect(asksForUsual('quiero lo de siempre')).toBe(true);
+    expect(asksForUsual('steak and chicken combo')).toBe(false);
+    expect(usualOrderContext(profile)).toMatch(/2 x Rainbow Roll \[id 7\]/);
   });
 
   it('nunca ha llamado: sin contexto', () => {

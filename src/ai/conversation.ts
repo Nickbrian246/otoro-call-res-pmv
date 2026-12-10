@@ -17,7 +17,12 @@ import type {
 } from 'openai/resources/chat/completions';
 import { OrderDraft } from '../orders/order-draft';
 import type { OrderSink } from '../orders/orders.service';
-import { callerContext, type CallerProfile } from '../customers/usual-order';
+import {
+  asksForUsual,
+  callerContext,
+  usualOrderContext,
+  type CallerProfile,
+} from '../customers/usual-order';
 import { ORDER_TOOLS } from './prompt';
 
 /** Límites duros por llamada: acotan costo y evitan conversaciones interminables. */
@@ -129,7 +134,7 @@ export function isNegative(said: string): boolean {
 export function isQuestion(said: string): boolean {
   const t = said.trim().toLowerCase();
   const hesitation =
-    /^(hmm+|umm*|uh+)[.,!\s]*$|let me (ask|check|think|see)|ask my|not sure|i don'?t know|\bmaybe\b|d[eé]jame (ver|pensar|preguntar)|no (lo )?s[eé][.!?]*$|no estoy segur/u.exec(
+    /^(hmm+|umm*|uh+|m+)[.,!\s]*$|let me (ask|check|think|see)|ask my|not sure|i don'?t know|\bmaybe\b|d[eé]jame (ver|pensar|preguntar)|no (lo )?s[eé][.!?]*$|no estoy segur/u.exec(
       t,
     );
   // "Let me see... yes, that's right": si DESPUÉS de dudar dice que sí, no es duda.
@@ -322,6 +327,8 @@ export class Conversation {
     if (!/^\[(?:pause|silence)\]$/.test(userText.trim())) {
       this.userTurns++;
       this.noteAnswer(userText);
+      const usual = this.usualOrderNoteFor(userText);
+      if (usual) this.history.push({ role: 'system', content: usual });
     }
     const openOrder = !this.confirmed && !this.draft.isEmpty;
     if (
@@ -513,6 +520,19 @@ export class Conversation {
     return this.stateNote();
   }
 
+  private usualSent = false;
+
+  /**
+   * Si el cliente pidió "lo de siempre", la nota con lo que suele pedir (una sola vez por llamada).
+   * Antes iba siempre en el contexto y el modelo la mezclaba con lo que pedía en la llamada.
+   */
+  usualOrderNoteFor(said: string): string | null {
+    if (this.usualSent || !asksForUsual(said)) return null;
+    const note = usualOrderContext(this.call.caller ?? null);
+    if (note) this.usualSent = true;
+    return note;
+  }
+
   /** El cliente terminó de hablar (un turno). Para exigir que conteste después de leer el pedido. */
   noteCallerTurn(said = '', beforeReadBack = false): void {
     this.userTurns++;
@@ -571,7 +591,16 @@ export class Conversation {
     // Una vez que dijo que sí, se queda así hasta que el pedido cambie (contestar el nombre con "No, it's
     // Mike" no lo deshace).
     // Ruido de la línea transcrito como otro idioma ("谢谢", "Далее"): no es una respuesta.
-    if (this.reviewed && !this.affirmed && said.trim() && !isNoise(said)) {
+    // Después de un "no", lo siguiente (p. ej. "okay" al pedirle el nombre) no es un sí: hace falta
+    // volver a leer el pedido o preguntar "Does that sound right?" otra vez.
+    const waitingAfterNo = this.lastAnswer === 'negative' && !this.awaitingYes;
+    if (
+      this.reviewed &&
+      !this.affirmed &&
+      !waitingAfterNo &&
+      said.trim() &&
+      !isNoise(said)
+    ) {
       this.lastAnswer = isNegative(said)
         ? 'negative'
         : isQuestion(said)

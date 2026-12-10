@@ -251,8 +251,27 @@ export class CallSession {
     else fire();
   }
 
+  /** Cuándo se mandó cada speak que todavía no termina de sonar (para medir la demora de Telnyx). */
+  private speakSentAt: number[] = [];
+  private speakStartedAt = 0;
+
+  /** call.speak.started: cuánto tardó Telnyx en empezar a sonar la frase desde que se mandó. */
+  onSpeakStarted(): void {
+    this.speakStartedAt = Date.now();
+    const sent = this.speakSentAt[0];
+    if (sent)
+      this.deps.log(
+        `[${this.id}] voz: empezó a sonar ${this.speakStartedAt - sent} ms después de mandarla`,
+      );
+  }
+
   /** call.speak.ended */
   onSpeakEnded(): void {
+    const sent = this.speakSentAt.shift();
+    if (sent && this.speakStartedAt >= sent)
+      this.deps.log(
+        `[${this.id}] voz: sonó ${Date.now() - this.speakStartedAt} ms`,
+      );
     this.pendingSpeech = Math.max(0, this.pendingSpeech - 1);
     const done = this.speaking.shift();
     if (done) this.spokenHeard.push(done);
@@ -418,6 +437,7 @@ export class CallSession {
     // Con stop=all Telnyx descarta la cola: solo queda pendiente este speak.
     this.pendingSpeech = stop ? 1 : this.pendingSpeech + 1;
     this.speaking = stop ? [text] : [...this.speaking, text];
+    this.speakSentAt = stop ? [Date.now()] : [...this.speakSentAt, Date.now()];
     try {
       await this.deps.commands.speak(this.id, text, {
         voice: voice.ttsVoice,
@@ -425,6 +445,7 @@ export class CallSession {
         stop,
       });
     } catch (error) {
+      this.speakSentAt.pop();
       this.pendingSpeech = Math.max(0, this.pendingSpeech - 1);
       throw error;
     }

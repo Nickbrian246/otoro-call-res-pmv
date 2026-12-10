@@ -195,6 +195,10 @@ export class CallSessionsService implements OnApplicationShutdown {
         return;
       }
 
+      case 'call.speak.started':
+        this.sessions.get(id)?.onSpeakStarted();
+        return;
+
       case 'call.speak.ended':
         if (this.closedCalls.has(id)) {
           await this.hangupClosed(id, 'fin del mensaje');

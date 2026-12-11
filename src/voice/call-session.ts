@@ -29,6 +29,9 @@ const NO_ANSWER_FAREWELL: Record<CallLanguage, string> = {
 };
 
 /** Lo que la sesión necesita de la conversación con la IA (ver ai/conversation.ts). */
+/** Lo más que se espera, desde la primera frase sin contestar, aunque sigan llegando parciales. */
+export const MAX_REPLY_WAIT_MS = 4_000;
+
 export interface ConversationLike {
   language: CallLanguage;
   /** true si el pedido ya tiene platillos. */
@@ -163,6 +166,8 @@ export class CallSession {
   /** Lo que el cliente lleva dicho y aún no se contesta (ver replyDelayMs). */
   private heard: string[] = [];
   private replyTimer?: NodeJS.Timeout;
+  /** Cuándo llegó la primera frase final que aún no se contesta (tope de espera, ver scheduleReply). */
+  private heardSince = 0;
 
   constructor(
     readonly call: CallInfo,
@@ -229,6 +234,7 @@ export class CallSession {
       this.interrupted = true;
     }
     this.current?.abort();
+    if (!this.heard.length) this.heardSince = Date.now();
     this.heard.push(said);
     this.lastHeardAt = Date.now();
     this.scheduleReply();
@@ -238,12 +244,15 @@ export class CallSession {
   private scheduleReply(): void {
     clearTimeout(this.replyTimer);
     const base = this.deps.replyDelayMs ?? 0;
-    // Ya no se dobla la espera en frases "a medias": sumaba ~1 s. Si el cliente sigue hablando,
-    // la respuesta se cancela antes de que salga audio (ver onTranscript).
-    const ms = base;
+    // Cada parcial reinicia la espera, pero con tope: ruido o eco que Telnyx transcribe como
+    // parciales sin fin dejaban al cliente 10 s sin respuesta. A los MAX_REPLY_WAIT_MS de la
+    // primera frase sin contestar, se contesta aunque sigan llegando parciales.
+    const left = this.heardSince ? this.heardSince + MAX_REPLY_WAIT_MS - Date.now() : base;
+    const ms = Math.max(0, Math.min(base, left));
     const fire = () => {
       const text = this.heard.join(' ').replace(/\s+/g, ' ').trim();
       this.heard = [];
+      this.heardSince = 0;
       if (text && !this.ended && !this.transferring)
         this.enqueue(() => this.respond(text));
     };

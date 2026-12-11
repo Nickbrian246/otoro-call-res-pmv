@@ -55,6 +55,7 @@ function setup(
   script: Turn[],
   transferAvailable = false,
   caller: CallContext['caller'] = null,
+  hours: CallContext['hours'] = null,
 ) {
   const { client, create } = scriptedOpenAI(script);
   const submit = jest.fn();
@@ -70,6 +71,7 @@ function setup(
       customerPhone: '+10000000000',
       transferAvailable,
       caller,
+      hours,
     },
     'Otoro Hibachi Leeds, what can I get you?',
   );
@@ -233,6 +235,65 @@ describe('reasoningParams', () => {
 
     const cancel = await say('cancel my whole order');
     expect(cancel.endCall).toBe(true);
+  });
+});
+
+describe('Conversation: fuera de horario', () => {
+  it('si ya no se aceptan pedidos, puede colgar aunque el pedido quede abierto', async () => {
+    const closedAllWeek = {
+      days: Array.from({ length: 7 }, () => null),
+      lastOrderMinutes: 10,
+      lastPickupMinutes: 10,
+    };
+    const { say, submit, toolResults } = setup(
+      [
+        { tools: [['set_order_item', { item_id: 1, quantity: 2, notes: '' }]] },
+        { say: 'Two California Rolls. Anything else?' },
+        { say: 'Can I get a name for the order?' },
+        { tools: [['get_order', {}]] },
+        { say: 'Two California Rolls, twelve dollars. Is that right?' },
+        { tools: [['confirm_order', { customer_name: 'Nick' }]] },
+        {
+          say: "Sorry, we're no longer taking orders today. Have a good night.",
+          tools: [['end_call', { cancel_order: false }]],
+        },
+      ],
+      false,
+      null,
+      closedAllWeek,
+    );
+    await say('two california rolls');
+    await say("that's it");
+    await say('Nick');
+    const last = await say('yes');
+    expect(submit).not.toHaveBeenCalled();
+    expect(toolResults().at(-1)?.error).toMatch(/call end_call/);
+    expect(last.endCall).toBe(true);
+  });
+});
+
+describe('Conversation: cierre a media llamada', () => {
+  it('si ya pasó la hora del último pedido, end_call no se bloquea', async () => {
+    const closedAllWeek = {
+      days: Array.from({ length: 7 }, () => null),
+      lastOrderMinutes: 10,
+      lastPickupMinutes: 10,
+    };
+    const { say } = setup(
+      [
+        { tools: [['set_order_item', { item_id: 1, quantity: 1, notes: '' }]] },
+        { say: 'Certainly.' },
+        {
+          say: "Sorry, we're no longer taking orders today. Good night.",
+          tools: [['end_call', { cancel_order: false }]],
+        },
+      ],
+      false,
+      null,
+      closedAllWeek,
+    );
+    await say('one california roll');
+    expect((await say('ok')).endCall).toBe(true);
   });
 });
 

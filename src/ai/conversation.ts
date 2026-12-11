@@ -331,6 +331,8 @@ export class Conversation {
   private awaitingYes = false;
   /** Qué fue la última respuesta tras la lectura (para el mensaje cuando no se puede confirmar). */
   private lastAnswer: 'yes' | 'negative' | 'question' | '' = '';
+  /** Ya no se aceptan pedidos hoy (se intentó confirmar fuera de horario): se puede colgar. */
+  private orderingClosed = false;
   /** Lo que ha dicho el cliente en la llamada (para revisar notas como "chef's choice"). */
   private callerSaid: string[] = [];
   /** Se leyó en voz alta el pedido (esta versión): lo que marca la lista para cerrar. get_order solo no cuenta. */
@@ -903,7 +905,18 @@ export class Conversation {
       schedule?.lastPickupAt ?? defaultLastPickup(now),
     );
     const closed = orderWindowError(this.call.hours, now, pickupAt);
-    if (closed) throw new Error(closed);
+    if (closed) {
+      // Cerrado (ya pasó la hora del último pedido o hoy no abre): el pedido no se puede hacer,
+      // así que sí se puede colgar aunque quede abierto. Si no, end_call se bloqueaba y la IA
+      // se quedaba dando vueltas sin colgar.
+      if (!closed.startsWith('We open at')) {
+        this.orderingClosed = true;
+        throw new Error(
+          `${closed} The order cannot be placed. Apologize once, say goodbye and call end_call with cancel_order true.`,
+        );
+      }
+      throw new Error(closed);
+    }
     const snapshot = this.draft.snapshot();
     const saved = (await this.orders.submit({
       ...snapshot,
@@ -941,7 +954,10 @@ export class Conversation {
    * vacío, ya confirmado, o si el cliente pidió cancelarlo todo (cancel_order).
    */
   private assertCanHangUp(cancelOrder: boolean): void {
-    if (this.confirmed || cancelOrder) return;
+    if (this.confirmed || cancelOrder || this.orderingClosed) return;
+    // Ya pasó la hora del último pedido (o hoy no abre): el pedido no se puede hacer, se puede colgar.
+    const closed = orderWindowError(this.call.hours, new Date(), null);
+    if (closed && !closed.startsWith('We open at')) return;
     if (this.draft.snapshot().lines.length === 0) return;
     this.logger.warn(
       `[${this.call.callId}] end_call bloqueado: pedido abierto`,

@@ -247,9 +247,7 @@ export class CallSession {
     // Cada parcial reinicia la espera, pero con tope: ruido o eco que Telnyx transcribe como
     // parciales sin fin dejaban al cliente 10 s sin respuesta. A los MAX_REPLY_WAIT_MS de la
     // primera frase sin contestar, se contesta aunque sigan llegando parciales.
-    const left = this.heardSince
-      ? this.heardSince + MAX_REPLY_WAIT_MS - Date.now()
-      : base;
+    const left = this.heardSince ? this.heardSince + MAX_REPLY_WAIT_MS - Date.now() : base;
     const ms = Math.max(0, Math.min(base, left));
     const fire = () => {
       const text = this.heard.join(' ').replace(/\s+/g, ' ').trim();

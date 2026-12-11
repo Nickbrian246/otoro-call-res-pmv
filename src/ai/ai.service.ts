@@ -129,7 +129,7 @@ export class AiService {
         caller,
         locationId: location.id,
         hours: location.hours,
-        pickupWait: this.pickupWait.trim() || '20 to 25 minutes',
+        pickupWait: this.pickupWait.trim() || '10 to 15 minutes',
       },
       this.greeting(location),
     );

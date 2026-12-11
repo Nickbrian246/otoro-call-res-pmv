@@ -2,8 +2,8 @@ import { buildSystemPrompt } from './prompt';
 
 describe('buildSystemPrompt: reglas de la casa', () => {
   it('sin reglas, el prompt no cambia', () => {
-    const base = buildSystemPrompt('Otoro', 'MENU', '20 to 25 minutes');
-    expect(buildSystemPrompt('Otoro', 'MENU', '20 to 25 minutes', '  ')).toBe(
+    const base = buildSystemPrompt('Otoro', 'MENU', '10 to 15 minutes');
+    expect(buildSystemPrompt('Otoro', 'MENU', '10 to 15 minutes', '  ')).toBe(
       base,
     );
     expect(base).not.toContain('House rules');

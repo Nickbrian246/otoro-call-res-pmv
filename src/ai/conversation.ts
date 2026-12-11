@@ -288,7 +288,7 @@ export interface CallContext {
   caller?: CallerProfile | null;
   /** Horario de la sucursal (Staff Manager). null/ausente = sin horario: como antes. */
   hours?: Hours | null;
-  /** Tiempo de espera que se dice al cerrar ("20 to 25 minutes"). */
+  /** Tiempo de espera que se dice al cerrar ("10 to 15 minutes"). */
   pickupWait?: string;
 }
 
@@ -353,7 +353,7 @@ export class Conversation {
   get closingLine(): string {
     const name = this.orderName;
     const n = this.orderNumber;
-    const wait = this.call.pickupWait || '20 to 25 minutes';
+    const wait = this.call.pickupWait || '10 to 15 minutes';
     if (this.language === 'es') {
       const ready = this.readyAt
         ? `Estará listo para recoger a las ${this.readyAt}.`

@@ -2,6 +2,7 @@ import type OpenAI from 'openai';
 import { MenuItem } from '../menu/menu.entities';
 import { OrderDraft } from '../orders/order-draft';
 import {
+  chefChoiceProblem,
   isNegative,
   isQuestion,
   CallContext,
@@ -750,5 +751,28 @@ describe('Después de mandar el pedido', () => {
     const after = await say('can I order something else?');
     expect(after.endCall).toBe(true);
     expect(after.heard).toContain('call again');
+  });
+});
+
+describe('chefChoiceProblem', () => {
+  const { chefChoiceProblem } =
+    require('./conversation') as typeof import('./conversation');
+  it('bloquea "chef\'s choice" si el cliente no lo dijo', () => {
+    expect(
+      chefChoiceProblem("chef's choice", ['two steak dinners please']),
+    ).toBeTruthy();
+    expect(chefChoiceProblem("steak chef's choice", ['yes'])).toBeTruthy();
+  });
+  it('lo permite si el cliente lo dejó a la cocina', () => {
+    expect(
+      chefChoiceProblem("chef's choice", ['whatever you think']),
+    ).toBeNull();
+    expect(
+      chefChoiceProblem("chef's choice", ['como sea, tú escoge']),
+    ).toBeNull();
+    expect(chefChoiceProblem("chef's choice", ["chef's choice"])).toBeNull();
+  });
+  it('no toca otras notas', () => {
+    expect(chefChoiceProblem('medium rare', [])).toBeNull();
   });
 });

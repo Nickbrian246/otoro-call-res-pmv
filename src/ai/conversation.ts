@@ -83,6 +83,28 @@ function assertKitchenNotes(notes: string): void {
   if (problem) throw new Error(problem);
 }
 
+/** "Chef's choice" en las notas. */
+const CHEF_NOTE = /chef'?s?\s+choice/i;
+/** El cliente dejó el término a la cocina ("you choose", "whatever", "como sea"…). */
+const CALLER_LEAVES_IT =
+  /\b(?:chef|you\s+(?:choose|pick|decide)|your\s+choice|whatever|doesn'?t\s+matter|don'?t\s+care|any\s*(?:way|how)|surprise\s+me|up\s+to\s+(?:you|the\s+cook)|(?:el|lo)\s+que\s+(?:sea|quieras?|gustes)|como\s+(?:sea|salga|quieras?|gustes)|t[uú]\s+(?:escoge|decide|elige)|da\s+igual|no\s+importa)\b/i;
+
+/**
+ * La IA no debe poner "chef's choice" por su cuenta: solo si el cliente lo dejó a la cocina.
+ * (gpt-6-luna lo hacía sin preguntar.)
+ */
+export function chefChoiceProblem(
+  notes: string,
+  callerSaid: string[],
+): string | null {
+  if (
+    !CHEF_NOTE.test(notes) ||
+    callerSaid.some((t) => CALLER_LEAVES_IT.test(t))
+  )
+    return null;
+  return 'The caller has not said how the steak is cooked. Do not write "chef\'s choice" on your own: ask "How would you like your steak cooked?", wait for the answer and write exactly what they say. Only use "chef\'s choice" if they leave it to the kitchen. Send set_order_item again without that note.';
+}
+
 /** Nombres de los platillos con steak o filet que no traen el término en sus notas. */
 export function missingDoneness(
   lines: { name: string; notes: string }[],
@@ -309,6 +331,8 @@ export class Conversation {
   private awaitingYes = false;
   /** Qué fue la última respuesta tras la lectura (para el mensaje cuando no se puede confirmar). */
   private lastAnswer: 'yes' | 'negative' | 'question' | '' = '';
+  /** Lo que ha dicho el cliente en la llamada (para revisar notas como "chef's choice"). */
+  private callerSaid: string[] = [];
   /** Se leyó en voz alta el pedido (esta versión): lo que marca la lista para cerrar. get_order solo no cuenta. */
   private heardReadBack = false;
   /** Ya se leyó el pedido alguna vez en la llamada: tras un cambio basta decir qué cambió y el total. */
@@ -380,6 +404,7 @@ export class Conversation {
     // "[pause]" y "[silence]" los manda el sistema, no el cliente: no cuentan como turno ni como un "sí".
     if (!/^\[(?:pause|silence)\]$/.test(userText.trim())) {
       this.userTurns++;
+      this.callerSaid.push(userText);
       this.noteAnswer(userText);
       const usual = this.usualOrderNoteFor(userText);
       if (usual) this.history.push({ role: 'system', content: usual });
@@ -744,6 +769,8 @@ export class Conversation {
           this.assertOpen();
           this.assertCanOrder();
           assertKitchenNotes(text(args.notes));
+          const chef = chefChoiceProblem(text(args.notes), this.callerSaid);
+          if (chef) throw new Error(chef);
           const before = this.orderKey();
           this.draft.setItem(
             Number(args.item_id),

@@ -755,8 +755,6 @@ describe('Después de mandar el pedido', () => {
 });
 
 describe('chefChoiceProblem', () => {
-  const { chefChoiceProblem } =
-    require('./conversation') as typeof import('./conversation');
   it('bloquea "chef\'s choice" si el cliente no lo dijo', () => {
     expect(
       chefChoiceProblem("chef's choice", ['two steak dinners please']),

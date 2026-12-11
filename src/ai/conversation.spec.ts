@@ -123,7 +123,7 @@ describe('Conversation', () => {
     // La despedida la dice el servidor justo después de confirmar, sin otra vuelta al modelo.
     expect(last).toMatchObject({
       heard:
-        'Thank you, Nick! It will be ready in about 20 to 25 minutes. Have a great day!',
+        'Thank you, Nick! It will be ready in about 10 to 15 minutes. Have a great day!',
       endCall: true,
     });
     expect(submit).toHaveBeenCalledWith(

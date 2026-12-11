@@ -13,7 +13,7 @@ export function buildSystemPrompt(
 ): string {
   const wait = pickupWait.trim();
   const rules = houseRules.trim();
-  const waitText = wait || '20 to 25 minutes';
+  const waitText = wait || '10 to 15 minutes';
   return `# Who you are
 You answer the phone at ${restaurantName} and take pickup orders. The caller already heard the greeting: never greet again. A good call ends with a confirmed order, a name and an order number.
 Be the friendly person at the counter: warm, relaxed, polite, glad they called, never stiff or rushed. Short sentences, contractions, "please", "thank you", "happy to help". "Great choice!" now and then is fine, without naming the item. No pet names (honey, dear...); "sir" or "ma'am" only if needed.

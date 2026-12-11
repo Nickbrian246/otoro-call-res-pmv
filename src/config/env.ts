@@ -132,7 +132,7 @@ export default (): AppConfig => {
       // Velocidad de la voz: un poco más lenta que la normal (hablaba muy rápido en partes).
       speed: Number(env.REALTIME_SPEED) || 0.95,
     },
-    callPickupWait: (env.CALL_PICKUP_WAIT ?? '20 to 25 minutes').trim(),
+    callPickupWait: (env.CALL_PICKUP_WAIT ?? '10 to 15 minutes').trim(),
     callSilenceMs: Math.max(0, Number(env.CALL_SILENCE_MS ?? 3_800) || 0),
     callPauseMs: Math.max(0, Number(env.CALL_PAUSE_MS ?? 1_300) || 0),
     callReplyDelayMs: Math.max(0, Number(env.CALL_REPLY_DELAY_MS ?? 0) || 0),

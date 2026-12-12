@@ -904,7 +904,7 @@ export class RealtimeBridge {
     if (this.deps.directToManager && !this.transferring) {
       // Igual que cuando la IA transfiere: si no contesta el gerente, la IA retoma la llamada.
       this.addSystemNote(
-        'This caller called back after an earlier call ended without an order. You told them you are connecting them with a manager; the transfer is in progress.',
+        'This caller called back after an earlier call ended without an order. You told them you are transferring them to the manager; the transfer is in progress.',
       );
       this.after = 'transfer';
       this.transferring = true;

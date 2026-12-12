@@ -27,6 +27,7 @@ function setup(
   pauseMs = 0,
   replyDelayMs = 0,
   hasItems?: boolean,
+  directToManager = false,
 ) {
   const received: string[] = [];
   const calls: [string, ...unknown[]][] = [];
@@ -86,6 +87,7 @@ function setup(
       replyDelayMs,
       hangupGraceMs: 0,
       transferTarget: () => Promise.resolve(transferTarget),
+      directToManager,
       log: () => undefined,
       error: () => undefined,
     },
@@ -489,5 +491,42 @@ describe('CallSession: despedida', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('volvió a marcar tras una llamada sin pedido: dice la frase y pasa con el gerente', async () => {
+    const { session, spoken, names } = setup(
+      [],
+      '+12055550100',
+      0,
+      0,
+      0,
+      undefined,
+      true,
+    );
+    session.onAnswered();
+    await session.idle();
+    await new Promise((r) => setTimeout(r, 2_100 + 70 * 75));
+    await session.idle();
+    expect(spoken()).toEqual([
+      'Transferring you to the manager, thank you for calling back.',
+    ]);
+    expect(names()).toContain('transfer');
+    expect(names()).not.toContain('startTranscription');
+  }, 15_000);
+
+  it('sin gerente disponible, contesta la IA como siempre', async () => {
+    const { session, spoken, names } = setup(
+      [],
+      null,
+      0,
+      0,
+      0,
+      undefined,
+      true,
+    );
+    session.onAnswered();
+    await session.idle();
+    expect(spoken()).toEqual(['Otoro, what can I get you?']);
+    expect(names()).not.toContain('transfer');
   });
 });

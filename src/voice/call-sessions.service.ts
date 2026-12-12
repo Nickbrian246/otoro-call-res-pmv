@@ -136,16 +136,17 @@ export class CallSessionsService implements OnApplicationShutdown {
               `[${id}] número de prueba: modo por partes (Deepgram + modelo de texto + voz)`,
             );
           }
+          // Volvió a marcar poco después de colgar sin pedido: directo al gerente (si hay uno).
+          // Vale para los dos motores de voz (en producción corre el "classic").
+          const callback = await this.missed
+            .recentMissed(location.id, payload.from ?? '')
+            .catch(() => false);
+          if (callback)
+            this.logger.log(
+              `[${id}] volvió a marcar tras una llamada sin pedido: directo al gerente`,
+            );
           if (this.realtime.enabled && !classicTest) {
             // Voz en tiempo real: el audio va por WebSocket a OpenAI Realtime (ver realtime/).
-            // Volvió a marcar poco después de colgar sin pedido: directo al gerente (si hay uno).
-            const callback = await this.missed
-              .recentMissed(location.id, payload.from ?? '')
-              .catch(() => false);
-            if (callback)
-              this.logger.log(
-                `[${id}] volvió a marcar tras una llamada sin pedido: directo al gerente`,
-              );
             const streamUrl = this.realtime.register(
               {
                 callControlId: id,
@@ -170,7 +171,10 @@ export class CallSessionsService implements OnApplicationShutdown {
                 from: payload.from ?? '',
                 to: payload.to ?? '',
               },
-              this.sessionDeps(location, payload.from ?? ''),
+              {
+                ...this.sessionDeps(location, payload.from ?? ''),
+                directToManager: callback,
+              },
             ),
           );
         }

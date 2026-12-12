@@ -78,6 +78,8 @@ export interface CallSessionDeps {
   pauseMs?: number;
   /** Teléfono del gerente al que se transfiere, o null si no hay ninguno activo. */
   transferTarget: () => Promise<string | null>;
+  /** Volvió a marcar tras una llamada sin pedido: se le dice CALLBACK_GREETING y se transfiere al gerente. */
+  directToManager?: boolean;
   log: (message: string) => void;
   error: (message: string) => void;
 }
@@ -102,6 +104,10 @@ export interface TransferLegState {
  */
 /** Lo que recibe la IA cuando el cliente se queda callado (ver "Silence" en ai/prompt.ts). */
 export const SILENCE_MARK = '[silence]';
+
+/** Lo que oye quien vuelve a marcar tras una llamada sin pedido, antes de pasar con el gerente. */
+export const CALLBACK_GREETING =
+  'Transferring you to the manager, thank you for calling back.';
 /** Lo que recibe la IA tras una pausa corta después de confirmar un platillo sin preguntar nada. */
 export const PAUSE_MARK = '[pause]';
 
@@ -191,6 +197,12 @@ export class CallSession {
         customerPhone: this.call.from,
         transferAvailable,
       });
+      if (this.deps.directToManager && transferAvailable) {
+        // Si el gerente no contesta, onTransferFailed se disculpa y la IA sigue con la llamada.
+        await this.speak(CALLBACK_GREETING);
+        this.scheduleAfter('transfer', CALLBACK_GREETING);
+        return;
+      }
       await this.speak(this.deps.greeting);
       await this.startListening();
     });

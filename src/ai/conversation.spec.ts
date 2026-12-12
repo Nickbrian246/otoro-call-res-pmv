@@ -835,3 +835,51 @@ describe('chefChoiceProblem', () => {
     expect(chefChoiceProblem('medium rare', [])).toBeNull();
   });
 });
+
+describe('Conversation: petición atorada', () => {
+  it('si el modelo no manda nada a tiempo, repite la petición una vez y contesta', async () => {
+    let calls = 0;
+    const create = jest.fn((_body: unknown, opts: { signal: AbortSignal }) => {
+      calls++;
+      if (calls === 1)
+        // Atorada: nunca manda nada; solo termina cuando la cancelan.
+        return new Promise((_, reject) =>
+          opts.signal.addEventListener('abort', () =>
+            reject(new Error('aborted')),
+          ),
+        );
+      return Promise.resolve(
+        (async function* () {
+          await Promise.resolve();
+          yield { choices: [{ delta: { content: 'Sure, anything else?' } }] };
+        })(),
+      );
+    });
+    const conversation = new Conversation(
+      { chat: { completions: { create } } } as unknown as OpenAI,
+      'test-model',
+      'system',
+      new OrderDraft(menu),
+      { submit: jest.fn() },
+      {
+        callId: 'CA1',
+        locationId: 1,
+        customerPhone: '+1',
+        transferAvailable: false,
+        caller: null,
+        hours: null,
+      },
+      'hi',
+    );
+    conversation.firstChunkTimeoutMs = 20;
+    let heard = '';
+    const result = await conversation.reply(
+      'chicken and shrimp',
+      { onToken: (t) => (heard += t), onLanguage: () => undefined },
+      new AbortController().signal,
+    );
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(heard).toBe('Sure, anything else?');
+    expect(result.spoken).toBe('Sure, anything else?');
+  });
+});

@@ -35,6 +35,12 @@ const MAX_USER_CHARS = 600;
 const MAX_HISTORY_MESSAGES = 40;
 const MAX_TOOL_ROUNDS = 8;
 const MAX_REPLY_TOKENS = 300;
+/**
+ * Si el modelo no manda nada en este tiempo, la petición se da por atorada: se cancela y se repite una vez
+ * (las tools se ejecutan después del stream, así que repetir no duplica nada). Antes una petición atorada
+ * dejaba a la IA muda con el cliente esperando.
+ */
+export const FIRST_CHUNK_TIMEOUT_MS = 6_000;
 
 /**
  * Modelos nuevos de OpenAI (gpt-5.4+, gpt-6…) razonan por defecto, y en Chat Completions solo aceptan
@@ -313,6 +319,8 @@ export interface ReplyResult {
 /** Estado e inteligencia de UNA llamada: historial, orden en curso y ciclo de tools. */
 export class Conversation {
   private readonly logger = new Logger(Conversation.name);
+  /** Ver FIRST_CHUNK_TIMEOUT_MS (las pruebas lo bajan). */
+  firstChunkTimeoutMs = FIRST_CHUNK_TIMEOUT_MS;
   private history: ChatCompletionMessageParam[] = [];
   private userTurns = 0;
   private confirmed = false;
@@ -445,6 +453,7 @@ export class Conversation {
     this.trimHistory();
 
     let spoken = '';
+    let retried = false;
     const confirmedBefore = this.confirmed;
     let endCall = false;
     let transfer = false;
@@ -457,6 +466,19 @@ export class Conversation {
       const toolCalls: ChatCompletionMessageToolCall[] = [];
       const gate = new PriceGate(onToken);
 
+      // Cancela esta petición si se atora (sin nada del modelo en FIRST_CHUNK_TIMEOUT_MS) o si el cliente habla.
+      const attempt = new AbortController();
+      const onAbort = () => attempt.abort();
+      signal.addEventListener('abort', onAbort);
+      let stalled = false;
+      let stallTimer: NodeJS.Timeout | undefined = setTimeout(() => {
+        stalled = true;
+        attempt.abort();
+      }, this.firstChunkTimeoutMs);
+      const gotChunk = () => {
+        clearTimeout(stallTimer);
+        stallTimer = undefined;
+      };
       try {
         const stream = await this.openai.chat.completions.create(
           {
@@ -478,11 +500,12 @@ export class Conversation {
             // Misma llave por sucursal: OpenAI reutiliza el prompt en caché (más rápido y barato).
             prompt_cache_key: `otoro-call-${this.call.locationId}`,
           },
-          { signal },
+          { signal: attempt.signal },
         );
 
         let flushed = false;
         for await (const chunk of stream) {
+          gotChunk();
           if (chunk.usage) {
             const cached =
               chunk.usage.prompt_tokens_details?.cached_tokens ?? 0;
@@ -513,11 +536,27 @@ export class Conversation {
           }
         }
       } catch (error) {
+        // Atorada (sin nada del modelo): se repite la misma petición una vez, sin que el cliente lo note.
+        if (stalled && !signal.aborted && !gate.released && !retried) {
+          retried = true;
+          this.logger.warn(
+            `[${this.call.callId}] el modelo no contestó en ${this.firstChunkTimeoutMs} ms: se repite la petición`,
+          );
+          round--;
+          continue;
+        }
+        if (stalled && !signal.aborted)
+          this.logger.error(
+            `[${this.call.callId}] el modelo no contestó en ${this.firstChunkTimeoutMs} ms (segundo intento)`,
+          );
         // Interrumpido (el cliente habló encima) o error: conserva lo ya dicho en el historial.
         // Solo lo que de verdad salió a la voz (un precio guardado nunca se dijo).
         if (gate.released)
           this.history.push({ role: 'assistant', content: gate.released });
         throw error;
+      } finally {
+        clearTimeout(stallTimer);
+        signal.removeEventListener('abort', onAbort);
       }
       gate.end();
 

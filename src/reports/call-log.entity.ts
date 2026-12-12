@@ -8,6 +8,12 @@ export const CALL_OUTCOMES = [
 ] as const;
 export type CallOutcome = (typeof CALL_OUTCOMES)[number];
 
+/** Una frase de la llamada: quién la dijo y qué dijo. */
+export interface TranscriptLine {
+  who: 'customer' | 'ai';
+  text: string;
+}
+
 /** Una llamada que contestó la IA: cuándo, cuánto duró y en qué terminó (para los reportes de Staff Manager). */
 @Entity('call_logs')
 @Index(['locationId', 'startedAt'])
@@ -53,4 +59,16 @@ export class CallLog {
   /** Segundos que cobró Telnyx (call.cost). */
   @Column({ name: 'billed_sec', type: 'int', nullable: true })
   billedSec: number | null;
+
+  /** Missed Orders: la conversación de una llamada sin pedido (se borra a los 30 días). NULL en las demás. */
+  @Column({ type: 'jsonb', nullable: true })
+  transcript: TranscriptLine[] | null;
+
+  /** Missed Orders: resumen corto para que el restaurante le regrese la llamada. */
+  @Column({ type: 'text', nullable: true })
+  summary: string | null;
+
+  /** Missed Orders: cuándo la marcaron como atendida en la tableta. */
+  @Column({ name: 'resolved_at', type: 'timestamptz', nullable: true })
+  resolvedAt: Date | null;
 }

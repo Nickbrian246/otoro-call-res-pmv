@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { PhoneOrder } from '../orders/phone-order.entity';
 import { CallLog } from './call-log.entity';
+import { MissedCallsService } from './missed-calls.service';
 
 /** Zona de los restaurantes (Alabama): los días del reporte se cortan a medianoche local. */
 export const REPORT_TZ = 'America/Chicago';
@@ -35,6 +36,7 @@ export class ReportsService {
     @InjectRepository(CallLog) private readonly calls: Repository<CallLog>,
     @InjectRepository(PhoneOrder)
     private readonly orders: Repository<PhoneOrder>,
+    private readonly missed: MissedCallsService,
   ) {}
 
   callStarted(callId: string, locationId: number, callerPhone: string): void {
@@ -58,6 +60,7 @@ export class ReportsService {
 
   callEnded(callId: string): void {
     const transferred = this.transferred.delete(callId);
+    const transcript = this.missed.take(callId);
     void (async () => {
       const log = await this.calls.findOne({ where: { callId } });
       if (!log || log.endedAt) return;
@@ -74,6 +77,18 @@ export class ReportsService {
         orderId: order?.id ?? null,
         outcome: order ? 'ordered' : transferred ? 'transferred' : 'no_order',
       });
+      // Missed Orders: sin pedido ni gerente, se guarda la conversación para regresar la llamada.
+      if (!order && !transferred)
+        await this.missed.saveMissed(
+          {
+            ...log,
+            endedAt,
+            durationSec: Math.round(
+              (endedAt.getTime() - log.startedAt.getTime()) / 1000,
+            ),
+          },
+          transcript,
+        );
     })().catch((e: Error) => this.logger.error(`call log: ${e.message}`));
   }
 

@@ -3,10 +3,24 @@ import { EventEmitter } from 'events';
 import type { PhoneOrder } from './phone-order.entity';
 import type { PrintJob } from './print-job.entity';
 
+/** Llamada sin pedido como la ve la tableta (Missed Orders). */
+export interface MissedCall {
+  id: number;
+  locationId: number;
+  callerPhone: string;
+  startedAt: Date;
+  durationSec: number | null;
+  summary: string | null;
+  transcript: { who: 'customer' | 'ai'; text: string }[];
+  resolvedAt: Date | null;
+}
+
 export type OrderEvent =
   | { type: 'order.created'; order: PhoneOrder }
   | { type: 'order.updated'; order: PhoneOrder }
   | { type: 'print.job'; job: PrintJob }
+  /** Missed Orders: llamada sin pedido nueva o marcada como atendida. */
+  | { type: 'missed.call'; call: MissedCall }
   /** Interno: una tableta fue revocada o cerró sesión; su WebSocket se cierra. No se manda a las tabletas. */
   | { type: 'device.revoked'; deviceId: number };
 

@@ -8,6 +8,14 @@ import type {
   TransferOptions,
 } from './call-commands';
 
+/** Reenvío de un número de Telnyx (ver setForwarding). */
+export interface NumberForwarding {
+  phoneNumber: string;
+  enabled: boolean;
+  forwardsTo: string;
+  type: 'always' | 'on-failure' | '';
+}
+
 /**
  * Cliente mínimo de la API de Call Control de Telnyx.
  * https://developers.telnyx.com/api-reference/call-commands
@@ -103,6 +111,88 @@ export class TelnyxClient implements CallCommands {
 
   hangup(callControlId: string) {
     return this.command(callControlId, 'hangup', {});
+  }
+
+  // ───────── Reenvío del número (botón de emergencia de Staff Manager) ─────────
+
+  /** Reenvío actual de un número de Telnyx. */
+  async getForwarding(phoneNumber: string): Promise<NumberForwarding> {
+    const id = await this.numberId(phoneNumber);
+    const data = (await this.api('GET', `/phone_numbers/${id}/voice`)) as {
+      call_forwarding?: {
+        call_forwarding_enabled?: boolean;
+        forwards_to?: string;
+        forwarding_type?: string;
+      };
+    };
+    const cf = data.call_forwarding ?? {};
+    const type = (cf.forwarding_type ?? '').replace('_', '-');
+    return {
+      phoneNumber,
+      enabled: !!cf.call_forwarding_enabled && !!cf.forwards_to,
+      forwardsTo: cf.forwards_to ?? '',
+      type:
+        type === 'always'
+          ? 'always'
+          : type === 'on-failure'
+            ? 'on-failure'
+            : '',
+    };
+  }
+
+  /**
+   * Cambia el reenvío de un número: "always" (todo al gerente, la IA no recibe nada), "on-failure"
+   * (solo si nuestro servidor no acepta la llamada) o null (sin reenvío).
+   */
+  async setForwarding(
+    phoneNumber: string,
+    type: 'always' | 'on-failure' | null,
+    to: string,
+  ): Promise<NumberForwarding> {
+    const id = await this.numberId(phoneNumber);
+    const body = (t: string) => ({
+      call_forwarding: type
+        ? { call_forwarding_enabled: true, forwards_to: to, forwarding_type: t }
+        : { call_forwarding_enabled: false },
+    });
+    try {
+      await this.api('PATCH', `/phone_numbers/${id}/voice`, body(type ?? ''));
+    } catch (error) {
+      // La documentación de Telnyx escribe el tipo de las dos formas.
+      if (type !== 'on-failure') throw error;
+      await this.api('PATCH', `/phone_numbers/${id}/voice`, body('on_failure'));
+    }
+    return this.getForwarding(phoneNumber);
+  }
+
+  private async numberId(phoneNumber: string): Promise<string> {
+    const list = (await this.api(
+      'GET',
+      `/phone_numbers?filter[phone_number]=${encodeURIComponent(phoneNumber)}`,
+    )) as { id: string }[];
+    const id = list[0]?.id;
+    if (!id) throw new Error(`El número ${phoneNumber} no está en Telnyx`);
+    return id;
+  }
+
+  private async api(method: string, path: string, body?: object) {
+    const response = await fetch(`${this.apiBase}${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${this.apiKey}`,
+        Accept: 'application/json',
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) {
+      const detail = (await response.text().catch(() => '')).slice(0, 500);
+      throw new Error(
+        `Telnyx ${method} ${path} → HTTP ${response.status} ${detail}`,
+      );
+    }
+    return ((await response.json()) as { data?: unknown }).data;
   }
 
   private async command(

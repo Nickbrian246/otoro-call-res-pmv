@@ -4,6 +4,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import env from './config/env';
 import { DevicesModule } from './devices/devices.module';
+import { ForwardingModule } from './forwarding/forwarding.module';
 import { LocationsModule } from './locations/locations.module';
 import { VoiceModule } from './voice/voice.module';
 
@@ -35,6 +36,7 @@ const RDS_CA = '/app/certs/rds-global-bundle.pem';
     LocationsModule,
     VoiceModule,
     DevicesModule,
+    ForwardingModule,
   ],
 })
 export class AppModule {}

@@ -17,8 +17,8 @@ export interface ForwardingState {
 
 /**
  * Botón de emergencia de Staff Manager: manda todas las llamadas de la sucursal directo al gerente
- * (reenvío "always" en Telnyx; la IA y este servidor ya no intervienen). Al regresar a la IA se deja
- * el reenvío "on-failure" como respaldo automático por si el servidor se cae.
+ * (reenvío "always" en Telnyx; la IA y este servidor ya no intervienen). Al regresar a la IA se quita
+ * el reenvío.
  */
 @Injectable()
 export class ForwardingService {
@@ -61,9 +61,8 @@ export class ForwardingService {
       numbers.push(
         mode === 'manager'
           ? await this.telnyx.setForwarding(n, 'always', manager!.phone)
-          : manager
-            ? await this.telnyx.setForwarding(n, 'on-failure', manager.phone)
-            : await this.telnyx.setForwarding(n, null, ''),
+          : // Regresar a la IA quita el reenvío. El respaldo "on-failure" se activará aparte (pendiente).
+            await this.telnyx.setForwarding(n, null, ''),
       );
     }
     this.logger.warn(

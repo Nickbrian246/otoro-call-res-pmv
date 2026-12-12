@@ -392,6 +392,36 @@ describe('CallSession: nadie contesta', () => {
   });
 });
 
+describe('silencio con gerente disponible', () => {
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  it('tras dos avisos sin respuesta, avisa y transfiere al gerente', async () => {
+    const t = setup(
+      [
+        { tokens: ['Are you still there?'] },
+        { tokens: ['Are you still there?'] },
+      ],
+      '+12055550100',
+      20,
+      0,
+      0,
+      true,
+    );
+    t.session.onAnswered();
+    await t.session.idle();
+    for (let i = 0; i < 3; i++) {
+      t.session.onSpeakEnded();
+      await wait(60);
+      await t.session.idle();
+    }
+    t.session.onSpeakEnded();
+    await t.session.idle();
+    expect(t.received).toEqual(['[silence]', '[silence]']);
+    expect(t.spoken().at(-1)).toMatch(/transferring you to a manager/);
+    expect(t.names()).toContain('transfer');
+    expect(t.names()).not.toContain('hangup');
+  });
+});
+
 describe('isShortAck', () => {
   it('cuenta respuestas cortas que no son pregunta', () => {
     expect(isShortAck('Certainly.')).toBe(true);

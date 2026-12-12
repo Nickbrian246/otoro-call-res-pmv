@@ -28,6 +28,12 @@ const NO_ANSWER_FAREWELL: Record<CallLanguage, string> = {
   es: 'No escucho a nadie en la línea. Llámenos de nuevo cuando guste. ¡Hasta luego!',
 };
 
+/** Tras dos "Are you still there?" sin respuesta, si hay gerente, se le pasa la llamada en vez de colgar. */
+const NO_ANSWER_TRANSFER: Record<CallLanguage, string> = {
+  en: "It seems we're having trouble hearing each other. I'm transferring you to a manager now, one moment please.",
+  es: 'Parece que no nos estamos escuchando bien. Le comunico con un gerente, un momento por favor.',
+};
+
 /** Lo que la sesión necesita de la conversación con la IA (ver ai/conversation.ts). */
 export interface ConversationLike {
   language: CallLanguage;
@@ -158,6 +164,8 @@ export class CallSession {
   private silenceTimer?: NodeJS.Timeout;
   /** Avisos de silencio seguidos sin que el cliente hable (se dejan de mandar a los 2). */
   private silencePrompts = 0;
+  /** Hay gerente para transferir (se revisa al contestar). */
+  private canTransfer = false;
   /** La última respuesta fue solo un "Perfect." / "Of course.": entonces se espera la pausa corta. */
   private shortAck = false;
   /** Lo que el cliente lleva dicho y aún no se contesta (ver replyDelayMs). */
@@ -177,6 +185,7 @@ export class CallSession {
   onAnswered(): void {
     this.enqueue(async () => {
       const transferAvailable = (await this.deps.transferTarget()) !== null;
+      this.canTransfer = transferAvailable;
       this.conversation = await this.deps.startConversation({
         callId: this.id,
         customerPhone: this.call.from,
@@ -296,6 +305,24 @@ export class CallSession {
       // con el pedido vacío a los ~10 s, con platillos sin confirmar a los ~30 s (queda en el log).
       if (short || this.conversation?.hasItems === undefined) return;
       const withItems = this.conversation.hasItems;
+      if (this.canTransfer) {
+        // No se escuchan bien: en vez de colgar, se pasa al gerente (a los ~8 s, con o sin platillos).
+        this.silenceTimer = setTimeout(() => {
+          if (this.ended || this.transferring || this.after || this.current)
+            return;
+          if (this.pendingSpeech > 0) return;
+          const open = this.conversation?.openOrderSummary;
+          this.deps.log(
+            `[${this.id}] sin respuesta tras dos avisos: se transfiere al gerente${open ? ` (pedido sin confirmar: ${open})` : ''}`,
+          );
+          this.enqueue(async () => {
+            const line = NO_ANSWER_TRANSFER[this.language];
+            await this.speak(line);
+            this.scheduleAfter('transfer', line);
+          });
+        }, ms * 2);
+        return;
+      }
       this.silenceTimer = setTimeout(
         () => {
           if (this.ended || this.transferring || this.after || this.current)

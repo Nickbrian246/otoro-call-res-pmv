@@ -8,7 +8,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import OpenAI from 'openai';
-import { IsNull, LessThan, Not, Repository } from 'typeorm';
+import { IsNull, LessThan, MoreThan, Not, Repository } from 'typeorm';
 import { MissedCall, OrderEvents } from '../orders/order-events';
 import { CallLog, TranscriptLine } from './call-log.entity';
 
@@ -18,6 +18,8 @@ const CLEANUP_MS = 6 * 60 * 60 * 1000;
 /** Tope por llamada (una llamada larga no debe llenar la base). */
 const MAX_LINES = 200;
 const MAX_LINE_CHARS = 600;
+/** Si el cliente vuelve a marcar dentro de este tiempo después de una llamada sin pedido, va directo al gerente. */
+export const CALLBACK_TO_MANAGER_MS = 15 * 60 * 1000;
 
 const SUMMARY_PROMPT = `You summarize a phone call to a fast-food restaurant (Otoro Hibachi) that ended WITHOUT an order, so the staff can call the customer back.
 Write 1 to 3 short sentences in plain English: what the customer wanted (dishes, quantities), where it went wrong (couldn't hear, got confused, a question the assistant couldn't answer, hung up), and anything useful for the callback.
@@ -31,6 +33,8 @@ Only use what is in the conversation. No greetings, no phone number, no advice.`
 export class MissedCallsService implements OnModuleInit, OnApplicationShutdown {
   private readonly logger = new Logger('MissedCalls');
   private readonly lines = new Map<string, TranscriptLine[]>();
+  /** Última llamada sin pedido por sucursal y teléfono (cuándo colgó). Cubre los segundos antes de que se guarde. */
+  private readonly lastMissed = new Map<string, number>();
   private readonly openai: OpenAI | null;
   private readonly model: string;
   private cleanup?: NodeJS.Timeout;
@@ -78,6 +82,12 @@ export class MissedCallsService implements OnModuleInit, OnApplicationShutdown {
    */
   async saveMissed(log: CallLog, transcript: TranscriptLine[]): Promise<void> {
     if (!transcript.some((l) => l.who === 'customer')) return;
+    const phone = normalizePhone(log.callerPhone);
+    if (phone)
+      this.lastMissed.set(
+        `${log.locationId}|${phone}`,
+        (log.endedAt ?? new Date()).getTime(),
+      );
     const summary = await this.summarize(transcript);
     await this.calls.update(log.id, { transcript, summary });
     this.logger.log(
@@ -87,6 +97,36 @@ export class MissedCallsService implements OnModuleInit, OnApplicationShutdown {
       type: 'missed.call',
       call: this.toDto({ ...log, transcript, summary, resolvedAt: null }),
     });
+  }
+
+  /**
+   * ¿Este número colgó sin pedido (después de hablar con la IA) hace menos de CALLBACK_TO_MANAGER_MS?
+   * Cuenta desde que colgó. Nunca rompe una llamada: si falla la base, responde false.
+   */
+  async recentMissed(
+    locationId: number,
+    callerPhone: string,
+  ): Promise<boolean> {
+    const phone = normalizePhone(callerPhone);
+    if (!phone) return false;
+    const cutoff = Date.now() - CALLBACK_TO_MANAGER_MS;
+    const mem = this.lastMissed.get(`${locationId}|${phone}`);
+    if (mem && mem >= cutoff) return true;
+    try {
+      const row = await this.calls.findOne({
+        where: {
+          locationId,
+          callerPhone,
+          transcript: Not(IsNull()),
+          endedAt: MoreThan(new Date(cutoff)),
+        },
+        select: { id: true },
+      });
+      return !!row;
+    } catch (e) {
+      this.logger.warn(`recentMissed: ${(e as Error).message}`);
+      return false;
+    }
   }
 
   /** Llamadas sin pedido de la sucursal, las más nuevas primero (por defecto solo las no atendidas). */
@@ -162,4 +202,10 @@ export class MissedCallsService implements OnModuleInit, OnApplicationShutdown {
       )
       .catch((e: Error) => this.logger.error(`limpieza: ${e.message}`));
   }
+}
+
+/** Solo dígitos y "+" (los anónimos o vacíos no cuentan). */
+function normalizePhone(phone: string): string {
+  const p = (phone ?? '').replace(/[^\d+]/g, '');
+  return p.replace(/\D/g, '').length >= 7 ? p : '';
 }

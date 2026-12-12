@@ -88,6 +88,8 @@ export interface RealtimeDeps {
   commands: CallCommands;
   conversation: Conversation;
   greeting: string;
+  /** Volvió a marcar tras una llamada sin pedido: después del saludo se transfiere al gerente. */
+  directToManager?: boolean;
   /** Nombres del menú: ayudan a la transcripción a escribir bien los platillos (y los "sí"). */
   menuTerms?: string[];
   transferTarget: () => Promise<string | null>;
@@ -899,6 +901,16 @@ export class RealtimeBridge {
     this.greeting = false;
     clearTimeout(this.greetingTimer);
     this.setAutoReply(true);
+    if (this.deps.directToManager && !this.transferring) {
+      // Igual que cuando la IA transfiere: si no contesta el gerente, la IA retoma la llamada.
+      this.addSystemNote(
+        'This caller called back after an earlier call ended without an order. You told them you are connecting them with a manager; the transfer is in progress.',
+      );
+      this.after = 'transfer';
+      this.transferring = true;
+      void this.runAfter();
+      return;
+    }
     if (this.heardDuringGreeting && !this.responding) {
       this.sendOpenAi({ type: 'response.create' });
     }

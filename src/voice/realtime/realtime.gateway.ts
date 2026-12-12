@@ -23,7 +23,12 @@ interface Pending {
   call: RealtimeCall;
   location: Location;
   token: string;
+  directToManager: boolean;
 }
+
+/** Lo que oye quien vuelve a marcar tras una llamada sin pedido, antes de pasar con el gerente. */
+export const CALLBACK_GREETING =
+  "Thanks for calling back! One moment, I'll connect you with a manager.";
 
 /**
  * WebSocket al que Telnyx manda el audio de cada llamada en modo tiempo real (VOICE_ENGINE=realtime).
@@ -51,9 +56,18 @@ export class RealtimeGateway
   }
 
   /** Registra la llamada y devuelve la URL de stream para contestarla. */
-  register(call: RealtimeCall, location: Location): string {
+  register(
+    call: RealtimeCall,
+    location: Location,
+    opts: { directToManager?: boolean } = {},
+  ): string {
     const token = randomUUID();
-    this.pending.set(call.callControlId, { call, location, token });
+    this.pending.set(call.callControlId, {
+      call,
+      location,
+      token,
+      directToManager: !!opts.directToManager,
+    });
     // Si Telnyx nunca abre el stream, no se queda en memoria.
     setTimeout(() => this.pending.delete(call.callControlId), 60_000);
     const base = this.config.getOrThrow<string>('realtime.streamUrl');
@@ -134,6 +148,8 @@ export class RealtimeGateway
     const transferAvailable =
       (await this.managers.transferTarget(location.id).catch(() => null)) !==
       null;
+    // Sin gerente disponible, la llamada sigue normal con la IA.
+    const directToManager = entry.directToManager && transferAvailable;
     const conversation = await this.ai.startConversation(
       {
         callId: call.callControlId,
@@ -153,7 +169,10 @@ export class RealtimeGateway
       },
       commands: this.telnyx,
       conversation,
-      greeting: this.ai.greeting(location),
+      greeting: directToManager
+        ? CALLBACK_GREETING
+        : this.ai.greeting(location),
+      directToManager,
       menuTerms: await this.ai.menuKeyterms(location.id).catch(() => []),
       transferTarget: async () =>
         (await this.managers.transferTarget(location.id))?.phone ?? null,

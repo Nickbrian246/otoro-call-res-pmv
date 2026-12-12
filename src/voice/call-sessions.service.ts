@@ -138,6 +138,14 @@ export class CallSessionsService implements OnApplicationShutdown {
           }
           if (this.realtime.enabled && !classicTest) {
             // Voz en tiempo real: el audio va por WebSocket a OpenAI Realtime (ver realtime/).
+            // Volvió a marcar poco después de colgar sin pedido: directo al gerente (si hay uno).
+            const callback = await this.missed
+              .recentMissed(location.id, payload.from ?? '')
+              .catch(() => false);
+            if (callback)
+              this.logger.log(
+                `[${id}] volvió a marcar tras una llamada sin pedido: directo al gerente`,
+              );
             const streamUrl = this.realtime.register(
               {
                 callControlId: id,
@@ -145,6 +153,7 @@ export class CallSessionsService implements OnApplicationShutdown {
                 to: payload.to ?? '',
               },
               location,
+              { directToManager: callback },
             );
             await this.telnyx.answerWithStream(
               id,

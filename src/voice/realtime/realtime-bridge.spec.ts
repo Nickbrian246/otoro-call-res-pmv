@@ -19,7 +19,9 @@ class FakeSocket extends EventEmitter {
   }
 }
 
-function setup(opts: { greeting?: boolean; manager?: string } = {}) {
+function setup(
+  opts: { greeting?: boolean; manager?: string; direct?: boolean } = {},
+) {
   const telnyx = new FakeSocket();
   const openai = new FakeSocket();
   const calls: string[] = [];
@@ -55,6 +57,7 @@ function setup(opts: { greeting?: boolean; manager?: string } = {}) {
       } as never,
       conversation,
       greeting: 'Otoro Hibachi. What can I get you?',
+      directToManager: opts.direct,
       transferTarget: () => Promise.resolve(opts.manager ?? null),
       log: () => undefined,
       error: () => undefined,
@@ -120,13 +123,13 @@ describe('RealtimeBridge', () => {
       arguments: '{}',
       call_id: 'x1',
     });
-    await new Promise((r) => setImmediate(r));
+    for (let i = 0; i < 5; i++) await Promise.resolve();
     expect(executeTool).toHaveBeenCalledWith('set_order_item', '{}');
     openai.emitJson({
       type: 'response.done',
       response: { status: 'completed' },
     });
-    await new Promise((r) => setImmediate(r));
+    for (let i = 0; i < 5; i++) await Promise.resolve();
     const types = openai.sent.slice(-3).map((e) => e.type);
     expect(types).toEqual([
       'conversation.item.create',
@@ -147,7 +150,7 @@ describe('RealtimeBridge', () => {
         call_id: id,
       });
     }
-    await new Promise((r) => setImmediate(r));
+    for (let i = 0; i < 5; i++) await Promise.resolve();
     expect(
       openai.sent.slice(before).some((e) => e.type === 'response.create'),
     ).toBe(false);
@@ -155,7 +158,7 @@ describe('RealtimeBridge', () => {
       type: 'response.done',
       response: { status: 'completed' },
     });
-    await new Promise((r) => setImmediate(r));
+    for (let i = 0; i < 5; i++) await Promise.resolve();
     expect(executeTool).toHaveBeenCalledTimes(3);
     expect(
       openai.sent.slice(before).filter((e) => e.type === 'response.create')
@@ -274,12 +277,12 @@ describe('RealtimeBridge: end_call sin despedida', () => {
       arguments: '{}',
       call_id: 'x9',
     });
-    await new Promise((r) => setImmediate(r));
+    for (let i = 0; i < 5; i++) await Promise.resolve();
     openai.emitJson({
       type: 'response.done',
       response: { status: 'completed' },
     });
-    await new Promise((r) => setImmediate(r));
+    for (let i = 0; i < 5; i++) await Promise.resolve();
     expect(openai.sent.at(-1)).toMatchObject({
       type: 'response.create',
       response: { tool_choice: 'none' },
@@ -668,5 +671,17 @@ describe('RealtimeBridge: guardián de silencio', () => {
         .length,
     ).toBe(0);
     expect(calls.filter((c) => c.startsWith('transfer'))).toEqual([]);
+  });
+
+  it('si volvió a marcar tras una llamada sin pedido, al terminar el saludo pasa al gerente', async () => {
+    const { calls } = setup({ direct: true, manager: '+1555' });
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    expect(calls).toEqual(['transfer:+1555']);
+  });
+
+  it('sin esa marca, después del saludo no transfiere', async () => {
+    const { calls } = setup({ manager: '+1555' });
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    expect(calls).toEqual([]);
   });
 });

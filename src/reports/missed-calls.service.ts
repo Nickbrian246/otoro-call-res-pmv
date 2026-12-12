@@ -1,0 +1,165 @@
+import {
+  Injectable,
+  Logger,
+  NotFoundException,
+  OnApplicationShutdown,
+  OnModuleInit,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { InjectRepository } from '@nestjs/typeorm';
+import OpenAI from 'openai';
+import { IsNull, LessThan, Not, Repository } from 'typeorm';
+import { MissedCall, OrderEvents } from '../orders/order-events';
+import { CallLog, TranscriptLine } from './call-log.entity';
+
+/** Las conversaciones se guardan 30 días; después se borran (el registro de la llamada se queda). */
+const KEEP_DAYS = 30;
+const CLEANUP_MS = 6 * 60 * 60 * 1000;
+/** Tope por llamada (una llamada larga no debe llenar la base). */
+const MAX_LINES = 200;
+const MAX_LINE_CHARS = 600;
+
+const SUMMARY_PROMPT = `You summarize a phone call to a fast-food restaurant (Otoro Hibachi) that ended WITHOUT an order, so the staff can call the customer back.
+Write 1 to 3 short sentences in plain English: what the customer wanted (dishes, quantities), where it went wrong (couldn't hear, got confused, a question the assistant couldn't answer, hung up), and anything useful for the callback.
+Only use what is in the conversation. No greetings, no phone number, no advice.`;
+
+/**
+ * Missed Orders: junta lo que se dijo en cada llamada y, si terminó sin pedido, la guarda con un
+ * resumen y avisa a las tabletas de la sucursal. Nunca debe romper una llamada: errores solo al log.
+ */
+@Injectable()
+export class MissedCallsService implements OnModuleInit, OnApplicationShutdown {
+  private readonly logger = new Logger('MissedCalls');
+  private readonly lines = new Map<string, TranscriptLine[]>();
+  private readonly openai: OpenAI | null;
+  private readonly model: string;
+  private cleanup?: NodeJS.Timeout;
+
+  constructor(
+    @InjectRepository(CallLog) private readonly calls: Repository<CallLog>,
+    private readonly events: OrderEvents,
+    config: ConfigService,
+  ) {
+    const apiKey = config.get<string>('openai.apiKey');
+    this.openai = apiKey ? new OpenAI({ apiKey, maxRetries: 1 }) : null;
+    this.model = config.get<string>('openai.model') ?? '';
+  }
+
+  onModuleInit() {
+    this.cleanup = setInterval(() => void this.forgetOld(), CLEANUP_MS);
+    this.cleanup.unref?.();
+    void this.forgetOld();
+  }
+
+  onApplicationShutdown() {
+    clearInterval(this.cleanup);
+  }
+
+  /** Una frase de la llamada (del cliente o de la IA). Los avisos del sistema ("[silence]") no cuentan. */
+  noteLine(callId: string, who: TranscriptLine['who'], text: string): void {
+    const clean = text.trim();
+    if (!callId || !clean || /^\[(?:pause|silence)\]$/i.test(clean)) return;
+    const list = this.lines.get(callId) ?? [];
+    if (list.length >= MAX_LINES) return;
+    list.push({ who, text: clean.slice(0, MAX_LINE_CHARS) });
+    this.lines.set(callId, list);
+  }
+
+  /** La llamada terminó: suelta lo que se juntó (se llama siempre, haya o no pedido). */
+  take(callId: string): TranscriptLine[] {
+    const list = this.lines.get(callId) ?? [];
+    this.lines.delete(callId);
+    return list;
+  }
+
+  /**
+   * Guarda una llamada sin pedido y avisa a las tabletas. Solo si el cliente alcanzó a decir algo
+   * (las que cuelgan en el saludo o fuera de horario no sirven para regresar la llamada).
+   */
+  async saveMissed(log: CallLog, transcript: TranscriptLine[]): Promise<void> {
+    if (!transcript.some((l) => l.who === 'customer')) return;
+    const summary = await this.summarize(transcript);
+    await this.calls.update(log.id, { transcript, summary });
+    this.logger.log(
+      `llamada sin pedido de ${log.callerPhone}: ${summary ?? '(sin resumen)'}`,
+    );
+    this.events.emit({
+      type: 'missed.call',
+      call: this.toDto({ ...log, transcript, summary, resolvedAt: null }),
+    });
+  }
+
+  /** Llamadas sin pedido de la sucursal, las más nuevas primero (por defecto solo las no atendidas). */
+  async list(locationId: number, includeResolved = false, limit = 50) {
+    const rows = await this.calls.find({
+      where: {
+        locationId,
+        transcript: Not(IsNull()),
+        ...(includeResolved ? {} : { resolvedAt: IsNull() }),
+      },
+      order: { startedAt: 'DESC' },
+      take: Math.min(Math.max(limit, 1), 200),
+    });
+    return rows.map((r) => this.toDto(r));
+  }
+
+  /** La tableta la marca como atendida (o la regresa a pendiente con resolved=false). */
+  async resolve(id: number, locationId: number, resolved = true) {
+    const log = await this.calls.findOne({ where: { id, locationId } });
+    if (!log || !log.transcript)
+      throw new NotFoundException('Missed call not found');
+    log.resolvedAt = resolved ? new Date() : null;
+    await this.calls.update(log.id, { resolvedAt: log.resolvedAt });
+    const call = this.toDto(log);
+    this.events.emit({ type: 'missed.call', call });
+    return call;
+  }
+
+  private toDto(log: CallLog): MissedCall {
+    return {
+      id: log.id,
+      locationId: log.locationId,
+      callerPhone: log.callerPhone,
+      startedAt: log.startedAt,
+      durationSec: log.durationSec,
+      summary: log.summary,
+      transcript: log.transcript ?? [],
+      resolvedAt: log.resolvedAt,
+    };
+  }
+
+  private async summarize(
+    transcript: TranscriptLine[],
+  ): Promise<string | null> {
+    if (!this.openai || !this.model) return null;
+    const text = transcript
+      .map(
+        (l) => `${l.who === 'customer' ? 'Customer' : 'Assistant'}: ${l.text}`,
+      )
+      .join('\n');
+    try {
+      const res = await this.openai.chat.completions.create({
+        model: this.model,
+        messages: [
+          { role: 'system', content: SUMMARY_PROMPT },
+          { role: 'user', content: text.slice(-12_000) },
+        ],
+      });
+      return res.choices[0]?.message?.content?.trim().slice(0, 600) || null;
+    } catch (e) {
+      this.logger.error(`resumen: ${(e as Error).message}`);
+      return null;
+    }
+  }
+
+  /** Borra las conversaciones de más de 30 días (las quita también de Missed Orders). */
+  private async forgetOld(): Promise<void> {
+    const before = new Date(Date.now() - KEEP_DAYS * 24 * 60 * 60 * 1000);
+    await this.calls
+      .update(
+        { transcript: Not(IsNull()), startedAt: LessThan(before) },
+        { transcript: null, summary: null },
+      )
+      .catch((e: Error) => this.logger.error(`limpieza: ${e.message}`));
+  }
+}

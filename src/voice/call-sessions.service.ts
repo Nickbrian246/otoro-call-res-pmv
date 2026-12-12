@@ -11,6 +11,7 @@ import { TelnyxClient } from '../telnyx/telnyx.client';
 import { CallSession, TransferLegState } from './call-session';
 import { RealtimeGateway } from './realtime/realtime.gateway';
 import { ReportsService } from '../reports/reports.service';
+import { MissedCallsService } from '../reports/missed-calls.service';
 import { keytermsFor } from './keyterms-for';
 
 /** Webhook de Telnyx Call Control (solo los campos que usamos). */
@@ -59,6 +60,7 @@ export class CallSessionsService implements OnApplicationShutdown {
     private readonly locations: LocationsService,
     private readonly realtime: RealtimeGateway,
     private readonly reports: ReportsService,
+    private readonly missed: MissedCallsService,
   ) {}
 
   /** Llamadas fuera de horario: solo se les dice este mensaje y se cuelga. */
@@ -231,6 +233,13 @@ export class CallSessionsService implements OnApplicationShutdown {
     }
   }
 
+  /** Missed Orders: guarda lo que dijeron el cliente y la IA (vienen en el log como "[id] cliente: …"). */
+  private noteLine(message: string): void {
+    const m = /^\[([^\]]+)\] (cliente|asistente): ([\s\S]+)$/.exec(message);
+    if (m)
+      this.missed.noteLine(m[1], m[2] === 'cliente' ? 'customer' : 'ai', m[3]);
+  }
+
   /** Cuelga una llamada fuera de horario (una sola vez). */
   private async hangupClosed(id: string, why: string): Promise<void> {
     if (!this.closedCalls.delete(id)) return;
@@ -276,7 +285,10 @@ export class CallSessionsService implements OnApplicationShutdown {
       pauseMs: this.config.get<number>('callPauseMs') ?? 1_300,
       transferTarget: async () =>
         (await this.managers.transferTarget(location.id))?.phone ?? null,
-      log: (message) => this.logger.log(message),
+      log: (message) => {
+        this.logger.log(message);
+        this.noteLine(message);
+      },
       error: (message) => this.logger.error(message),
     } satisfies ConstructorParameters<typeof CallSession>[1];
   }

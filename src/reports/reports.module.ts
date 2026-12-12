@@ -5,11 +5,13 @@ import { PhoneOrder } from '../orders/phone-order.entity';
 import { CallLog } from './call-log.entity';
 import { ReportsController } from './reports.controller';
 import { ReportsService } from './reports.service';
+import { MissedCallsService } from './missed-calls.service';
+import { OrdersModule } from '../orders/orders.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([CallLog, PhoneOrder])],
+  imports: [TypeOrmModule.forFeature([CallLog, PhoneOrder]), OrdersModule],
   controllers: [ReportsController],
-  providers: [ReportsService, AdminKeyGuard],
-  exports: [ReportsService],
+  providers: [ReportsService, MissedCallsService, AdminKeyGuard],
+  exports: [ReportsService, MissedCallsService],
 })
 export class ReportsModule {}

@@ -16,6 +16,7 @@ import { PrintJobsService } from '../orders/print-jobs.service';
 import { bearerOf } from './device-auth.guard';
 import type { DeviceSession } from './device.entities';
 import { DevicesAuthService } from './devices-auth.service';
+import { MissedCallsService } from '../reports/missed-calls.service';
 import type { OrderEvent } from '../orders/order-events';
 
 export const DEVICES_WS_PATH = '/devices/ws';
@@ -48,6 +49,7 @@ export class DevicesGateway
     private readonly events: OrderEvents,
     private readonly printJobs: PrintJobsService,
     private readonly customers: CustomersService,
+    private readonly missed: MissedCallsService,
   ) {}
 
   onApplicationBootstrap() {
@@ -99,9 +101,10 @@ export class DevicesGateway
     const device = this.devices.get(ws);
     if (!device) return ws.close();
     try {
-      const [orders, printJobs] = await Promise.all([
+      const [orders, printJobs, missedCalls] = await Promise.all([
         this.customers.listOrders('pending', 100, device.locationId),
         this.printJobs.list(device.locationId, 'pending', 100),
+        this.missed.list(device.locationId).catch(() => []),
       ]);
       this.send(ws, {
         type: 'hello',
@@ -109,6 +112,7 @@ export class DevicesGateway
         locationId: device.locationId,
         orders,
         printJobs,
+        missedCalls,
       });
     } catch (e) {
       this.logger.error(`hello: ${(e as Error).message}`);
@@ -129,7 +133,9 @@ export class DevicesGateway
     const locationId =
       event.type === 'print.job'
         ? event.job.locationId
-        : event.order.locationId;
+        : event.type === 'missed.call'
+          ? event.call.locationId
+          : event.order.locationId;
     for (const ws of this.wss?.clients ?? []) {
       if (this.devices.get(ws)?.locationId === locationId) this.send(ws, event);
     }

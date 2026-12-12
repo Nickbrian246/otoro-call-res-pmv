@@ -18,6 +18,7 @@ import { PrintJobsService } from '../orders/print-jobs.service';
 import type { DeviceRequest } from './device-auth.guard';
 import { DeviceAuthGuard } from './device-auth.guard';
 import { DevicesAuthService } from './devices-auth.service';
+import { MissedCallsService } from '../reports/missed-calls.service';
 
 /**
  * Inicio de sesión de la tableta (sin token todavía). Dos formas:
@@ -66,7 +67,37 @@ export class DevicesController {
     private readonly customers: CustomersService,
     private readonly locations: LocationsService,
     private readonly auth: DevicesAuthService,
+    private readonly missed: MissedCallsService,
   ) {}
+
+  /** GET /devices/missed-calls?all=1 — Missed Orders: llamadas sin pedido (por defecto solo las no atendidas). */
+  @Get('missed-calls')
+  missedCalls(
+    @Req() req: DeviceRequest,
+    @Query('all') all?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.missed.list(
+      req.device.locationId,
+      all === '1' || all === 'true',
+      Number(limit) || 50,
+    );
+  }
+
+  /** POST /devices/missed-calls/:id/resolve { resolved?: boolean } — marcarla como atendida (o deshacer). */
+  @Post('missed-calls/:id/resolve')
+  @HttpCode(200)
+  resolveMissed(
+    @Req() req: DeviceRequest,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: { resolved?: unknown },
+  ) {
+    return this.missed.resolve(
+      id,
+      req.device.locationId,
+      body?.resolved !== false,
+    );
+  }
 
   /** GET /devices/me — la tableta y su sucursal. */
   @Get('me')

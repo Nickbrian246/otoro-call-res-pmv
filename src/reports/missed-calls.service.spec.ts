@@ -61,3 +61,13 @@ describe('MissedCallsService', () => {
     ]);
   });
 });
+
+describe('recentMissed (volvió a marcar)', () => {
+  it('tras una llamada sin pedido con plática, el mismo número cuenta como "volvió a marcar"', async () => {
+    const { service } = setup();
+    await service.saveMissed({ ...log, endedAt: new Date() } as CallLog, [
+      { who: 'customer', text: 'Chicken and shrimp combo.' },
+    ]);
+    await expect(service.recentMissed(1, '+12055551111')).resolves.toBe(true);
+  });
+});

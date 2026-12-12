@@ -50,6 +50,10 @@ export class Location {
   @Column({ name: 'house_rules', type: 'text', nullable: true })
   houseRules: string | null;
 
+  /** Dirección de la sucursal (la IA la dice si el cliente pregunta). null = la IA no la sabe. */
+  @Column({ type: 'varchar', length: 200, nullable: true })
+  address: string | null;
+
   /** Horario por día (ver hours.ts), lo pone el gerente en Staff Manager. null = sin horario. */
   @Column({ type: 'jsonb', nullable: true })
   hours: Hours | null;

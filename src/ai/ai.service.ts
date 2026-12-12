@@ -121,6 +121,7 @@ export class AiService {
         formatMenuForPrompt(items, categories),
         this.pickupWait,
         location.houseRules ?? '',
+        location.address ?? '',
       ),
       new OrderDraft(items),
       this.orders,

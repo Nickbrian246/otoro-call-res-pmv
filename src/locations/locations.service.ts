@@ -27,6 +27,8 @@ export interface LocationInput {
   houseRules?: unknown;
   /** Horario (ver hours.ts); null = sin horario. */
   hours?: unknown;
+  /** Dirección de la sucursal (texto); "" o null = sin dirección. */
+  address?: unknown;
 }
 
 /** Largo máximo de las reglas del negocio (el prompt no debe crecer sin control). */
@@ -113,6 +115,7 @@ export class LocationsService {
     if (input.houseRules !== undefined)
       loc.houseRules = parseHouseRules(input.houseRules);
     if (input.hours !== undefined) loc.hours = parseHours(input.hours);
+    if (input.address !== undefined) loc.address = parseAddress(input.address);
     return this.save(loc);
   }
 
@@ -199,4 +202,18 @@ function parseBool(v: unknown): boolean {
     throw new BadRequestException('active debe ser true o false.');
   }
   return v;
+}
+
+/** Dirección: texto de una línea, hasta 200 caracteres; vacío = null. */
+function parseAddress(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string') {
+    throw new BadRequestException('address must be text.');
+  }
+  const text = value
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001F\u007F]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text.slice(0, 200) || null;
 }

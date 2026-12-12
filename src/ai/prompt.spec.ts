@@ -20,4 +20,21 @@ describe('buildSystemPrompt: reglas de la casa', () => {
       /# House rules[\s\S]*Extra protein on a combo is \$8\.[\s\S]*# MENU\nMENU$/,
     );
   });
+
+  it('con dirección, la IA la sabe y ya no la trata como pregunta sin respuesta', () => {
+    const sin = buildSystemPrompt('Otoro', 'MENU', '');
+    expect(sin).toContain('Business questions (address, delivery');
+    expect(sin).not.toContain('Our address');
+    const con = buildSystemPrompt(
+      'Otoro',
+      'MENU',
+      '',
+      '',
+      '3435 South Shades Crest Road, Hoover, Alabama',
+    );
+    expect(con).toContain(
+      'Our address is 3435 South Shades Crest Road, Hoover, Alabama.',
+    );
+    expect(con).toContain('Business questions (delivery');
+  });
 });

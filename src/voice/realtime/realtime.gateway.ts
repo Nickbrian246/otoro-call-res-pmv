@@ -28,7 +28,7 @@ interface Pending {
 
 /** Lo que oye quien vuelve a marcar tras una llamada sin pedido, antes de pasar con el gerente. */
 export const CALLBACK_GREETING =
-  'Thank you for calling back, transferring you to the manager.';
+  'Transferring you to the manager, thank you for calling back.';
 
 /**
  * WebSocket al que Telnyx manda el audio de cada llamada en modo tiempo real (VOICE_ENGINE=realtime).

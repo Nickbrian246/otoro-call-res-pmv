@@ -173,7 +173,7 @@ export class RealtimeGateway
         ? CALLBACK_GREETING
         : this.ai.greeting(location),
       directToManager,
-      menuTerms: await this.ai.menuKeyterms(location.id).catch(() => []),
+      menuTerms: await this.ai.menuKeyterms(location).catch(() => []),
       transferTarget: async () =>
         (await this.managers.transferTarget(location.id))?.phone ?? null,
       log: (m) => this.logger.log(m),

@@ -29,7 +29,18 @@ export interface LocationInput {
   hours?: unknown;
   /** Dirección de la sucursal (texto); "" o null = sin dirección. */
   address?: unknown;
+  /** Cómo nombran los clientes los platillos (texto, inglés); "" o null = sin alias. */
+  nameHints?: unknown;
+  /** Palabras para el reconocimiento de voz (lista de textos, o un texto con una por línea); [] o null = ninguna. */
+  speechTerms?: unknown;
+  /** Tiempo para recoger que dice la IA ("20 to 25 minutes"); "" o null = el de siempre. */
+  pickupWait?: unknown;
 }
+
+/** Largo máximo de los alias (el prompt no debe crecer sin control). */
+export const MAX_NAME_HINTS = 3000;
+/** Tope de palabras para el reconocimiento de voz: con demasiadas "oye" platillos que nadie dijo. */
+export const MAX_SPEECH_TERMS = 40;
 
 /** Largo máximo de las reglas del negocio (el prompt no debe crecer sin control). */
 export const MAX_HOUSE_RULES = 4000;
@@ -116,6 +127,12 @@ export class LocationsService {
       loc.houseRules = parseHouseRules(input.houseRules);
     if (input.hours !== undefined) loc.hours = parseHours(input.hours);
     if (input.address !== undefined) loc.address = parseAddress(input.address);
+    if (input.nameHints !== undefined)
+      loc.nameHints = parseNameHints(input.nameHints);
+    if (input.speechTerms !== undefined)
+      loc.speechTerms = parseSpeechTerms(input.speechTerms);
+    if (input.pickupWait !== undefined)
+      loc.pickupWait = parsePickupWait(input.pickupWait);
     return this.save(loc);
   }
 
@@ -216,4 +233,61 @@ function parseAddress(value: unknown): string | null {
     .replace(/\s+/g, ' ')
     .trim();
   return text.slice(0, 200) || null;
+}
+
+/** Alias: texto libre de hasta MAX_NAME_HINTS caracteres; vacío = null. */
+function parseNameHints(value: unknown): string | null {
+  if (value === null) return null;
+  if (typeof value !== 'string') {
+    throw new BadRequestException('nameHints must be text.');
+  }
+  // eslint-disable-next-line no-control-regex
+  const text = value.replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, '').trim();
+  if (text.length > MAX_NAME_HINTS) {
+    throw new BadRequestException(
+      `nameHints is too long (max ${MAX_NAME_HINTS} characters).`,
+    );
+  }
+  return text || null;
+}
+
+/** Palabras para el reconocimiento de voz: lista o texto (una por línea o separadas por coma), 2–40 letras cada una. */
+function parseSpeechTerms(value: unknown): string[] | null {
+  if (value === null) return null;
+  const raw = Array.isArray(value)
+    ? value
+    : typeof value === 'string'
+      ? value.split(/[\n,]/)
+      : null;
+  if (!raw || raw.some((t) => typeof t !== 'string')) {
+    throw new BadRequestException('speechTerms must be a list of words.');
+  }
+  const terms = [
+    ...new Set(
+      (raw as string[])
+        .map((t) => t.replace(/\s+/g, ' ').trim())
+        .filter((t) => t.length >= 2 && t.length <= 40),
+    ),
+  ];
+  if (terms.length > MAX_SPEECH_TERMS) {
+    throw new BadRequestException(
+      `Too many speech terms (max ${MAX_SPEECH_TERMS}).`,
+    );
+  }
+  return terms.length ? terms : null;
+}
+
+/** Tiempo para recoger: texto corto en inglés ("20 to 25 minutes"); vacío = null. */
+function parsePickupWait(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string') {
+    throw new BadRequestException('pickupWait must be text.');
+  }
+  const text = value.replace(/\s+/g, ' ').trim();
+  if (text.length > 60) {
+    throw new BadRequestException(
+      'pickupWait is too long (max 60 characters).',
+    );
+  }
+  return text || null;
 }

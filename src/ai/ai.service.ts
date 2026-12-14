@@ -11,33 +11,6 @@ import { CallContext, Conversation } from './conversation';
 import { buildSystemPrompt } from './prompt';
 
 /** Palabras del menú que el teléfono suele confundir ("crab rangoon" → "crappling room"). */
-export const MENU_KEYTERMS = [
-  'Crab Rangoon',
-  'Gyoza',
-  'Edamame',
-  'Calamari',
-  'Shrimp Tempura',
-  'Soft Shell Crab',
-  'Fire Cracker Shrimp',
-  'Teriyaki',
-  'Sriracha',
-  'Sweet Chili',
-  'Hibachi',
-  'Bento',
-  'Filet Mignon',
-  'Mahi Mahi',
-  'Scallops',
-  'Sesame',
-  'yum yum',
-  'medium rare',
-  'medium well',
-  'well done',
-  'combo',
-  'dinner',
-  'noodles',
-  'fried rice',
-  'steamed rice',
-];
 
 @Injectable()
 export class AiService {
@@ -73,6 +46,11 @@ export class AiService {
     return spokenRestaurantName(this.brand, location.name);
   }
 
+  /** Tiempo para recoger de la sucursal (Staff Manager); si no tiene, el de CALL_PICKUP_WAIT. */
+  pickupWaitFor(location: Pick<Location, 'pickupWait'>): string {
+    return (location.pickupWait ?? '').trim() || this.pickupWait.trim();
+  }
+
   greeting(location: Pick<Location, 'name'>): string {
     return `${greetingName(this.brand, location.name)}. What can I get you?`;
   }
@@ -81,8 +59,10 @@ export class AiService {
    * Términos para el reconocimiento de voz (Deepgram keyterms): solo lo difícil de oír por teléfono.
    * Pocos y relevantes (~40): con demasiados, el reconocimiento "oye" platillos que nadie dijo.
    */
-  async menuKeyterms(locationId: number): Promise<string[]> {
-    const items = await this.menu.getActiveItems(locationId);
+  async menuKeyterms(
+    location: Pick<Location, 'id' | 'speechTerms'>,
+  ): Promise<string[]> {
+    const items = await this.menu.getActiveItems(location.id);
     const clean = (s: string) =>
       s
         .replace(/[^\p{L}\s]/gu, ' ')
@@ -91,7 +71,8 @@ export class AiService {
     const rolls = items
       .filter((i) => i.categoryName === 'sushi')
       .map((i) => clean(i.displayName));
-    return [...new Set([...MENU_KEYTERMS, ...rolls])]
+    // Las palabras difíciles las pone cada restaurante en Staff Manager; los rolls salen solos del menú.
+    return [...new Set([...(location.speechTerms ?? []), ...rolls])]
       .filter((n) => n.length >= 3 && n.length <= 40)
       .slice(0, 50);
   }
@@ -119,9 +100,10 @@ export class AiService {
       buildSystemPrompt(
         spokenRestaurantName(this.brand, location.name),
         formatMenuForPrompt(items, categories),
-        this.pickupWait,
+        this.pickupWaitFor(location),
         location.houseRules ?? '',
         location.address ?? '',
+        location.nameHints ?? '',
       ),
       new OrderDraft(items),
       this.orders,
@@ -130,7 +112,7 @@ export class AiService {
         caller,
         locationId: location.id,
         hours: location.hours,
-        pickupWait: this.pickupWait.trim() || '10 to 15 minutes',
+        pickupWait: this.pickupWaitFor(location) || '10 to 15 minutes',
       },
       this.greeting(location),
     );

@@ -37,4 +37,21 @@ describe('buildSystemPrompt: reglas de la casa', () => {
     );
     expect(con).toContain('Business questions (delivery');
   });
+
+  it('los alias van solo si la sucursal los tiene', () => {
+    const sin = buildSystemPrompt('Otoro', 'MENU', '');
+    expect(sin).not.toContain('How callers name dishes:');
+    expect(sin).not.toContain('hibachi');
+    const con = buildSystemPrompt(
+      'Otoro',
+      'MENU',
+      '',
+      '',
+      '',
+      '- "chicken plate" is the Chicken Special.',
+    );
+    expect(con).toMatch(
+      /How callers name dishes:[\s\S]*"chicken plate" is the Chicken Special\.[\s\S]*# Menu/,
+    );
+  });
 });

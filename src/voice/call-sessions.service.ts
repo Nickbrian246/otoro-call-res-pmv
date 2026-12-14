@@ -285,7 +285,7 @@ export class CallSessionsService implements OnApplicationShutdown {
         // Una vez Telnyx dejó de mandar transcripciones con keyterms (llamadas sordas): por eso solo
         // con TELNYX_STT_KEYTERMS=true (todos) o para los números de TELNYX_STT_KEYTERMS_CALLERS (prueba).
         ...(keytermsFor(from)
-          ? { keyterms: () => this.ai.menuKeyterms(location.id) }
+          ? { keyterms: () => this.ai.menuKeyterms(location) }
           : {}),
       },
       // Con Deepgram Flux el fin de frase lo detecta el modelo (más preciso): basta una espera corta.

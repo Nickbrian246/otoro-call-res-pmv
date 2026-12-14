@@ -21,7 +21,7 @@ const MAX_LINE_CHARS = 600;
 /** Si el cliente vuelve a marcar dentro de este tiempo después de una llamada sin pedido, va directo al gerente. */
 export const CALLBACK_TO_MANAGER_MS = 15 * 60 * 1000;
 
-const SUMMARY_PROMPT = `You summarize a phone call to a fast-food restaurant (Otoro Hibachi) that ended WITHOUT an order, so the staff can call the customer back.
+const SUMMARY_PROMPT = `You summarize a phone call to a restaurant that ended WITHOUT an order, so the staff can call the customer back.
 Write 1 to 3 short sentences in plain English: what the customer wanted (dishes, quantities), where it went wrong (couldn't hear, got confused, a question the assistant couldn't answer, hung up), and anything useful for the callback.
 Only use what is in the conversation. No greetings, no phone number, no advice.`;
 

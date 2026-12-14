@@ -54,6 +54,24 @@ export class Location {
   @Column({ type: 'varchar', length: 200, nullable: true })
   address: string | null;
 
+  /**
+   * Cómo nombran los clientes los platillos de esta sucursal (alias, atajos), en inglés y texto libre, desde Staff
+   * Manager. Va al prompt en "How callers name dishes". null = sin alias (la IA solo usa los nombres del menú).
+   */
+  @Column({ name: 'name_hints', type: 'text', nullable: true })
+  nameHints: string | null;
+
+  /**
+   * Palabras difíciles de oír por teléfono para el reconocimiento de voz (Deepgram keyterms), una por línea.
+   * null = solo los nombres de los rolls del menú.
+   */
+  @Column({ name: 'speech_terms', type: 'text', array: true, nullable: true })
+  speechTerms: string[] | null;
+
+  /** Tiempo para recoger que dice la IA, en inglés ("20 to 25 minutes"). null = el de CALL_PICKUP_WAIT. */
+  @Column({ name: 'pickup_wait', type: 'varchar', length: 60, nullable: true })
+  pickupWait: string | null;
+
   /** Horario por día (ver hours.ts), lo pone el gerente en Staff Manager. null = sin horario. */
   @Column({ type: 'jsonb', nullable: true })
   hours: Hours | null;

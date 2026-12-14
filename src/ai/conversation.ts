@@ -1019,15 +1019,15 @@ export class Conversation {
       customerName: customerName.slice(0, 100),
       confirmedAt: new Date().toISOString(),
       pickupAt: pickupAt ? pickupAt.toISOString() : null,
-    })) as { id?: number } | undefined;
+    })) as { id?: number; number?: number | null } | undefined;
     this.confirmed = true;
-    this.orderNumber = saved?.id;
+    this.orderNumber = saved?.number ?? saved?.id;
     this.readyAt = pickupAt ? formatPickup(pickupAt) : undefined;
     this.orderName = customerName.slice(0, 100);
     return {
       ok: true,
       total: snapshot.total,
-      ...(saved?.id ? { order_number: saved.id } : {}),
+      ...(this.orderNumber ? { order_number: this.orderNumber } : {}),
       ...(pickupAt ? { ready_for_pickup_at: formatPickup(pickupAt) } : {}),
     };
   }

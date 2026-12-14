@@ -22,6 +22,9 @@ export interface OrderSink {
   submit(order: ConfirmedOrder): unknown;
 }
 
+/** Clave del candado de Postgres para numerar pedidos (junto con la sucursal). */
+const ORDER_NUMBER_LOCK = 4242;
+
 @Injectable()
 export class OrdersService implements OrderSink {
   private readonly logger = new Logger(OrdersService.name);
@@ -40,18 +43,31 @@ export class OrdersService implements OrderSink {
    * recordar lo que pide cada cliente) se avisa a la tableta y se manda el ticket a la cola de impresión.
    */
   async submit(order: ConfirmedOrder): Promise<PhoneOrder> {
-    const saved = await this.orders.save(
-      this.orders.create({
-        callId: order.callId.slice(0, 200),
-        locationId: order.locationId,
-        customerPhone: order.customerPhone.slice(0, 32),
-        customerName: order.customerName.slice(0, 100),
-        lines: order.lines,
-        total: order.total,
-        status: 'pending',
-        pickupAt: order.pickupAt ? new Date(order.pickupAt) : null,
-      }),
-    );
+    // El número corre por sucursal. El candado (por sucursal) evita que dos llamadas al mismo tiempo
+    // saquen el mismo número.
+    const saved = await this.orders.manager.transaction(async (m) => {
+      await m.query('SELECT pg_advisory_xact_lock($1, $2)', [
+        ORDER_NUMBER_LOCK,
+        order.locationId,
+      ]);
+      const [row] = await m.query<{ next: number | string }[]>(
+        'SELECT COALESCE(MAX(number), 0) + 1 AS next FROM phone_orders WHERE location_id = $1',
+        [order.locationId],
+      );
+      return m.getRepository(PhoneOrder).save(
+        m.getRepository(PhoneOrder).create({
+          number: Number(row?.next ?? 1),
+          callId: order.callId.slice(0, 200),
+          locationId: order.locationId,
+          customerPhone: order.customerPhone.slice(0, 32),
+          customerName: order.customerName.slice(0, 100),
+          lines: order.lines,
+          total: order.total,
+          status: 'pending',
+          pickupAt: order.pickupAt ? new Date(order.pickupAt) : null,
+        }),
+      );
+    });
     if (order.customerPhone) {
       // Recuerda el nombre que dio; los contadores se mueven al cerrar el pedido.
       await this.customers
@@ -66,9 +82,13 @@ export class OrdersService implements OrderSink {
     await this.printJobs
       .enqueue(saved)
       .catch((error: Error) =>
-        this.logger.error(`Ticket #${saved.id}: ${error.message}`),
+        this.logger.error(
+          `Ticket #${saved.number ?? saved.id}: ${error.message}`,
+        ),
       );
-    console.log(`\n🍣 ===== NUEVA ORDEN #${saved.id} =====`);
+    console.log(
+      `\n🍣 ===== NUEVA ORDEN #${saved.number ?? saved.id} (id ${saved.id}) =====`,
+    );
     console.log(JSON.stringify(order, null, 2));
     console.log('==========================\n');
     return saved;

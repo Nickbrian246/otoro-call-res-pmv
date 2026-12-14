@@ -143,14 +143,14 @@ export class ReportsService {
       this.calls.query<Record<string, unknown>[]>(
         `SELECT c.id, c.call_id AS "callId", c.caller_phone AS "callerPhone", c.started_at AS "startedAt",
                 c.duration_sec AS "durationSec", c.telnyx_cost::float AS "telnyxCost", c.billed_sec AS "billedSec", c.outcome, c.order_id AS "orderId", o.total AS "orderTotal",
-                o.customer_name AS "customerName"
+                o.customer_name AS "customerName", o.number AS "orderNumber"
            FROM call_logs c LEFT JOIN phone_orders o ON o.id = c.order_id
           WHERE c.location_id = $1 AND c.started_at >= ${start} AND c.started_at < ${end}
           ORDER BY c.started_at DESC LIMIT ${MAX_ROWS}`,
         [locationId, from, to],
       ),
       this.orders.query<Record<string, unknown>[]>(
-        `SELECT id, customer_name AS "customerName", customer_phone AS "customerPhone", total, status,
+        `SELECT id, number, customer_name AS "customerName", customer_phone AS "customerPhone", total, status,
                 lines, created_at AS "createdAt"
            FROM phone_orders
           WHERE location_id = $1 AND created_at >= ${start} AND created_at < ${end}

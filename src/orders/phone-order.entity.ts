@@ -37,6 +37,10 @@ export class PhoneOrder {
   @Column({ name: 'location_id', type: 'int', default: 1 })
   locationId: number;
 
+  /** Número de pedido que oye el cliente: corre por sucursal (cada restaurante tiene su propia cuenta). */
+  @Column({ type: 'int', nullable: true })
+  number: number | null;
+
   @Column({ name: 'call_id', length: 200 })
   callId: string;
 

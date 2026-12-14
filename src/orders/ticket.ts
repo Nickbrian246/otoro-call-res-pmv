@@ -120,7 +120,7 @@ export function renderTicket(
           return wrap(f.label ? `${f.label}: ${value}` : value, width, '  ');
         })
       : [
-          `${t.order} #${order.id}`,
+          `${t.order} #${order.number ?? order.id}`,
           ...wrap(`${t.name}: ${order.customerName}`, width, '  '),
           ...(settings.showPhone
             ? [`${t.phone}: ${order.customerPhone || '-'}`]
@@ -170,7 +170,7 @@ function fieldValue(
 ): string {
   switch (f.source) {
     case 'order':
-      return `#${order.id}`;
+      return `#${order.number ?? order.id}`;
     case 'name':
       return order.customerName;
     case 'phone':

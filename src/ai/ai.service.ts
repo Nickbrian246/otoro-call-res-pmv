@@ -52,7 +52,8 @@ export class AiService {
   }
 
   greeting(location: Pick<Location, 'name'>): string {
-    return `${greetingName(this.brand, location.name)}. What can I get you?`;
+    // Con "!" la voz HD dice el nombre con más fuerza y firmeza (esa voz no acepta SSML de volumen).
+    return `${greetingName(this.brand, location.name)}! What can I get you?`;
   }
 
   /**

@@ -20,6 +20,14 @@ const GO_AHEAD: Record<CallLanguage, string> = {
   es: 'Perdón, adelante.',
 };
 
+/** Silencio que se espera antes de "Anything else?" mientras el cliente va pidiendo. */
+export const ORDERING_SILENCE_MS = 15_000;
+
+/** "Mm-hm." / "Ajá.": la IA solo indica que sigue escuchando. */
+export function isListeningAck(spoken: string): boolean {
+  return /^\s*(?:mm-?hm+|uh-?huh|aj[aá]|uj[uú])[.!]?\s*$/i.test(spoken);
+}
+
 /** Lo que dijo la IA es la pregunta corta de seguir pidiendo ("Perfect, anything else?"). */
 export function asksAnythingElse(spoken: string): boolean {
   return /anything else|algo m[aá]s/i.test(spoken);
@@ -338,8 +346,18 @@ export class CallSession {
     clearTimeout(this.silenceTimer);
     // Si la IA acaba de preguntar algo, se espera el silencio largo; si solo dijo "Perfect.", la
     // pausa corta para que el cliente agregue o cambie algo antes de "Anything else?".
-    const short = this.shortAck;
-    const ms = short ? (this.deps.pauseMs ?? 0) : (this.deps.silenceMs ?? 0);
+    // "Mm-hm." mientras dicta su pedido no es una pausa corta: se le deja seguir pensando.
+    const listening = isListeningAck(this.lastSpoken);
+    const short = this.shortAck && !listening;
+    let ms = short ? (this.deps.pauseMs ?? 0) : (this.deps.silenceMs ?? 0);
+    // Pidiendo (ya hay platillos y la IA dijo "anything else?" o "Mm-hm."): más tiempo antes de
+    // volver a preguntar, para no apurar a quien dicta un pedido grande.
+    if (
+      ms &&
+      this.conversation?.hasItems &&
+      (listening || asksAnythingElse(this.lastSpoken))
+    )
+      ms = Math.max(ms, ORDERING_SILENCE_MS);
     if (!ms || this.ended || this.transferring || this.after || this.current)
       return;
     if (this.silencePrompts >= 2) {

@@ -9,6 +9,7 @@ import {
   CallSession,
   ConversationLike,
   isFiller,
+  isListeningAck,
   isShortAck,
   looksUnfinished,
 } from './call-session';
@@ -326,6 +327,14 @@ describe('CallSession: sigue pidiendo encima de "Anything else?"', () => {
     session.onTranscript('wait one more thing', false);
     await Promise.resolve();
     expect(spoken()).not.toContain('Oh, sorry, go ahead.');
+  });
+});
+
+describe('isListeningAck', () => {
+  it('reconoce "Mm-hm." y "Ajá."', () => {
+    expect(isListeningAck('Mm-hm.')).toBe(true);
+    expect(isListeningAck('Ajá.')).toBe(true);
+    expect(isListeningAck('Perfect, anything else?')).toBe(false);
   });
 });
 

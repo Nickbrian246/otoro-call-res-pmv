@@ -10,6 +10,7 @@ import {
   ConversationLike,
   isFiller,
   isListeningAck,
+  isQuestion,
   isShortAck,
   looksUnfinished,
 } from './call-session';
@@ -327,6 +328,15 @@ describe('CallSession: sigue pidiendo encima de "Anything else?"', () => {
     session.onTranscript('wait one more thing', false);
     await Promise.resolve();
     expect(spoken()).not.toContain('Oh, sorry, go ahead.');
+  });
+});
+
+describe('isQuestion', () => {
+  it('una pregunta de verdad espera; "anything else?" no', () => {
+    expect(isQuestion('Which roll did you want?')).toBe(true);
+    expect(isQuestion('¿Con arroz frito?')).toBe(true);
+    expect(isQuestion('Perfect, anything else?')).toBe(false);
+    expect(isQuestion('Mm-hm.')).toBe(false);
   });
 });
 

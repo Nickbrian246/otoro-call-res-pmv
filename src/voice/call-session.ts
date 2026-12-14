@@ -20,6 +20,14 @@ const GO_AHEAD: Record<CallLanguage, string> = {
   es: 'Perdón, adelante.',
 };
 
+/** Silencio del cliente antes de hacerle una pregunta (no se le pregunta encima). */
+export const QUESTION_WAIT_MS = 2_500;
+
+/** Una frase que le pregunta algo al cliente (no cuenta "anything else?", que es para seguir pidiendo). */
+export function isQuestion(sentence: string): boolean {
+  return /[?¿]/.test(sentence) && !asksAnythingElse(sentence);
+}
+
 /** Silencio que se espera antes de "Anything else?" mientras el cliente va pidiendo. */
 export const ORDERING_SILENCE_MS = 15_000;
 
@@ -177,6 +185,8 @@ export class CallSession {
   private spokenHeard: string[] = [];
   /** Lo último que dijo la IA y si ya cedió la palabra en este turno (ver GO_AHEAD). */
   private lastSpoken = '';
+  /** Última vez que el cliente dijo algo (también a medias). */
+  private lastVoiceAt = 0;
   private saidGoAhead = false;
   /** Medición de latencia: cuándo llegó la última frase final del cliente y cuándo se le contestó. */
   private lastHeardAt = 0;
@@ -247,6 +257,7 @@ export class CallSession {
     // El cliente está hablando: se reinicia la espera de silencio.
     clearTimeout(this.silenceTimer);
     this.silencePrompts = 0;
+    this.lastVoiceAt = Date.now();
     if (!isFinal) {
       // Habló después de la despedida: no se cuelga mientras termina de hablar.
       if (this.after === 'hangup' && this.pendingSpeech === 0) {
@@ -443,6 +454,15 @@ export class CallSession {
     this.current?.abort();
   }
 
+  /** Espera hasta que el cliente lleve [ms] sin hablar (vuelve a contar si habla mientras). */
+  private async quietFor(ms: number): Promise<void> {
+    for (;;) {
+      const left = this.lastVoiceAt + ms - Date.now();
+      if (left <= 0 || this.ended) return;
+      await new Promise((r) => setTimeout(r, Math.min(left, 500)));
+    }
+  }
+
   get isEnded() {
     return this.ended;
   }
@@ -465,9 +485,12 @@ export class CallSession {
     const drain = () => {
       while (sentences.length) {
         const sentence = sentences.shift()!;
-        sent = sent.then(() =>
-          controller.signal.aborted ? undefined : this.speak(sentence),
-        );
+        sent = sent.then(async () => {
+          // Una pregunta no se le hace al cliente mientras habla: se espera a que lleve
+          // QUESTION_WAIT_MS callado. Si vuelve a hablar, la respuesta se cancela (ver onTranscript).
+          if (isQuestion(sentence)) await this.quietFor(QUESTION_WAIT_MS);
+          return controller.signal.aborted ? undefined : this.speak(sentence);
+        });
       }
     };
     try {

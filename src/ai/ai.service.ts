@@ -111,6 +111,7 @@ export class AiService {
         ...call,
         caller,
         locationId: location.id,
+        locationName: location.name,
         hours: location.hours,
         pickupWait: this.pickupWaitFor(location) || '10 to 15 minutes',
       },

@@ -106,13 +106,15 @@ export class CallSessionsService implements OnApplicationShutdown {
       case 'call.initiated':
         // Solo contestamos las llamadas que entran; la pierna saliente del gerente no.
         if (payload.direction !== 'incoming') return;
-        this.logger.log(`[${id}] llamada de ${payload.from}`);
         {
           // La sucursal sale del número marcado; si no se encuentra, contesta la principal.
           const location = await this.locations
             .forCalledNumber(payload.to ?? '')
             .catch(() => this.locations.main());
-          this.logger.log(`[${id}] sucursal ${location.name}`);
+          this.locationOf.set(id, location.name);
+          this.logger.log(
+            `${this.tag(id)} llamada de ${payload.from} a ${payload.to ?? '?'} (sucursal ${location.name})`,
+          );
           this.reports.callStarted(id, location.id, payload.from ?? '');
           // Fuera de horario no se enciende la IA: se contesta, se dice la disculpa con el horario y se cuelga.
           const closed = closedMessage(
@@ -120,7 +122,9 @@ export class CallSessionsService implements OnApplicationShutdown {
             this.ai.spokenName(location),
           );
           if (closed) {
-            this.logger.log(`[${id}] fuera de horario: mensaje y se cuelga`);
+            this.logger.log(
+              `${this.tag(id)} fuera de horario: mensaje y se cuelga`,
+            );
             this.closedCalls.set(id, closed);
             await this.telnyx.answer(
               id,
@@ -133,7 +137,7 @@ export class CallSessionsService implements OnApplicationShutdown {
           ).includes((payload.from ?? '').replace(/[^\d+]/g, ''));
           if (classicTest) {
             this.logger.log(
-              `[${id}] número de prueba: modo por partes (Deepgram + modelo de texto + voz)`,
+              `${this.tag(id)} número de prueba: modo por partes (Deepgram + modelo de texto + voz)`,
             );
           }
           // Volvió a marcar poco después de colgar sin pedido: directo al gerente (si hay uno).
@@ -143,7 +147,7 @@ export class CallSessionsService implements OnApplicationShutdown {
             .catch(() => false);
           if (callback)
             this.logger.log(
-              `[${id}] volvió a marcar tras una llamada sin pedido: directo al gerente`,
+              `${this.tag(id)} volvió a marcar tras una llamada sin pedido: directo al gerente`,
             );
           if (this.realtime.enabled && !classicTest) {
             // Voz en tiempo real: el audio va por WebSocket a OpenAI Realtime (ver realtime/).
@@ -238,7 +242,8 @@ export class CallSessionsService implements OnApplicationShutdown {
         }
         this.sessions.get(id)?.dispose();
         if (this.sessions.delete(id))
-          this.logger.log(`[${id}] llamada terminada`);
+          this.logger.log(`${this.tag(id)} llamada terminada`);
+        this.locationOf.delete(id);
         return;
 
       default:
@@ -247,6 +252,14 @@ export class CallSessionsService implements OnApplicationShutdown {
   }
 
   /** Missed Orders: guarda lo que dijeron el cliente y la IA (vienen en el log como "[id] cliente: …"). */
+  /** Sucursal de cada llamada en curso, para ponerla en los logs. */
+  private readonly locationOf = new Map<string, string>();
+
+  /** "[Leeds · v3:…]" (o "[v3:…]" si todavía no se sabe la sucursal). */
+  private tag(id: string): string {
+    return withLocation(`[${id}]`, this.locationOf.get(id));
+  }
+
   private noteLine(message: string): void {
     const m = /^\[([^\]]+)\] (cliente|asistente): ([\s\S]+)$/.exec(message);
     if (m)
@@ -256,11 +269,11 @@ export class CallSessionsService implements OnApplicationShutdown {
   /** Cuelga una llamada fuera de horario (una sola vez). */
   private async hangupClosed(id: string, why: string): Promise<void> {
     if (!this.closedCalls.delete(id)) return;
-    this.logger.log(`[${id}] fuera de horario: se cuelga (${why})`);
+    this.logger.log(`${this.tag(id)} fuera de horario: se cuelga (${why})`);
     await this.telnyx
       .hangup(id)
       .catch((e: Error) =>
-        this.logger.error(`[${id}] no se pudo colgar: ${e.message}`),
+        this.logger.error(`${this.tag(id)} no se pudo colgar: ${e.message}`),
       );
   }
 
@@ -298,11 +311,20 @@ export class CallSessionsService implements OnApplicationShutdown {
       pauseMs: this.config.get<number>('callPauseMs') ?? 1_300,
       transferTarget: async () =>
         (await this.managers.transferTarget(location.id))?.phone ?? null,
+      // Cada línea de la llamada lleva la sucursal: "[Leeds · v3:…] cliente: …".
       log: (message) => {
-        this.logger.log(message);
+        this.logger.log(withLocation(message, location.name));
         this.noteLine(message);
       },
-      error: (message) => this.logger.error(message),
+      error: (message) =>
+        this.logger.error(withLocation(message, location.name)),
     } satisfies ConstructorParameters<typeof CallSession>[1];
   }
+}
+
+/** "[v3:abc] cliente: hola" → "[Leeds · v3:abc] cliente: hola" (sin sucursal o sin "[", igual). */
+export function withLocation(message: string, location?: string): string {
+  return location && message.startsWith('[')
+    ? `[${location} · ${message.slice(1)}`
+    : message;
 }

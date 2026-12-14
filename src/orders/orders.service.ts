@@ -10,6 +10,8 @@ import { PrintJobsService } from './print-jobs.service';
 export interface ConfirmedOrder extends OrderSnapshot {
   callId: string;
   locationId: number;
+  /** Nombre de la sucursal, solo para los logs. */
+  locationName?: string;
   customerPhone: string;
   customerName: string;
   confirmedAt: string;
@@ -77,17 +79,18 @@ export class OrdersService implements OrderSink {
         )
         .catch((error: Error) => this.logger.error(error.message));
     }
+    const where = order.locationName || `sucursal ${order.locationId}`;
     // Aviso a la tableta y ticket para la impresora. Si algo de esto falla, el pedido ya quedó guardado.
     this.events.emit({ type: 'order.created', order: saved });
     await this.printJobs
       .enqueue(saved)
       .catch((error: Error) =>
         this.logger.error(
-          `Ticket #${saved.number ?? saved.id}: ${error.message}`,
+          `Ticket #${saved.number ?? saved.id} (${where}): ${error.message}`,
         ),
       );
     console.log(
-      `\n🍣 ===== NUEVA ORDEN #${saved.number ?? saved.id} (id ${saved.id}) =====`,
+      `\n🍣 ===== NUEVA ORDEN #${saved.number ?? saved.id} · ${where} (id ${saved.id}) =====`,
     );
     console.log(JSON.stringify(order, null, 2));
     console.log('==========================\n');

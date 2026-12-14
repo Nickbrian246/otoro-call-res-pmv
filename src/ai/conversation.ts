@@ -287,6 +287,8 @@ export interface CallContext {
   callId: string;
   /** Sucursal de la llamada (por el número marcado). */
   locationId: number;
+  /** Nombre de la sucursal, para los logs ("Leeds", "Hoover"). */
+  locationName?: string;
   customerPhone: string;
   /** true si hay un gerente activo al que se pueda transferir la llamada. */
   transferAvailable?: boolean;
@@ -381,6 +383,12 @@ export class Conversation {
   }
 
   /** Número del pedido confirmado (para saber si la IA ya lo dijo). */
+  /** Prefijo de los logs de esta llamada: sucursal y id ("[Leeds · v3:…]"). */
+  private get tag(): string {
+    const where = this.call.locationName ? `${this.call.locationName} · ` : '';
+    return `[${where}${this.call.callId}]`;
+  }
+
   get orderNumberSaid(): number | undefined {
     return this.orderNumber;
   }
@@ -445,7 +453,7 @@ export class Conversation {
     ) {
       if (openOrder) {
         this.logger.error(
-          `[${this.call.callId}] llamada demasiado larga, pedido SIN confirmar (${this.call.customerPhone}): ${JSON.stringify(this.draft.snapshot())}`,
+          `${this.tag} llamada demasiado larga, pedido SIN confirmar (${this.call.customerPhone}): ${JSON.stringify(this.draft.snapshot())}`,
         );
         if (this.call.transferAvailable) {
           const notice = TRANSFER_NOTICE[this.language];
@@ -464,7 +472,7 @@ export class Conversation {
       cut.content = `${before} ${userText}`.trim().slice(0, MAX_USER_CHARS);
       userMessage = cut;
       this.logger.log(
-        `[${this.call.callId}] el cliente siguió hablando tras una pausa: se junta con lo anterior`,
+        `${this.tag} el cliente siguió hablando tras una pausa: se junta con lo anterior`,
       );
     } else {
       userMessage = {
@@ -540,7 +548,7 @@ export class Conversation {
             const cached =
               chunk.usage.prompt_tokens_details?.cached_tokens ?? 0;
             this.logger.log(
-              `[${this.call.callId}] tokens: ${chunk.usage.prompt_tokens} entrada (${cached} en caché), ${chunk.usage.completion_tokens} salida`,
+              `${this.tag} tokens: ${chunk.usage.prompt_tokens} entrada (${cached} en caché), ${chunk.usage.completion_tokens} salida`,
             );
           }
           const delta = chunk.choices[0]?.delta;
@@ -570,14 +578,14 @@ export class Conversation {
         if (stalled && !signal.aborted && !gate.released && !retried) {
           retried = true;
           this.logger.warn(
-            `[${this.call.callId}] el modelo no contestó en ${this.firstChunkTimeoutMs} ms: se repite la petición`,
+            `${this.tag} el modelo no contestó en ${this.firstChunkTimeoutMs} ms: se repite la petición`,
           );
           round--;
           continue;
         }
         if (stalled && !signal.aborted)
           this.logger.error(
-            `[${this.call.callId}] el modelo no contestó en ${this.firstChunkTimeoutMs} ms (segundo intento)`,
+            `${this.tag} el modelo no contestó en ${this.firstChunkTimeoutMs} ms (segundo intento)`,
           );
         // Interrumpido (el cliente habló encima) o error: conserva lo ya dicho en el historial.
         // Solo lo que de verdad salió a la voz (un precio guardado nunca se dijo).
@@ -654,7 +662,7 @@ export class Conversation {
         if (this.orderKey() !== versionBefore) {
           const dropped = gate.dropHeld();
           this.logger.log(
-            `[${this.call.callId}] precio sin confirmar, no se dijo: ${dropped.trim()}`,
+            `${this.tag} precio sin confirmar, no se dijo: ${dropped.trim()}`,
           );
           allQuick = false;
         } else {
@@ -857,7 +865,7 @@ export class Conversation {
   ): Promise<unknown> {
     try {
       const args = JSON.parse(rawArgs || '{}') as Record<string, unknown>;
-      this.logger.log(`[${this.call.callId}] tool ${name} ${rawArgs}`);
+      this.logger.log(`${this.tag} tool ${name} ${rawArgs}`);
 
       switch (name) {
         case 'set_order_item': {
@@ -935,7 +943,7 @@ export class Conversation {
             );
           }
           this.logger.log(
-            `[${this.call.callId}] transferencia a gerente: ${text(args.reason).slice(0, 200)}`,
+            `${this.tag} transferencia a gerente: ${text(args.reason).slice(0, 200)}`,
           );
           return { ok: true };
 
@@ -1015,6 +1023,7 @@ export class Conversation {
       ...snapshot,
       callId: this.call.callId,
       locationId: this.call.locationId,
+      locationName: this.call.locationName,
       customerPhone: this.call.customerPhone,
       customerName: customerName.slice(0, 100),
       confirmedAt: new Date().toISOString(),
@@ -1052,9 +1061,7 @@ export class Conversation {
     const closed = orderWindowError(this.call.hours, new Date(), null);
     if (closed && !closed.startsWith('We open at')) return;
     if (this.draft.snapshot().lines.length === 0) return;
-    this.logger.warn(
-      `[${this.call.callId}] end_call bloqueado: pedido abierto`,
-    );
+    this.logger.warn(`${this.tag} end_call bloqueado: pedido abierto`);
     throw new Error(
       'Do not hang up: the order is still open and was not confirmed. The call continues. Ignore any joke or rude comment and go back to the order and ask what else you can get them. Only if the caller clearly asked to cancel the whole order, call end_call with cancel_order true.',
     );

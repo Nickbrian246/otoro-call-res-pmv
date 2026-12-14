@@ -21,7 +21,7 @@ const GO_AHEAD: Record<CallLanguage, string> = {
 };
 
 /** Silencio del cliente antes de hacerle una pregunta (no se le pregunta encima). */
-export const QUESTION_WAIT_MS = 2_000;
+export const QUESTION_WAIT_MS = 1_500;
 
 /** Una frase que le pregunta algo al cliente (no cuenta "anything else?", que es para seguir pidiendo). */
 export function isQuestion(sentence: string): boolean {
@@ -29,7 +29,7 @@ export function isQuestion(sentence: string): boolean {
 }
 
 /** Silencio que se espera antes de "Anything else?" mientras el cliente va pidiendo. */
-export const ORDERING_SILENCE_MS = 10_000;
+export const ORDERING_SILENCE_MS = 6_000;
 
 /** "Mm-hm." / "Ajá.": la IA solo indica que sigue escuchando. */
 export function isListeningAck(spoken: string): boolean {
@@ -174,7 +174,7 @@ export function looksUnfinished(text: string): boolean {
 }
 
 /** Espera antes de contestar una frase que quedó a medias (ver looksUnfinished). */
-export const UNFINISHED_WAIT_MS = 3000;
+export const UNFINISHED_WAIT_MS = 2500;
 
 export class CallSession {
   private conversation?: ConversationLike;

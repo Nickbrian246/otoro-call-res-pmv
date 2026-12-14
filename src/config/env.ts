@@ -135,7 +135,7 @@ export default (): AppConfig => {
     callPickupWait: (env.CALL_PICKUP_WAIT ?? '10 to 15 minutes').trim(),
     callSilenceMs: Math.max(0, Number(env.CALL_SILENCE_MS ?? 3_800) || 0),
     callPauseMs: Math.max(0, Number(env.CALL_PAUSE_MS ?? 1_300) || 0),
-    callReplyDelayMs: Math.max(0, Number(env.CALL_REPLY_DELAY_MS ?? 1500) || 0),
+    callReplyDelayMs: Math.max(0, Number(env.CALL_REPLY_DELAY_MS ?? 1000) || 0),
     db: {
       host: env.DB_HOST || 'localhost',
       port: Number(env.DB_PORT ?? 5433),

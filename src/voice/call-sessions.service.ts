@@ -307,7 +307,7 @@ export class CallSessionsService implements OnApplicationShutdown {
         process.env.CALL_REPLY_DELAY_MS === undefined &&
         (this.config.get<string>('telnyx.sttModel') ?? '').includes('flux')
           ? 300
-          : (this.config.get<number>('callReplyDelayMs') ?? 1_500),
+          : (this.config.get<number>('callReplyDelayMs') ?? 1_000),
       silenceMs: this.config.get<number>('callSilenceMs') ?? 3_800,
       pauseMs: this.config.get<number>('callPauseMs') ?? 1_300,
       transferTarget: async () =>

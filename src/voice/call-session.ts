@@ -36,9 +36,9 @@ export function isListeningAck(spoken: string): boolean {
   return /^\s*(?:mm-?hm+|uh-?huh|aj[aá]|uj[uú])[.!]?\s*$/i.test(spoken);
 }
 
-/** Lo que dijo la IA es la pregunta corta de seguir pidiendo ("Perfect, anything else?"). */
+/** Lo que dijo la IA es la frase corta para que siga pidiendo ("Anything else?", "Got it, what else?", "Okay, go ahead."). */
 export function asksAnythingElse(spoken: string): boolean {
-  return /anything else|algo m[aá]s/i.test(spoken);
+  return /anything else|what else|go ahead|algo m[aá]s/i.test(spoken);
 }
 
 const TRANSFER_FAILED: Record<CallLanguage, string> = {
@@ -280,7 +280,8 @@ export class CallSession {
         if (
           this.pendingSpeech > 0 &&
           !this.saidGoAhead &&
-          asksAnythingElse(this.lastSpoken)
+          asksAnythingElse(this.lastSpoken) &&
+          !/go ahead/i.test(this.lastSpoken)
         ) {
           this.saidGoAhead = true;
           void this.speak(GO_AHEAD[this.language]).catch(() => undefined);

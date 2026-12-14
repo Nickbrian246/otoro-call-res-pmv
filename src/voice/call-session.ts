@@ -14,6 +14,17 @@ const APOLOGY: Record<CallLanguage, string> = {
   es: 'Disculpe, tuve un problema técnico. ¿Me puede repetir lo que dijo, por favor?',
 };
 
+/** El cliente sigue pidiendo mientras la IA dice "Anything else?": se calla y le cede la palabra. */
+const GO_AHEAD: Record<CallLanguage, string> = {
+  en: 'Oh, sorry, go ahead.',
+  es: 'Perdón, adelante.',
+};
+
+/** Lo que dijo la IA es la pregunta corta de seguir pidiendo ("Perfect, anything else?"). */
+export function asksAnythingElse(spoken: string): boolean {
+  return /anything else|algo m[aá]s/i.test(spoken);
+}
+
 const TRANSFER_FAILED: Record<CallLanguage, string> = {
   en: "Sorry, I couldn't reach a manager right now. I can keep helping you with your order.",
   es: 'Disculpe, no pude comunicarme con un gerente en este momento. Puedo seguir ayudándole con su pedido.',
@@ -156,6 +167,9 @@ export class CallSession {
   /** Frases enviadas a Telnyx que aún no terminan de decirse, y las que el cliente sí alcanzó a oír. */
   private speaking: string[] = [];
   private spokenHeard: string[] = [];
+  /** Lo último que dijo la IA y si ya cedió la palabra en este turno (ver GO_AHEAD). */
+  private lastSpoken = '';
+  private saidGoAhead = false;
   /** Medición de latencia: cuándo llegó la última frase final del cliente y cuándo se le contestó. */
   private lastHeardAt = 0;
   private replyStartedAt = 0;
@@ -242,6 +256,16 @@ export class CallSession {
         if (this.pendingSpeech > 0) this.interruptNext = true;
         this.interrupted = this.pendingSpeech > 0;
         this.current?.abort();
+        // Siguió pidiendo encima del "Anything else?": "Oh, sorry, go ahead." (una vez) y se le deja
+        // terminar; la respuesta llega cuando acabe de hablar.
+        if (
+          this.pendingSpeech > 0 &&
+          !this.saidGoAhead &&
+          asksAnythingElse(this.lastSpoken)
+        ) {
+          this.saidGoAhead = true;
+          void this.speak(GO_AHEAD[this.language]).catch(() => undefined);
+        }
       }
       return;
     }
@@ -453,6 +477,8 @@ export class CallSession {
       drain();
       await sent;
       this.deps.log(`[${this.id}] asistente: ${result.spoken}`);
+      this.lastSpoken = result.spoken;
+      this.saidGoAhead = false;
       this.shortAck = isShortAck(result.spoken);
       if (result.transfer) this.scheduleAfter('transfer', result.spoken);
       else if (result.endCall) this.scheduleAfter('hangup', result.spoken);

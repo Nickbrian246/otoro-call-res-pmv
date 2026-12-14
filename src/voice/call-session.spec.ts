@@ -290,6 +290,45 @@ describe('CallSession: frase a medias', () => {
   });
 });
 
+describe('CallSession: sigue pidiendo encima de "Anything else?"', () => {
+  it('dice "Oh, sorry, go ahead." una vez y contesta cuando termina', async () => {
+    const { session, spoken, received } = setup([
+      { tokens: ['Perfect, anything else?'] },
+      { tokens: ['Perfect, anything else?'] },
+    ]);
+    session.onAnswered();
+    await session.idle();
+    session.onSpeakEnded(); // saludo
+    session.onTranscript('a chicken bowl', true);
+    await session.idle();
+    // Todavía suena "Perfect, anything else?" y el cliente sigue pidiendo.
+    session.onTranscript('and two spring', false);
+    session.onTranscript('and two spring rolls please', false);
+    await Promise.resolve();
+    expect(spoken().filter((t) => t === 'Oh, sorry, go ahead.')).toHaveLength(
+      1,
+    );
+    session.onTranscript('and two spring rolls please', true);
+    await session.idle();
+    expect(received).toEqual(['a chicken bowl', 'and two spring rolls please']);
+  });
+
+  it('no lo dice si la IA estaba diciendo otra cosa', async () => {
+    const { session, spoken } = setup([
+      { tokens: ["Okay, let's confirm your order: one chicken bowl."] },
+      { tokens: ['Sure.'] },
+    ]);
+    session.onAnswered();
+    await session.idle();
+    session.onSpeakEnded();
+    session.onTranscript('that is all', true);
+    await session.idle();
+    session.onTranscript('wait one more thing', false);
+    await Promise.resolve();
+    expect(spoken()).not.toContain('Oh, sorry, go ahead.');
+  });
+});
+
 describe('CallSession: silencio', () => {
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

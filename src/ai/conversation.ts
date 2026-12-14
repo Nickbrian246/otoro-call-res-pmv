@@ -585,7 +585,11 @@ export class Conversation {
           this.history.push({ role: 'assistant', content: gate.released });
         // El cliente siguió hablando antes de que la IA dijera algo o usara una herramienta: lo que diga
         // ahora es la continuación de este mismo mensaje.
-        if (signal.aborted && this.history.at(-1) === userMessage)
+        if (
+          signal.aborted &&
+          !fromSystem &&
+          this.history.at(-1) === userMessage
+        )
           this.cutUserMessage = userMessage;
         throw error;
       } finally {
@@ -834,7 +838,15 @@ export class Conversation {
       // cliente, lo siguiente que diga se junta con eso (ver cutUserMessage).
       this.history.pop();
       const before = this.history.at(-1);
-      if (before?.role === 'user') this.cutUserMessage = before;
+      // Los avisos del sistema ("[silence]", "[pause]") no son algo que haya dicho el cliente.
+      if (
+        before?.role === 'user' &&
+        !(
+          typeof before.content === 'string' &&
+          /^\[(?:pause|silence)\]$/.test(before.content.trim())
+        )
+      )
+        this.cutUserMessage = before;
     }
   }
 

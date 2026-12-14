@@ -144,6 +144,9 @@ export function looksUnfinished(text: string): boolean {
   );
 }
 
+/** Espera antes de contestar una frase que quedó a medias (ver looksUnfinished). */
+export const UNFINISHED_WAIT_MS = 1500;
+
 export class CallSession {
   private conversation?: ConversationLike;
   private language: CallLanguage = 'en';
@@ -259,9 +262,12 @@ export class CallSession {
   private scheduleReply(): void {
     clearTimeout(this.replyTimer);
     const base = this.deps.replyDelayMs ?? 0;
-    // Ya no se dobla la espera en frases "a medias": sumaba ~1 s. Si el cliente sigue hablando,
-    // la respuesta se cancela antes de que salga audio (ver onTranscript).
-    const ms = base;
+    // Frase a medias ("Can I get", "and", "with…"): el cliente casi seguro sigue hablando. Se le da
+    // UNFINISHED_WAIT_MS antes de contestar para no hablarle encima; una frase completa se contesta ya.
+    const pending = this.heard.join(' ');
+    const ms = looksUnfinished(pending)
+      ? Math.max(base, UNFINISHED_WAIT_MS)
+      : base;
     const fire = () => {
       const text = this.heard.join(' ').replace(/\s+/g, ' ').trim();
       this.heard = [];

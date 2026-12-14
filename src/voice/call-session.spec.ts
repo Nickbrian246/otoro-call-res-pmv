@@ -272,6 +272,24 @@ describe('CallSession', () => {
   });
 });
 
+describe('CallSession: frase a medias', () => {
+  it('"Can I get" espera a que termine la frase y contesta una sola vez', async () => {
+    const { session, received } = setup([
+      { tokens: ['Perfect, anything else?'] },
+    ]);
+    session.onAnswered();
+    await session.idle();
+    session.onSpeakEnded();
+    session.onTranscript('Can I get', true);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(received).toEqual([]); // no le habla encima
+    session.onTranscript('a hibachi chicken.', true);
+    await new Promise((r) => setTimeout(r, 50));
+    await session.idle();
+    expect(received).toEqual(['Can I get a hibachi chicken.']);
+  });
+});
+
 describe('CallSession: silencio', () => {
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

@@ -1043,6 +1043,31 @@ describe('Conversation: el cliente hace una pausa y sigue hablando', () => {
     ]);
   });
 
+  it('si se corta la respuesta a un "[silence]", lo que diga el cliente va en su propio mensaje', async () => {
+    const create = jest
+      .fn()
+      .mockImplementationOnce(hangsUntilAborted)
+      .mockImplementationOnce(() => Promise.resolve(stream('Sure.')));
+    const conversation = build(create);
+
+    const cut = new AbortController();
+    const first = conversation.reply('[silence]', handlers, cut.signal);
+    await Promise.resolve();
+    cut.abort();
+    await expect(first).rejects.toThrow();
+    conversation.noteInterruption('');
+    await conversation.reply(
+      'Can I get a California roll',
+      handlers,
+      new AbortController().signal,
+    );
+
+    expect(lastMessages(create)).toEqual([
+      { role: 'user', content: '[silence]' },
+      { role: 'user', content: 'Can I get a California roll' },
+    ]);
+  });
+
   it('un aviso de pausa del sistema no se junta con lo que dijo el cliente', async () => {
     const create = jest
       .fn()

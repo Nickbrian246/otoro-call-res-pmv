@@ -322,6 +322,12 @@ export class Conversation {
   /** Ver FIRST_CHUNK_TIMEOUT_MS (las pruebas lo bajan). */
   firstChunkTimeoutMs = FIRST_CHUNK_TIMEOUT_MS;
   private history: ChatCompletionMessageParam[] = [];
+  /**
+   * Lo último que dijo el cliente cuando su respuesta se cortó sin que oyera nada (hizo una pausa y
+   * siguió hablando). Lo que diga después se junta a este mismo mensaje: así el modelo ve una sola
+   * frase ("I want a chicken" + "and shrimp") y no la toma como un pedido nuevo.
+   */
+  private cutUserMessage?: ChatCompletionMessageParam;
   private userTurns = 0;
   private confirmed = false;
   /** Número y nombre del pedido confirmado (para la despedida si la IA no la dice). */
@@ -412,12 +418,25 @@ export class Conversation {
     signal: AbortSignal,
   ): Promise<ReplyResult> {
     // "[pause]" y "[silence]" los manda el sistema, no el cliente: no cuentan como turno ni como un "sí".
-    if (!/^\[(?:pause|silence)\]$/.test(userText.trim())) {
-      this.userTurns++;
+    const fromSystem = /^\[(?:pause|silence)\]$/.test(userText.trim());
+    // Sigue la frase que se cortó (ver cutUserMessage): va en el mismo mensaje y no cuenta como turno nuevo.
+    const continued =
+      !fromSystem &&
+      this.cutUserMessage !== undefined &&
+      this.history.at(-1) === this.cutUserMessage;
+    const cut = this.cutUserMessage;
+    this.cutUserMessage = undefined;
+    if (!fromSystem) {
+      if (!continued) this.userTurns++;
       this.callerSaid.push(userText);
       this.noteAnswer(userText);
       const usual = this.usualOrderNoteFor(userText);
-      if (usual) this.history.push({ role: 'system', content: usual });
+      if (usual) {
+        const note = { role: 'system' as const, content: usual };
+        // Antes del mensaje del cliente, igual que en un turno normal.
+        if (continued) this.history.splice(this.history.length - 1, 0, note);
+        else this.history.push(note);
+      }
     }
     const openOrder = !this.confirmed && !this.draft.isEmpty;
     if (
@@ -439,10 +458,21 @@ export class Conversation {
       return { spoken: farewell, endCall: true, transfer: false };
     }
 
-    this.history.push({
-      role: 'user',
-      content: userText.slice(0, MAX_USER_CHARS),
-    });
+    let userMessage: ChatCompletionMessageParam;
+    if (continued && cut) {
+      const before = typeof cut.content === 'string' ? cut.content : '';
+      cut.content = `${before} ${userText}`.trim().slice(0, MAX_USER_CHARS);
+      userMessage = cut;
+      this.logger.log(
+        `[${this.call.callId}] el cliente siguió hablando tras una pausa: se junta con lo anterior`,
+      );
+    } else {
+      userMessage = {
+        role: 'user',
+        content: userText.slice(0, MAX_USER_CHARS),
+      };
+      this.history.push(userMessage);
+    }
     if (this.userTurns > MAX_USER_TURNS && openOrder) {
       this.history.push({
         role: 'system',
@@ -553,6 +583,10 @@ export class Conversation {
         // Solo lo que de verdad salió a la voz (un precio guardado nunca se dijo).
         if (gate.released)
           this.history.push({ role: 'assistant', content: gate.released });
+        // El cliente siguió hablando antes de que la IA dijera algo o usara una herramienta: lo que diga
+        // ahora es la continuación de este mismo mensaje.
+        if (signal.aborted && this.history.at(-1) === userMessage)
+          this.cutUserMessage = userMessage;
         throw error;
       } finally {
         clearTimeout(stallTimer);
@@ -792,7 +826,15 @@ export class Conversation {
       typeof last.content === 'string' &&
       !last.tool_calls
     ) {
-      last.content = utteranceUntilInterrupt || '(interrumpido)';
+      if (utteranceUntilInterrupt) {
+        last.content = utteranceUntilInterrupt;
+        return;
+      }
+      // El cliente no alcanzó a oír nada: esa respuesta no existió. Si antes está lo que dijo el
+      // cliente, lo siguiente que diga se junta con eso (ver cutUserMessage).
+      this.history.pop();
+      const before = this.history.at(-1);
+      if (before?.role === 'user') this.cutUserMessage = before;
     }
   }
 

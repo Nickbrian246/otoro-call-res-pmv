@@ -95,7 +95,7 @@ function setup(
   const spoken = () =>
     calls.filter(([name]) => name === 'speak').map(([, , text]) => text);
   const names = () => calls.map(([name]) => name);
-  return { session, calls, spoken, names, received };
+  return { session, calls, spoken, names, received, conversation };
 }
 
 describe('CallSession', () => {
@@ -236,6 +236,39 @@ describe('CallSession', () => {
     session.onTranscript('can I get sushi', true);
     await session.idle();
     expect(calls.at(-1)?.[3]).toMatchObject({ stop: 'all' });
+  });
+  it('si el cliente sigue hablando antes de oír la respuesta, avisa que no oyó nada (para juntar sus frases)', async () => {
+    const { session, conversation, received, spoken } = setup([]);
+    const heard: string[] = [];
+    conversation.noteInterruption = (text: string) => heard.push(text);
+    let first = true;
+    conversation.reply = (text, handlers, signal) => {
+      received.push(text);
+      if (first) {
+        first = false;
+        // El modelo tarda: el cliente vuelve a hablar antes de que salga algo.
+        return new Promise((_resolve, reject) =>
+          signal.addEventListener('abort', () => reject(new Error('aborted'))),
+        );
+      }
+      handlers.onToken('Perfect, anything else?');
+      return Promise.resolve({
+        spoken: 'Perfect, anything else?',
+        endCall: false,
+        transfer: false,
+      });
+    };
+    session.onAnswered();
+    await session.idle();
+    session.onSpeakEnded(); // el cliente oyó el saludo completo
+    session.onTranscript('I want a hibachi chicken', true);
+    await Promise.resolve();
+    session.onTranscript('and', false); // siguió hablando: se cancela la respuesta
+    session.onTranscript('and shrimp', true);
+    await session.idle();
+    expect(received).toEqual(['I want a hibachi chicken', 'and shrimp']);
+    expect(heard).toEqual(['']);
+    expect(spoken().at(-1)).toBe('Perfect, anything else?');
   });
 });
 

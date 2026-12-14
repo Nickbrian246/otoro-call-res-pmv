@@ -451,7 +451,12 @@ export class CallSession {
       if (result.transfer) this.scheduleAfter('transfer', result.spoken);
       else if (result.endCall) this.scheduleAfter('hangup', result.spoken);
     } catch (error) {
-      if (controller.signal.aborted) return; // el cliente habló encima: no es un error
+      if (controller.signal.aborted) {
+        // El cliente habló encima: no es un error. Aunque todavía no sonara nada, el historial debe
+        // quedar con lo que de verdad oyó (y lo que siga diciendo se junta con lo anterior).
+        this.interrupted = true;
+        return;
+      }
       this.deps.error(`[${this.id}] ${(error as Error).message}`);
       await this.speak(APOLOGY[this.language]).catch(() => undefined);
     } finally {

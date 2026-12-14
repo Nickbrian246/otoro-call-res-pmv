@@ -883,3 +883,190 @@ describe('Conversation: petición atorada', () => {
     expect(result.spoken).toBe('Sure, anything else?');
   });
 });
+
+describe('Conversation: el cliente hace una pausa y sigue hablando', () => {
+  /** Mensajes de usuario y asistente que recibió el modelo en su última petición. */
+  function lastMessages(create: jest.Mock) {
+    const [{ messages }] = create.mock.calls.at(-1) as unknown as [
+      { messages: { role: string; content: string | null }[] },
+    ];
+    // Sin el saludo inicial, que siempre va primero.
+    return messages
+      .filter((m) => m.role === 'user' || m.role === 'assistant')
+      .slice(1);
+  }
+
+  function build(create: jest.Mock) {
+    return new Conversation(
+      { chat: { completions: { create } } } as unknown as OpenAI,
+      'test-model',
+      'system',
+      new OrderDraft(menu),
+      { submit: jest.fn() },
+      {
+        callId: 'CA1',
+        locationId: 1,
+        customerPhone: '+10000000000',
+        transferAvailable: false,
+        caller: null,
+        hours: null,
+      },
+      'Otoro Hibachi Leeds, what can I get you?',
+    );
+  }
+
+  /** Respuesta en streaming que solo dice `text`. */
+  const stream = (text: string) =>
+    (async function* () {
+      await Promise.resolve();
+      yield { choices: [{ delta: { content: text } }] };
+    })();
+
+  /** Petición que se queda esperando hasta que la cancelen (el cliente siguió hablando). */
+  const hangsUntilAborted = (_: unknown, { signal }: { signal: AbortSignal }) =>
+    new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new Error('aborted')));
+    });
+
+  const handlers = { onToken: () => undefined, onLanguage: () => undefined };
+
+  it('si la respuesta se cancela antes de decir algo, lo siguiente se junta en el mismo mensaje', async () => {
+    const create = jest
+      .fn()
+      .mockImplementationOnce(hangsUntilAborted)
+      .mockImplementationOnce(() =>
+        Promise.resolve(stream('Perfect, anything else?')),
+      );
+    const conversation = build(create);
+
+    const cut = new AbortController();
+    const first = conversation.reply(
+      'I want a hibachi chicken',
+      handlers,
+      cut.signal,
+    );
+    await Promise.resolve();
+    cut.abort();
+    await expect(first).rejects.toThrow();
+
+    // Lo que hace la sesión antes de contestar: el cliente no oyó nada.
+    conversation.noteInterruption('');
+    await conversation.reply(
+      'and shrimp',
+      handlers,
+      new AbortController().signal,
+    );
+
+    expect(lastMessages(create)).toEqual([
+      { role: 'user', content: 'I want a hibachi chicken and shrimp' },
+    ]);
+  });
+
+  it('si la IA ya había contestado pero el cliente no oyó nada, se quita esa respuesta y se junta', async () => {
+    const create = jest
+      .fn()
+      .mockImplementationOnce(() =>
+        Promise.resolve(stream('Perfect, anything else?')),
+      )
+      .mockImplementationOnce(() => Promise.resolve(stream('Got it.')));
+    const conversation = build(create);
+
+    await conversation.reply(
+      'Can I get a California roll',
+      handlers,
+      new AbortController().signal,
+    );
+    conversation.noteInterruption('');
+    await conversation.reply(
+      'with no avocado',
+      handlers,
+      new AbortController().signal,
+    );
+
+    expect(lastMessages(create)).toEqual([
+      { role: 'user', content: 'Can I get a California roll with no avocado' },
+    ]);
+  });
+
+  it('si el cliente sí oyó parte de la respuesta, quedan como turnos separados', async () => {
+    const create = jest
+      .fn()
+      .mockImplementationOnce(() =>
+        Promise.resolve(stream('Perfect, anything else?')),
+      )
+      .mockImplementationOnce(() => Promise.resolve(stream('Got it.')));
+    const conversation = build(create);
+
+    await conversation.reply(
+      'Can I get a California roll',
+      handlers,
+      new AbortController().signal,
+    );
+    conversation.noteInterruption('Perfect.');
+    await conversation.reply(
+      'and noodles',
+      handlers,
+      new AbortController().signal,
+    );
+
+    expect(lastMessages(create)).toEqual([
+      { role: 'user', content: 'Can I get a California roll' },
+      { role: 'assistant', content: 'Perfect.' },
+      { role: 'user', content: 'and noodles' },
+    ]);
+  });
+
+  it('un turno normal (sin corte) no se junta con el anterior', async () => {
+    const create = jest
+      .fn()
+      .mockImplementationOnce(() =>
+        Promise.resolve(stream('Perfect, anything else?')),
+      )
+      .mockImplementationOnce(() => Promise.resolve(stream('Got it.')));
+    const conversation = build(create);
+
+    await conversation.reply(
+      'Can I get a California roll',
+      handlers,
+      new AbortController().signal,
+    );
+    await conversation.reply(
+      'and noodles',
+      handlers,
+      new AbortController().signal,
+    );
+
+    expect(lastMessages(create)).toEqual([
+      { role: 'user', content: 'Can I get a California roll' },
+      { role: 'assistant', content: 'Perfect, anything else?' },
+      { role: 'user', content: 'and noodles' },
+    ]);
+  });
+
+  it('un aviso de pausa del sistema no se junta con lo que dijo el cliente', async () => {
+    const create = jest
+      .fn()
+      .mockImplementationOnce(hangsUntilAborted)
+      .mockImplementationOnce(() =>
+        Promise.resolve(stream('Are you still there?')),
+      );
+    const conversation = build(create);
+
+    const cut = new AbortController();
+    const first = conversation.reply(
+      'I want a hibachi chicken',
+      handlers,
+      cut.signal,
+    );
+    await Promise.resolve();
+    cut.abort();
+    await expect(first).rejects.toThrow();
+    conversation.noteInterruption('');
+    await conversation.reply('[pause]', handlers, new AbortController().signal);
+
+    expect(lastMessages(create)).toEqual([
+      { role: 'user', content: 'I want a hibachi chicken' },
+      { role: 'user', content: '[pause]' },
+    ]);
+  });
+});

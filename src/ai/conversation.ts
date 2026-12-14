@@ -838,6 +838,19 @@ export class Conversation {
       typeof last.content === 'string' &&
       !last.tool_calls
     ) {
+      // Lectura del pedido que el cliente no alcanzó a oír hasta "Does that sound right?": no cuenta.
+      // Así el siguiente paso vuelve a ser leer el pedido (cuando el cliente termine de hablar).
+      if (
+        /let'?s confirm your order|vamos a confirmar su pedido/i.test(
+          last.content,
+        ) &&
+        !/sound right|todo correcto/i.test(utteranceUntilInterrupt)
+      ) {
+        this.cancelReadBack();
+        this.logger.log(
+          `${this.tag} la lectura del pedido se interrumpió antes de oírse completa: se volverá a leer`,
+        );
+      }
       if (utteranceUntilInterrupt) {
         last.content = utteranceUntilInterrupt;
         return;

@@ -135,6 +135,26 @@ describe('Conversation', () => {
     );
   });
 
+  it('si el cliente no alcanzó a oír la lectura del pedido, no se puede confirmar: hay que leerla otra vez', async () => {
+    const { say, submit, toolResults, conversation } = setup([
+      { tools: [['set_order_item', { item_id: 1, quantity: 1, notes: '' }]] },
+      { say: 'Perfect, anything else?' },
+      { tools: [['get_order', {}]] },
+      {
+        say: "Okay, let's confirm your order: one California Roll. Your total is six dollars before tax. Does that sound right?",
+      },
+      { tools: [['confirm_order', { customer_name: 'Nick' }]] },
+      { say: "Okay, let's confirm your order again." },
+    ]);
+    await say('a california roll');
+    await say("that's all");
+    // Habló encima y no oyó nada de la lectura.
+    conversation.noteInterruption('');
+    await say('yes, Nick');
+    expect(submit).not.toHaveBeenCalled();
+    expect(toolResults().at(-1)).toMatchObject({ ok: false });
+  });
+
   it('no confirma sin nombre ni sin haber releído la orden después del último cambio', async () => {
     const { say, submit, toolResults } = setup([
       { tools: [['set_order_item', { item_id: 1, quantity: 1, notes: '' }]] },

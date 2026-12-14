@@ -517,7 +517,12 @@ export class CallSession {
       chunker.end();
       drain();
       await sent;
-      this.deps.log(`[${this.id}] asistente: ${result.spoken}`);
+      // El cliente habló cuando la respuesta ya estaba lista pero antes de que sonara: no la oyó (o solo
+      // una parte). Se anota como interrumpida para que el historial quede con lo que de verdad oyó.
+      if (controller.signal.aborted) this.interrupted = true;
+      this.deps.log(
+        `[${this.id}] asistente: ${result.spoken}${controller.signal.aborted ? ' [cortada: el cliente habló antes de oírla]' : ''}`,
+      );
       this.lastSpoken = result.spoken;
       this.saidGoAhead = false;
       this.shortAck = isShortAck(result.spoken);

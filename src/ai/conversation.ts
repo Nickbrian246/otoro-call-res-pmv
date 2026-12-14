@@ -831,6 +831,19 @@ export class Conversation {
   }
 
   /** El cliente interrumpió: deja en el historial solo lo que realmente alcanzó a escuchar. */
+  /**
+   * La transferencia no se hizo (no contestó el gerente o no hay): el modelo cree que sí, porque la
+   * herramienta respondió ok. Se le deja dicho, para que siga con el pedido y no vuelva a decir que transfiere.
+   */
+  noteTransferFailed(said: string): void {
+    this.history.push({
+      role: 'system',
+      content:
+        'The transfer to the manager did not go through. Keep helping with the order; offer a transfer again only if the caller asks for a person again.',
+    });
+    this.history.push({ role: 'assistant', content: said });
+  }
+
   noteInterruption(utteranceUntilInterrupt: string): void {
     const last = this.history.at(-1);
     if (

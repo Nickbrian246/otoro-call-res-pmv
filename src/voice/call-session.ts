@@ -70,6 +70,8 @@ export interface ConversationLike {
   readonly openOrderSummary?: string;
   /** El cliente interrumpió: deja en el historial solo lo que alcanzó a oír. */
   noteInterruption?(heard: string): void;
+  /** La transferencia al gerente no se pudo: queda en el historial lo que se le dijo al cliente. */
+  noteTransferFailed?(said: string): void;
   reply(
     userText: string,
     handlers: ReplyHandlers,
@@ -247,6 +249,16 @@ export class CallSession {
   onTranscript(text: string, isFinal: boolean): void {
     const said = text.trim();
     if (!said || this.ended || this.transferring) return;
+    // Transferencia ya pedida ("One moment, I'll connect you with a manager."): lo que diga el cliente
+    // mientras suena ("Hello?", "Yeah") no la cancela ni corta la frase. Se ejecuta al terminar la voz
+    // (onSpeakEnded) o por el tope de scheduleAfter. Colgar (hangup) sí se puede interrumpir.
+    if (this.after === 'transfer') {
+      if (isFinal)
+        this.deps.log(
+          `[${this.id}] cliente (esperando transferencia): ${said}`,
+        );
+      return;
+    }
     // "uh", "um", "eh": está pensando. Cuenta como que sigue hablando (aplaza la respuesta y el
     // silencio), pero no se le manda a la IA ni corta lo que esté diciendo.
     if (isFiller(said)) {
@@ -315,7 +327,12 @@ export class CallSession {
     const fire = () => {
       const text = this.heard.join(' ').replace(/\s+/g, ' ').trim();
       this.heard = [];
-      if (text && !this.ended && !this.transferring)
+      if (
+        text &&
+        !this.ended &&
+        !this.transferring &&
+        this.after !== 'transfer'
+      )
         this.enqueue(() => this.respond(text));
     };
     if (ms > 0) this.replyTimer = setTimeout(fire, ms);
@@ -441,6 +458,7 @@ export class CallSession {
     this.deps.log(`[${this.id}] el gerente no contestó`);
     this.enqueue(async () => {
       this.interruptNext = true;
+      this.conversation?.noteTransferFailed?.(TRANSFER_FAILED[this.language]);
       await this.speak(TRANSFER_FAILED[this.language]);
       await this.startListening();
     });
@@ -602,6 +620,11 @@ export class CallSession {
   /** Cuelga o transfiere cuando termine de decirse lo pendiente (con tope por si no llega el evento). */
   private scheduleAfter(action: 'hangup' | 'transfer', spoken: string): void {
     this.after = action;
+    // Al transferir no queda nada pendiente por contestar: ni texto ya oído ni una respuesta agendada.
+    if (action === 'transfer') {
+      clearTimeout(this.replyTimer);
+      this.heard = [];
+    }
     if (this.pendingSpeech === 0) return this.afterGrace();
     const ms = Math.min(15_000, 2_000 + spoken.length * 75);
     this.afterTimer = setTimeout(() => this.runAfter(), ms);

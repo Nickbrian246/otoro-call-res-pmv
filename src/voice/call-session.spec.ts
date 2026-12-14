@@ -331,6 +331,84 @@ describe('CallSession: sigue pidiendo encima de "Anything else?"', () => {
   });
 });
 
+describe('CallSession: el cliente habla mientras suena "One moment…" (transferencia)', () => {
+  const transferStep = {
+    tokens: ["One moment, I'll connect you with a manager."],
+    result: { transfer: true },
+  };
+
+  async function askForManager(t: ReturnType<typeof setup>) {
+    t.session.onAnswered();
+    await t.session.idle();
+    t.session.onSpeakEnded(); // saludo
+    t.session.onTranscript('let me talk to a manager', true);
+    await t.session.idle(); // ya mandó "One moment…" y espera que termine de sonar
+  }
+
+  it('un "Hello?" (final) no cancela la transferencia', async () => {
+    const t = setup([transferStep]);
+    await askForManager(t);
+    t.session.onTranscript('Hello?', true);
+    await t.session.idle();
+    expect(t.received).toEqual(['let me talk to a manager']); // no se volvió turno nuevo
+    t.session.onSpeakEnded();
+    await t.session.idle();
+    expect(t.names().filter((n) => n === 'transfer')).toHaveLength(1);
+  });
+
+  it('un parcial tampoco corta la voz ni cancela', async () => {
+    const t = setup([transferStep]);
+    await askForManager(t);
+    const speaks = t.spoken().length;
+    t.session.onTranscript('hello are you there', false);
+    await t.session.idle();
+    expect(t.spoken()).toHaveLength(speaks); // no dijo "Oh, sorry, go ahead." ni nada
+    t.session.onSpeakEnded();
+    await t.session.idle();
+    expect(t.names().filter((n) => n === 'transfer')).toHaveLength(1);
+  });
+
+  it('sin gerente disponible, sigue el flujo de transferencia fallida', async () => {
+    const t = setup([transferStep], null);
+    await askForManager(t);
+    t.session.onTranscript('Hello?', true);
+    t.session.onSpeakEnded();
+    await t.session.idle();
+    await t.session.idle(); // la transferencia fallida encola su frase al correr
+    expect(t.names()).not.toContain('transfer');
+    expect(t.spoken().at(-1)).toMatch(/couldn't reach a manager/);
+  });
+
+  it('no transfiere dos veces si termina la voz y luego vence el tope', async () => {
+    const t = setup([transferStep]);
+    await askForManager(t);
+    t.session.onSpeakEnded();
+    await t.session.idle();
+    await new Promise((r) => setTimeout(r, 2_000 + 45 * 75 + 200));
+    await t.session.idle();
+    expect(t.names().filter((n) => n === 'transfer')).toHaveLength(1);
+  }, 10_000);
+
+  it('colgar pendiente sí se cancela si el cliente habla (sin cambios)', async () => {
+    const t = setup([
+      { tokens: ['Thank you! Have a great day!'], result: { endCall: true } },
+      { tokens: ['Sure, what else?'] },
+    ]);
+    t.session.onAnswered();
+    await t.session.idle();
+    t.session.onSpeakEnded();
+    t.session.onTranscript("that's all", true);
+    await t.session.idle();
+    t.session.onTranscript('wait, one more thing', true);
+    await t.session.idle();
+    t.session.onSpeakEnded();
+    t.session.onSpeakEnded();
+    await t.session.idle();
+    expect(t.received).toEqual(["that's all", 'wait, one more thing']);
+    expect(t.names()).not.toContain('hangup');
+  });
+});
+
 describe('isQuestion', () => {
   it('una pregunta de verdad espera; "anything else?" no', () => {
     expect(isQuestion('Which roll did you want?')).toBe(true);

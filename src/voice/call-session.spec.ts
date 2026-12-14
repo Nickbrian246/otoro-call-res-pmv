@@ -337,6 +337,8 @@ describe('isQuestion', () => {
     expect(isQuestion('¿Con arroz frito?')).toBe(true);
     expect(isQuestion('Perfect, anything else?')).toBe(false);
     expect(isQuestion('Mm-hm.')).toBe(false);
+    expect(isQuestion('Got it, what else?')).toBe(false);
+    expect(isQuestion('¿Algo más?')).toBe(false);
   });
 });
 

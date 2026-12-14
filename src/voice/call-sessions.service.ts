@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AiService } from '../ai/ai.service';
+import { withLocation } from './with-location';
 import type { VoiceLanguageConfig } from '../config/env';
 import { closedMessage } from '../locations/hours';
 import type { Location } from '../locations/location.entity';
@@ -320,11 +321,4 @@ export class CallSessionsService implements OnApplicationShutdown {
         this.logger.error(withLocation(message, location.name)),
     } satisfies ConstructorParameters<typeof CallSession>[1];
   }
-}
-
-/** "[v3:abc] cliente: hola" → "[Leeds · v3:abc] cliente: hola" (sin sucursal o sin "[", igual). */
-export function withLocation(message: string, location?: string): string {
-  return location && message.startsWith('[')
-    ? `[${location} · ${message.slice(1)}`
-    : message;
 }

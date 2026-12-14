@@ -1,4 +1,4 @@
-import { withLocation } from './call-sessions.service';
+import { withLocation } from './with-location';
 
 describe('withLocation', () => {
   it('pone la sucursal dentro del prefijo de la llamada', () => {

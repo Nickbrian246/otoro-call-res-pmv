@@ -174,7 +174,7 @@ export function looksUnfinished(text: string): boolean {
 }
 
 /** Espera antes de contestar una frase que quedó a medias (ver looksUnfinished). */
-export const UNFINISHED_WAIT_MS = 4000;
+export const UNFINISHED_WAIT_MS = 3000;
 
 export class CallSession {
   private conversation?: ConversationLike;

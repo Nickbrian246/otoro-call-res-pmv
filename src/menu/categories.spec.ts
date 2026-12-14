@@ -12,6 +12,7 @@ const item = (id: number, categoryName: string): MenuItem => ({
   details: null,
   extras: null,
   status: 'active',
+  soldOutUntil: null,
   locationId: 1,
 });
 

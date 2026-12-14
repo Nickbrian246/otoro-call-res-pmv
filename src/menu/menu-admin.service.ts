@@ -2,9 +2,11 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { QueryFailedError, Repository } from 'typeorm';
+import { soldOutUntil } from './sold-out';
 import { MenuItem } from './menu.entities';
 import { CategoriesService } from './categories.service';
 import {
@@ -28,6 +30,8 @@ export interface MenuItemInput {
   categoryTemperature?: unknown;
   extras?: unknown;
   status?: unknown;
+  /** true: "Agotado hoy" (se quita solo mañana a las 5 am); false: ya hay. */
+  soldOut?: unknown;
 }
 
 /** Categorías que se sirven frías si no se dice otra cosa. */
@@ -136,6 +140,11 @@ export class MenuAdminService {
     if (input.extras !== undefined)
       item.extras = parseText(input.extras, 'extras');
     if (input.status !== undefined) item.status = parseStatus(input.status);
+    if (input.soldOut !== undefined) {
+      if (typeof input.soldOut !== 'boolean')
+        throw new BadRequestException('soldOut debe ser true o false.');
+      item.soldOutUntil = input.soldOut ? soldOutUntil() : null;
+    }
     return this.save(item, before, changedBy);
   }
 

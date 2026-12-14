@@ -1,4 +1,4 @@
-import { MenuItem } from '../menu/menu.entities';
+import { isSoldOut, MenuItem } from '../menu/menu.entities';
 
 /**
  * Nombre del platillo en el pedido y el ticket. Los combos se llaman igual que otros platillos
@@ -74,6 +74,11 @@ export class OrderDraft {
     if (!item) {
       throw new Error(
         `There is no menu item with id ${itemId}. Only offer items from the menu.`,
+      );
+    }
+    if (isSoldOut(item)) {
+      throw new Error(
+        `${item.displayName} is sold out today. Tell the caller we're out of it today and suggest the closest item.`,
       );
     }
     if (

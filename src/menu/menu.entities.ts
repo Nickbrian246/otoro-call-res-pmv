@@ -78,6 +78,18 @@ export class MenuItem {
 
   @Column({ type: 'enum', enum: MENU_STATUSES, default: 'active' })
   status: MenuStatus;
+
+  /** "Agotado hoy": hasta cuándo (el día siguiente a las 5 am, hora del restaurante). null = hay. */
+  @Column({ name: 'sold_out_until', type: 'timestamptz', nullable: true })
+  soldOutUntil: Date | null;
+}
+
+/** true si el platillo está agotado ahora. */
+export function isSoldOut(
+  item: Pick<MenuItem, 'soldOutUntil'>,
+  now = new Date(),
+): boolean {
+  return !!item.soldOutUntil && new Date(item.soldOutUntil) > now;
 }
 
 /** Categoría del menú de una sucursal. `rules` es texto libre del gerente que la IA recibe con esa sección. */

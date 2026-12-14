@@ -3,6 +3,7 @@ import {
   DEFAULT_CATEGORY_NAMES,
   MENU_CATEGORIES,
   type MenuCategory,
+  isSoldOut,
   type MenuItem,
 } from './menu.entities';
 
@@ -42,6 +43,7 @@ export function formatMenuForPrompt(
         item.description && `ingredients: ${item.description}`,
         item.details && `details: ${promptDetails(item.details)}`,
         category.slug === 'sushi' && `sauces: ${item.extras ?? 'none'}`,
+        isSoldOut(item) && 'SOLD OUT today',
       ]
         .filter(Boolean)
         .join(' | '),

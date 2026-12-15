@@ -14,6 +14,7 @@ import {
   isShortAck,
   looksUnfinished,
   PARTIAL_STALE_MS,
+  KEEPALIVE_IDLE_MS,
 } from './call-session';
 import { SentenceChunker } from './sentence-chunker';
 
@@ -726,6 +727,115 @@ describe('CallSession: despedida', () => {
       expect(calls).not.toContain('hangup');
       await jest.advanceTimersByTimeAsync(600);
       expect(calls).toContain('hangup');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('si el cliente dicta de corrido, a los 10 s sin audio nuestro dice "Mm-hm." (que no se corte la llamada)', async () => {
+    jest.useFakeTimers();
+    try {
+      const said: string[] = [];
+      const logs: string[] = [];
+      const session = new CallSession(
+        { callControlId: 'v3:x', from: '+1', to: '+2' },
+        {
+          commands: {
+            answer: () => Promise.resolve(),
+            speak: (_id, text) => (said.push(text), Promise.resolve()),
+            startTranscription: () => Promise.resolve(),
+            stopTranscription: () => Promise.resolve(),
+            transfer: () => Promise.resolve(),
+            hangup: () => Promise.resolve(),
+          },
+          startConversation: () =>
+            Promise.resolve({
+              language: 'en' as const,
+              reply: () =>
+                Promise.resolve({
+                  spoken: '',
+                  endCall: false,
+                  transfer: false,
+                }),
+            }),
+          greeting: 'Hi',
+          voice: {
+            en: { sttLanguage: 'en', ttsLanguage: 'en-US', ttsVoice: 'v' },
+            es: { sttLanguage: 'es', ttsLanguage: 'es-US', ttsVoice: 'v' },
+          },
+          stt: { engine: 'Deepgram', model: 'nova-3' },
+          transferTarget: () => Promise.resolve(null),
+          log: (m) => logs.push(m),
+          error: () => undefined,
+        },
+      );
+      session.onAnswered();
+      await jest.advanceTimersByTimeAsync(10);
+      session.onSpeakEnded(); // terminó el saludo
+      // Dicta sin parar: solo parciales que se van alargando (nunca una pausa).
+      const words =
+        'one shrimp bowl one chicken dinner one salmon and one california roll'.split(
+          ' ',
+        );
+      for (let i = 1; i <= words.length; i++) {
+        session.onTranscript(words.slice(0, i).join(' '), false);
+        await jest.advanceTimersByTimeAsync(900);
+      }
+      await jest.advanceTimersByTimeAsync(1_500); // ~12 s sin audio nuestro, sigue hablando
+      expect(said).toEqual(['Hi', 'Mm-hm.']);
+      expect(
+        logs.some((l) => l.includes('para que no se corte la llamada')),
+      ).toBe(true);
+      session.dispose();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('nadie habla y la IA no dice nada: a los 22 s también manda un "Mm-hm." de seguridad', async () => {
+    jest.useFakeTimers();
+    try {
+      const said: string[] = [];
+      const session = new CallSession(
+        { callControlId: 'v3:x', from: '+1', to: '+2' },
+        {
+          commands: {
+            answer: () => Promise.resolve(),
+            speak: (_id, text) => (said.push(text), Promise.resolve()),
+            startTranscription: () => Promise.resolve(),
+            stopTranscription: () => Promise.resolve(),
+            transfer: () => Promise.resolve(),
+            hangup: () => Promise.resolve(),
+          },
+          startConversation: () =>
+            Promise.resolve({
+              language: 'en' as const,
+              reply: () =>
+                Promise.resolve({
+                  spoken: '',
+                  endCall: false,
+                  transfer: false,
+                }),
+            }),
+          greeting: 'Hi',
+          voice: {
+            en: { sttLanguage: 'en', ttsLanguage: 'en-US', ttsVoice: 'v' },
+            es: { sttLanguage: 'es', ttsLanguage: 'es-US', ttsVoice: 'v' },
+          },
+          stt: { engine: 'Deepgram', model: 'nova-3' },
+          transferTarget: () => Promise.resolve(null),
+          log: () => undefined,
+          error: () => undefined,
+        },
+      );
+      session.onAnswered();
+      await jest.advanceTimersByTimeAsync(10);
+      session.onSpeakEnded();
+      await jest.advanceTimersByTimeAsync(KEEPALIVE_IDLE_MS - 2_000);
+      expect(said).toEqual(['Hi']);
+      await jest.advanceTimersByTimeAsync(3_000);
+      expect(said).toEqual(['Hi', 'Mm-hm.']);
+      session.dispose();
     } finally {
       jest.useRealTimers();
     }

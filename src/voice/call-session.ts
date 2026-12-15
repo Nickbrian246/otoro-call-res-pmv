@@ -174,6 +174,19 @@ export function looksUnfinished(text: string): boolean {
 }
 
 /**
+ * Si no le mandamos audio al cliente por ~30 s, su compañía telefónica corta la llamada (pasó en Leeds:
+ * siempre a los 30 s de la última frase de la IA, mientras el cliente dictaba un pedido largo).
+ * Si el cliente sigue hablando y la IA lleva KEEPALIVE_MS sin sonar, se dice un "Mm-hm." corto (no va al
+ * modelo); si nadie habla, KEEPALIVE_IDLE_MS es el tope de seguridad.
+ */
+export const KEEPALIVE_MS = 10_000;
+export const KEEPALIVE_IDLE_MS = 22_000;
+const KEEPALIVE_LINE: Record<CallLanguage, string> = {
+  en: 'Mm-hm.',
+  es: 'Ajá.',
+};
+
+/**
  * A veces el reconocimiento manda un parcial ("One shrimp bowl.") y nunca su final: sin esto la IA se queda
  * callada esperando. Si pasa este tiempo sin otro evento del cliente, el último parcial se toma como final.
  */
@@ -220,6 +233,9 @@ export class CallSession {
   /** Lo que el cliente lleva dicho y aún no se contesta (ver replyDelayMs). */
   private heard: string[] = [];
   private replyTimer?: NodeJS.Timeout;
+  /** Cuándo terminó de sonar lo último que dijimos (0 = todavía nada) y el vigilante de KEEPALIVE_MS. */
+  private lastAudioAt = 0;
+  private keepAliveTimer?: NodeJS.Timeout;
   /** Último parcial sin final y su temporizador (ver PARTIAL_STALE_MS). */
   private partialTimer?: NodeJS.Timeout;
   private stalePartial = '';
@@ -253,6 +269,7 @@ export class CallSession {
       }
       await this.speak(this.deps.greeting);
       await this.startListening();
+      this.startKeepAlive();
     });
   }
 
@@ -411,8 +428,10 @@ export class CallSession {
         `[${this.id}] voz: sonó ${Date.now() - this.speakStartedAt} ms`,
       );
     this.pendingSpeech = Math.max(0, this.pendingSpeech - 1);
+    this.lastAudioAt = Date.now();
     const done = this.speaking.shift();
-    if (done) this.spokenHeard.push(done);
+    if (done && done !== KEEPALIVE_LINE[this.language])
+      this.spokenHeard.push(done);
     if (this.pendingSpeech === 0 && this.after) this.afterGrace();
     else if (this.pendingSpeech === 0) this.armSilence();
   }
@@ -521,7 +540,38 @@ export class CallSession {
     clearTimeout(this.replyTimer);
     clearTimeout(this.afterTimer);
     clearTimeout(this.partialTimer);
+    clearInterval(this.keepAliveTimer);
     this.current?.abort();
+  }
+
+  /** Revisa cada segundo que la línea no se quede sin audio nuestro (ver KEEPALIVE_MS). */
+  private startKeepAlive(): void {
+    clearInterval(this.keepAliveTimer);
+    this.keepAliveTimer = setInterval(() => this.keepAlive(), 1_000);
+    this.keepAliveTimer.unref?.();
+  }
+
+  private keepAlive(): void {
+    if (this.ended) return clearInterval(this.keepAliveTimer);
+    if (
+      this.transferring ||
+      this.after ||
+      this.pendingSpeech > 0 ||
+      !this.lastAudioAt
+    )
+      return;
+    const now = Date.now();
+    const quiet = now - this.lastAudioAt;
+    const talking =
+      this.lastVoiceAt > this.lastAudioAt &&
+      now - this.lastVoiceAt < KEEPALIVE_MS;
+    if (!(talking ? quiet >= KEEPALIVE_MS : quiet >= KEEPALIVE_IDLE_MS)) return;
+    const line = KEEPALIVE_LINE[this.language];
+    this.deps.log(
+      `[${this.id}] ${Math.round(quiet / 1000)} s sin audio nuestro${talking ? ' (el cliente sigue hablando)' : ''}: "${line}" para que no se corte la llamada`,
+    );
+    this.lastAudioAt = now; // no se repite hasta que vuelva a pasar el tiempo
+    void this.speak(line, { backchannel: true }).catch(() => undefined);
   }
 
   /** Espera hasta que el cliente lleve [ms] sin hablar (vuelve a contar si habla mientras). */
@@ -612,9 +662,12 @@ export class CallSession {
     }
   }
 
-  private async speak(text: string): Promise<void> {
+  private async speak(
+    text: string,
+    opts: { backchannel?: boolean } = {},
+  ): Promise<void> {
     if (this.ended) return;
-    if (!this.firstAudioAt && this.replyStartedAt) {
+    if (!opts.backchannel && !this.firstAudioAt && this.replyStartedAt) {
       this.firstAudioAt = Date.now();
       const heard = this.lastHeardAt
         ? this.replyStartedAt - this.lastHeardAt
@@ -624,8 +677,9 @@ export class CallSession {
       );
     }
     const voice = this.deps.voice[this.language];
-    const stop = this.interruptNext ? 'all' : undefined;
-    this.interruptNext = false;
+    // Un "Mm-hm." de relleno no corta nada ni gasta el corte pendiente de la respuesta que viene.
+    const stop = !opts.backchannel && this.interruptNext ? 'all' : undefined;
+    if (!opts.backchannel) this.interruptNext = false;
     // Con stop=all Telnyx descarta la cola: solo queda pendiente este speak.
     this.pendingSpeech = stop ? 1 : this.pendingSpeech + 1;
     this.speaking = stop ? [text] : [...this.speaking, text];

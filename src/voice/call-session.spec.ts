@@ -13,6 +13,7 @@ import {
   isQuestion,
   isShortAck,
   looksUnfinished,
+  PARTIAL_STALE_MS,
 } from './call-session';
 import { SentenceChunker } from './sentence-chunker';
 
@@ -101,6 +102,7 @@ function setup(
 }
 
 describe('CallSession', () => {
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   it('saluda, escucha y habla por oraciones', async () => {
     const { session, spoken, calls } = setup([
       { tokens: ['Two California ', 'Rolls. Anything ', 'else?'] },
@@ -127,6 +129,53 @@ describe('CallSession', () => {
       'Two California Rolls.',
       'Anything else?',
     ]);
+  });
+
+  it('un parcial que nunca recibe su final se toma como final (la IA no se queda callada)', async () => {
+    const { session, received } = setup([{ tokens: ['Anything else?'] }]);
+    session.onAnswered();
+    await session.idle();
+    session.onSpeakEnded();
+    session.onTranscript('One shrimp bowl.', false); // Deepgram no manda el final
+    await wait(PARTIAL_STALE_MS - 300);
+    await session.idle();
+    expect(received).toEqual([]);
+    await wait(400);
+    await session.idle();
+    expect(received).toEqual(['One shrimp bowl.']);
+    // Si el final llega tarde, no se repite.
+    session.onTranscript('One shrimp bowl.', true);
+    await session.idle();
+    expect(received).toEqual(['One shrimp bowl.']);
+  });
+
+  it('si el final tardío trae algo más, solo se manda lo nuevo', async () => {
+    const { session, received } = setup([
+      { tokens: ['Anything else?'] },
+      { tokens: ['Got it.'] },
+    ]);
+    session.onAnswered();
+    await session.idle();
+    session.onSpeakEnded();
+    session.onTranscript('One shrimp bowl', false);
+    await wait(PARTIAL_STALE_MS + 100);
+    await session.idle();
+    session.onTranscript('One shrimp bowl with no onions.', true);
+    await session.idle();
+    expect(received).toEqual(['One shrimp bowl', 'with no onions.']);
+  });
+
+  it('si llega el final a tiempo, el parcial no se manda dos veces', async () => {
+    const { session, received } = setup([{ tokens: ['Anything else?'] }]);
+    session.onAnswered();
+    await session.idle();
+    session.onSpeakEnded();
+    session.onTranscript('One shrimp', false);
+    session.onTranscript('One shrimp bowl.', true);
+    await session.idle();
+    await wait(PARTIAL_STALE_MS + 100);
+    await session.idle();
+    expect(received).toEqual(['One shrimp bowl.']);
   });
 
   it('cuelga hasta que Telnyx termina de decir la despedida', async () => {

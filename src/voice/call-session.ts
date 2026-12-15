@@ -173,6 +173,12 @@ export function looksUnfinished(text: string): boolean {
   );
 }
 
+/**
+ * A veces el reconocimiento manda un parcial ("One shrimp bowl.") y nunca su final: sin esto la IA se queda
+ * callada esperando. Si pasa este tiempo sin otro evento del cliente, el último parcial se toma como final.
+ */
+export const PARTIAL_STALE_MS = 2_000;
+
 /** Espera antes de contestar una frase que quedó a medias (ver looksUnfinished). */
 export const UNFINISHED_WAIT_MS = 2500;
 
@@ -214,6 +220,11 @@ export class CallSession {
   /** Lo que el cliente lleva dicho y aún no se contesta (ver replyDelayMs). */
   private heard: string[] = [];
   private replyTimer?: NodeJS.Timeout;
+  /** Último parcial sin final y su temporizador (ver PARTIAL_STALE_MS). */
+  private partialTimer?: NodeJS.Timeout;
+  private stalePartial = '';
+  /** Parcial que ya se tomó como final: si después llega su final, no se repite. */
+  private promotedPartial = '';
 
   constructor(
     readonly call: CallInfo,
@@ -270,6 +281,45 @@ export class CallSession {
     clearTimeout(this.silenceTimer);
     this.silencePrompts = 0;
     this.lastVoiceAt = Date.now();
+    clearTimeout(this.partialTimer);
+    if (isFinal) {
+      this.stalePartial = '';
+      // El final de un parcial que ya se tomó como final: no se repite (si trae algo más, va solo lo nuevo).
+      const promoted = this.promotedPartial;
+      this.promotedPartial = '';
+      if (promoted) {
+        const norm = (t: string) =>
+          t
+            .toLowerCase()
+            .replace(/[^\p{L}\p{N}\s]/gu, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+        const a = norm(promoted);
+        const b = norm(said);
+        if (b === a || a.startsWith(b)) return;
+        if (b.startsWith(a)) {
+          const rest = said
+            .split(/\s+/)
+            .slice(a.split(' ').length)
+            .join(' ')
+            .trim();
+          if (!rest) return;
+          return this.onTranscript(rest, true);
+        }
+      }
+    } else {
+      this.stalePartial = said;
+      this.partialTimer = setTimeout(() => {
+        const text = this.stalePartial;
+        if (!text || this.ended) return;
+        this.stalePartial = '';
+        this.deps.log(
+          `[${this.id}] parcial sin final tras ${PARTIAL_STALE_MS} ms: se toma como final`,
+        );
+        this.onTranscript(text, true);
+        this.promotedPartial = text;
+      }, PARTIAL_STALE_MS);
+    }
     if (!isFinal) {
       // Habló después de la despedida: no se cuelga mientras termina de hablar.
       if (this.after === 'hangup' && this.pendingSpeech === 0) {
@@ -470,6 +520,7 @@ export class CallSession {
     clearTimeout(this.silenceTimer);
     clearTimeout(this.replyTimer);
     clearTimeout(this.afterTimer);
+    clearTimeout(this.partialTimer);
     this.current?.abort();
   }
 

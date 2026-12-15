@@ -433,7 +433,9 @@ export class CallSession {
     if (done && done !== KEEPALIVE_LINE[this.language])
       this.spokenHeard.push(done);
     if (this.pendingSpeech === 0 && this.after) this.afterGrace();
-    else if (this.pendingSpeech === 0) this.armSilence();
+    // El "Mm-hm." de relleno no reinicia la espera de silencio (si no, nunca se colgaría a una línea muda).
+    else if (this.pendingSpeech === 0 && done !== KEEPALIVE_LINE[this.language])
+      this.armSilence();
   }
 
   /**
@@ -460,7 +462,8 @@ export class CallSession {
       return;
     if (this.silencePrompts >= 2) {
       // Ya se preguntó dos veces. Se espera un poco más y se cuelga para no dejar la línea ocupada:
-      // con el pedido vacío a los ~10 s, con platillos sin confirmar a los ~30 s (queda en el log).
+      // con el pedido vacío a los ~8 s, con platillos sin confirmar a los ~18 s (queda en el log). Siempre
+      // menos de KEEPALIVE_IDLE_MS: la despedida suena antes de que la compañía corte la línea muda.
       if (short || this.conversation?.hasItems === undefined) return;
       const withItems = this.conversation.hasItems;
       if (this.canTransfer) {
@@ -501,7 +504,7 @@ export class CallSession {
             this.scheduleAfter('hangup', farewell);
           });
         },
-        ms * (withItems ? 6 : 2),
+        ms * (withItems ? 3 : 2),
       );
       return;
     }

@@ -607,7 +607,7 @@ describe('CallSession: nadie contesta', () => {
     await t.session.idle();
     for (let i = 0; i < 3; i++) {
       t.session.onSpeakEnded();
-      await wait(60);
+      await wait(50);
       await t.session.idle();
     }
     t.session.onSpeakEnded(); // terminó la despedida, si la hubo
@@ -622,7 +622,7 @@ describe('CallSession: nadie contesta', () => {
     expect(names()).toContain('hangup');
   });
 
-  it('con platillos espera más (unos 30 s) antes de colgar', async () => {
+  it('con platillos espera más (unos 18 s) antes de colgar', async () => {
     const { names, session } = await run(true);
     expect(names()).not.toContain('hangup');
     await wait(140);
@@ -836,6 +836,70 @@ describe('CallSession: despedida', () => {
       await jest.advanceTimersByTimeAsync(3_000);
       expect(said).toEqual(['Hi', 'Mm-hm.']);
       session.dispose();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('línea muda con platillos: pregunta dos veces, se despide y cuelga antes del minuto (el "Mm-hm." no lo impide)', async () => {
+    jest.useFakeTimers();
+    try {
+      const said: string[] = [];
+      let hungUpAt = 0;
+      const start = Date.now();
+      const ref: { session?: CallSession } = {};
+      const session = new CallSession(
+        { callControlId: 'v3:x', from: '+1', to: '+2' },
+        {
+          commands: {
+            answer: () => Promise.resolve(),
+            speak: (_id, text) => {
+              said.push(text);
+              setTimeout(() => ref.session?.onSpeakEnded(), 500); // Telnyx: terminó de sonar
+              return Promise.resolve();
+            },
+            startTranscription: () => Promise.resolve(),
+            stopTranscription: () => Promise.resolve(),
+            transfer: () => Promise.resolve(),
+            hangup: () => {
+              hungUpAt = Date.now();
+              setTimeout(() => ref.session?.dispose(), 100); // Telnyx: call.hangup
+              return Promise.resolve();
+            },
+          },
+          startConversation: () =>
+            Promise.resolve({
+              language: 'en' as const,
+              hasItems: true,
+              reply: (_t: string, h: ReplyHandlers) => {
+                h.onToken('Are you still there?');
+                return Promise.resolve({
+                  spoken: 'Are you still there?',
+                  endCall: false,
+                  transfer: false,
+                });
+              },
+            }),
+          greeting: 'Hi',
+          voice: {
+            en: { sttLanguage: 'en', ttsLanguage: 'en-US', ttsVoice: 'v' },
+            es: { sttLanguage: 'es', ttsLanguage: 'es-US', ttsVoice: 'v' },
+          },
+          stt: { engine: 'Deepgram', model: 'nova-3' },
+          silenceMs: 3_800,
+          hangupGraceMs: 0,
+          transferTarget: () => Promise.resolve(null),
+          log: () => undefined,
+          error: () => undefined,
+        },
+      );
+      ref.session = session;
+      session.onAnswered();
+      await jest.advanceTimersByTimeAsync(70_000);
+      expect(hungUpAt).toBeGreaterThan(0);
+      expect(hungUpAt - start).toBeLessThan(60_000);
+      expect(said.filter((x) => x === 'Are you still there?')).toHaveLength(2);
+      expect(said).not.toContain('Mm-hm.');
     } finally {
       jest.useRealTimers();
     }

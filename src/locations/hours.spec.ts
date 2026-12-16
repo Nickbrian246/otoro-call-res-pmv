@@ -96,3 +96,64 @@ describe('mensaje fuera de horario', () => {
     );
   });
 });
+
+describe('zona horaria por sucursal', () => {
+  const eastern = parseHours({
+    days: week({ open: '11:00', close: '21:00' }),
+    lastOrderMinutes: 0,
+    timeZone: 'America/New_York',
+  })!;
+
+  it('evalúa el horario en la zona de la sucursal', () => {
+    // 8:30 PM en Birmingham = 9:30 PM en Havelock (Este): ya cerró allá.
+    expect(closedMessage(eastern, 'Otoro Havelock', at('20:30'))).toMatch(
+      /not taking orders right now/,
+    );
+    // 10:30 AM en Birmingham = 11:30 AM en el Este: ya abrió.
+    expect(closedMessage(eastern, 'Otoro Havelock', at('10:30'))).toBeNull();
+    expect(hoursNote(eastern, at('10:30'), at('20:20'))).toMatch(
+      /Current time at the restaurant: 11:30 AM/,
+    );
+  });
+
+  it('rechaza zonas inválidas', () => {
+    expect(() =>
+      parseHours({ days: week(null), timeZone: 'Mars/Base' }),
+    ).toThrow(/zona horaria/);
+  });
+});
+
+describe('cierre por motivo', () => {
+  const base = { days: week({ open: '11:00', close: '21:00' }) };
+
+  it('dice el motivo y cuelga aunque esté en horario', () => {
+    const h = parseHours({ ...base, closure: { reason: ' the  holiday ' } })!;
+    expect(h.closure).toEqual({ reason: 'the holiday' });
+    expect(closedMessage(h, 'Otoro Leeds', at('12:00'))).toBe(
+      "Thank you for calling Otoro Leeds. We're so sorry, we're closed for the holiday. Please give us a call then. Have a great day!",
+    );
+    expect(orderWindowError(h, at('12:00'), null)).toMatch(
+      /closed for the holiday/,
+    );
+  });
+
+  it('con "until" avisa cuándo vuelve y se quita solo', () => {
+    const h = parseHours({
+      ...base,
+      closure: { reason: 'the holiday', until: '2026-12-09T11:00:00-06:00' },
+    })!;
+    expect(closedMessage(h, 'Otoro Leeds', at('12:00'))).toMatch(
+      /closed for the holiday\. We'll be taking orders again tomorrow at 11 AM\./,
+    );
+    // Al día siguiente a mediodía ya pasó: vuelve el horario normal.
+    expect(
+      closedMessage(h, 'Otoro Leeds', new Date('2026-12-09T12:00:00-06:00')),
+    ).toBeNull();
+  });
+
+  it('pide motivo', () => {
+    expect(() => parseHours({ ...base, closure: { reason: ' ' } })).toThrow(
+      /motivo|reason/,
+    );
+  });
+});

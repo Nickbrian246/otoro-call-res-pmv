@@ -18,6 +18,7 @@ import { DEFAULT_TICKET_WIDTH, renderTicket } from './ticket';
 import { resolveTicketSettings, type TicketSettings } from './ticket-settings';
 import type { PhoneOrder as Order } from './phone-order.entity';
 import { LocationsService } from '../locations/locations.service';
+import { tzOf } from '../locations/hours';
 
 /** Cola de tickets para el teléfono/tableta que imprime (la impresora no tiene internet). */
 @Injectable()
@@ -60,6 +61,7 @@ export class PrintJobsService {
           this.width,
           kind === 'reprint',
           resolveTicketSettings(location.ticket),
+          tzOf(location.hours),
         ),
       }),
     );
@@ -111,6 +113,7 @@ export class PrintJobsService {
         this.width,
         false,
         resolved,
+        tzOf(location.hours),
       ),
       width: resolved.width ?? this.width,
     };

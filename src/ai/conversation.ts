@@ -8,6 +8,7 @@ import {
   orderWindowError,
   todaySchedule,
   type Hours,
+  tzOf,
 } from '../locations/hours';
 import { Logger } from '@nestjs/common';
 import type OpenAI from 'openai';
@@ -1026,10 +1027,12 @@ export class Conversation {
     const schedule = this.call.hours
       ? todaySchedule(this.call.hours, now)
       : null;
+    const tz = tzOf(this.call.hours);
     const pickupAt = parsePickupTime(
       args.pickup_time,
       now,
-      schedule?.lastPickupAt ?? defaultLastPickup(now),
+      schedule?.lastPickupAt ?? defaultLastPickup(now, tz),
+      tz,
     );
     const closed = orderWindowError(this.call.hours, now, pickupAt);
     if (closed) {
@@ -1057,13 +1060,15 @@ export class Conversation {
     })) as { id?: number; number?: number | null } | undefined;
     this.confirmed = true;
     this.orderNumber = saved?.number ?? saved?.id;
-    this.readyAt = pickupAt ? formatPickup(pickupAt) : undefined;
+    this.readyAt = pickupAt ? formatPickup(pickupAt, 'en-US', tz) : undefined;
     this.orderName = customerName.slice(0, 100);
     return {
       ok: true,
       total: snapshot.total,
       ...(this.orderNumber ? { order_number: this.orderNumber } : {}),
-      ...(pickupAt ? { ready_for_pickup_at: formatPickup(pickupAt) } : {}),
+      ...(pickupAt
+        ? { ready_for_pickup_at: formatPickup(pickupAt, 'en-US', tz) }
+        : {}),
     };
   }
 
@@ -1118,7 +1123,11 @@ export class Conversation {
       `Current order:\n${lines}`,
       `Order total before tax: $${order.total.toFixed(2)}`,
       `Name for the order: ${this.orderName || '(not given yet)'}`,
-      hoursNote(this.call.hours, new Date(), defaultLastPickup()),
+      hoursNote(
+        this.call.hours,
+        new Date(),
+        defaultLastPickup(undefined, tzOf(this.call.hours)),
+      ),
       `Allergies for the whole order: ${order.allergies?.length ? order.allergies.join(', ') : 'none'}`,
       `Order confirmed: ${this.confirmed ? 'yes' : 'no'}`,
       `Manager available for transfer: ${this.call.transferAvailable ? 'yes' : 'no'}`,

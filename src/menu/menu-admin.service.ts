@@ -20,6 +20,7 @@ import {
 import { MenuPriceChange } from './menu-price-change.entity';
 import { MenuService } from './menu.service';
 import { LocationsService } from '../locations/locations.service';
+import { tzOf } from '../locations/hours';
 
 export interface MenuItemInput {
   displayName?: unknown;
@@ -143,7 +144,12 @@ export class MenuAdminService {
     if (input.soldOut !== undefined) {
       if (typeof input.soldOut !== 'boolean')
         throw new BadRequestException('soldOut debe ser true o false.');
-      item.soldOutUntil = input.soldOut ? soldOutUntil() : null;
+      item.soldOutUntil = input.soldOut
+        ? soldOutUntil(
+            new Date(),
+            tzOf((await this.locations.get(item.locationId)).hours),
+          )
+        : null;
     }
     return this.save(item, before, changedBy);
   }

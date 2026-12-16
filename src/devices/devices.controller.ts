@@ -19,6 +19,7 @@ import type { DeviceRequest } from './device-auth.guard';
 import { DeviceAuthGuard } from './device-auth.guard';
 import { DevicesAuthService } from './devices-auth.service';
 import { MissedCallsService } from '../reports/missed-calls.service';
+import { tzOf } from '../locations/hours';
 
 /**
  * Inicio de sesión de la tableta (sin token todavía). Dos formas:
@@ -118,20 +119,28 @@ export class DevicesController {
 
   /** GET /devices/orders?status=pending — pedidos de la sucursal (por si se cayó el WebSocket). */
   @Get('orders')
-  orders(
+  async orders(
     @Req() req: DeviceRequest,
     @Query('status') status?: string,
     @Query('limit') limit?: string,
     @Query('date') date?: string,
   ) {
-    // Historial (pedidos cerrados): por defecto solo los de hoy; con ?date=YYYY-MM-DD, los de ese día.
-    // Los pendientes se ven siempre, sin filtro de fecha.
+    // Historial (pedidos cerrados): por defecto solo los de hoy; con ?date=YYYY-MM-DD, los de ese día
+    // (día de la sucursal, en su zona horaria). Los pendientes se ven siempre, sin filtro de fecha.
     const history = !!status && !status.split(',').includes('pending');
+    const day =
+      history || date
+        ? restaurantDay(
+            date,
+            undefined,
+            tzOf((await this.locations.get(req.device.locationId)).hours),
+          )
+        : undefined;
     return this.customers.listOrders(
       status,
       Number(limit) || 50,
       req.device.locationId,
-      history || date ? restaurantDay(date) : undefined,
+      day,
     );
   }
 

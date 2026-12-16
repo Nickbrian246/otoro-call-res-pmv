@@ -1,4 +1,4 @@
-import { formatPickup } from './pickup-time';
+import { formatPickup, RESTAURANT_TZ } from './pickup-time';
 import type { PhoneOrder } from './phone-order.entity';
 import {
   DEFAULT_TICKET_SETTINGS,
@@ -80,6 +80,8 @@ export function renderTicket(
   defaultWidth = DEFAULT_TICKET_WIDTH,
   reprint = false,
   settings: TicketSettings = DEFAULT_TICKET_SETTINGS,
+  /** Zona horaria de la sucursal (hora del pedido y de recogida). */
+  timeZone = RESTAURANT_TZ,
 ): string {
   const width = settings.width ?? defaultWidth;
   const t = LABELS[settings.language] ?? LABELS.en;
@@ -92,7 +94,7 @@ export function renderTicket(
   const when = order.createdAt.toLocaleString(
     settings.language === 'es' ? 'es-MX' : 'en-US',
     {
-      timeZone: 'America/Chicago',
+      timeZone,
       month: 'short',
       day: 'numeric',
       hour: 'numeric',
@@ -109,14 +111,21 @@ export function renderTicket(
       ? [
           rule,
           center(
-            `*** ${t.pickupAt} ${formatPickup(new Date(order.pickupAt), settings.language === 'es' ? 'es-MX' : 'en-US')} ***`,
+            `*** ${t.pickupAt} ${formatPickup(new Date(order.pickupAt), settings.language === 'es' ? 'es-MX' : 'en-US', timeZone)} ***`,
           ),
         ]
       : []),
     rule,
     ...(settings.fields
       ? settings.fields.flatMap((f) => {
-          const value = fieldValue(f, order, when, t, settings.language);
+          const value = fieldValue(
+            f,
+            order,
+            when,
+            t,
+            settings.language,
+            timeZone,
+          );
           return wrap(f.label ? `${f.label}: ${value}` : value, width, '  ');
         })
       : [
@@ -167,6 +176,7 @@ function fieldValue(
   when: string,
   t: (typeof LABELS)[keyof typeof LABELS],
   language: 'en' | 'es',
+  timeZone: string,
 ): string {
   switch (f.source) {
     case 'order':
@@ -182,6 +192,7 @@ function fieldValue(
         ? formatPickup(
             new Date(order.pickupAt),
             language === 'es' ? 'es-MX' : 'en-US',
+            timeZone,
           )
         : t.asap;
     case 'items':

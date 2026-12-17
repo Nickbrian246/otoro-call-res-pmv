@@ -870,8 +870,15 @@ export class CallSession {
     }
   }
 
+  /** Se le pidió a Telnyx transcribir al cliente en algún momento (para detectar llamadas sin voz). */
+  private everListened = false;
+  get listened(): boolean {
+    return this.everListened;
+  }
+
   private async startListening(): Promise<void> {
     if (this.ended) return;
+    this.everListened = true;
     await this.deps.commands.startTranscription(this.id, {
       engine: this.deps.stt.engine,
       // Flux solo entiende inglés: en español se usa nova-3.

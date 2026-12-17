@@ -33,8 +33,54 @@ export interface TelnyxEvent {
       /** call.hangup */
       hangup_cause?: string;
       hangup_source?: string;
+      call_quality_stats?: {
+        inbound?: CallQualityLeg;
+        outbound?: CallQualityLeg;
+      };
+      /** call.initiated: encabezados SIP (p. ej. Diversion cuando la llamada viene desviada). */
+      sip_headers?: { name?: string; value?: string }[];
     };
   };
+}
+
+/** Estadísticas de audio de un sentido que Telnyx manda en call.hangup (todo viene como texto). */
+interface CallQualityLeg {
+  packet_count?: string;
+  skip_packet_count?: string;
+  jitter_max_variance?: string;
+  mos?: string;
+}
+
+/**
+ * Paquetes del cliente a partir de los cuales una llamada sin ninguna transcripción se marca "sin voz":
+ * ~50 paquetes por segundo, así que 500 son unos 10 s de audio que sí llegó a Telnyx.
+ */
+export const NO_VOICE_MIN_PACKETS = 500;
+
+/**
+ * Resumen de audio al colgar. Distingue de qué lado está el problema:
+ * - pocos paquetes del cliente: no llegó su audio (su lado / su compañía);
+ * - paquetes sí, transcripciones no: llegó audio sin voz (silencio, mute, desvío);
+ * - muchos perdidos o MOS bajo: audio entrecortado.
+ */
+export function audioSummary(
+  stats: { inbound?: CallQualityLeg; outbound?: CallQualityLeg } | undefined,
+  transcripts: { total: number; finals: number },
+  listened: boolean,
+): { line: string; noVoice: boolean } {
+  const n = (v?: string) => (v === undefined || v === '' ? NaN : Number(v));
+  const inPk = n(stats?.inbound?.packet_count);
+  const inSkip = n(stats?.inbound?.skip_packet_count);
+  const outPk = n(stats?.outbound?.packet_count);
+  const mos = stats?.inbound?.mos ?? '?';
+  const lost =
+    inPk > 0 && inSkip >= 0
+      ? ` (${((inSkip / inPk) * 100).toFixed(1)} % perdidos)`
+      : '';
+  const line = `audio: cliente ${Number.isNaN(inPk) ? '?' : inPk} paquetes${lost}, MOS ${mos}, jitter ${stats?.inbound?.jitter_max_variance ?? '?'}; nuestro ${Number.isNaN(outPk) ? '?' : outPk} paquetes; transcripciones ${transcripts.total} (${transcripts.finals} finales)`;
+  const noVoice =
+    listened && transcripts.total === 0 && inPk >= NO_VOICE_MIN_PACKETS;
+  return { line, noVoice };
 }
 
 /** Marca que ponemos al contestar para reconocer las llamadas que atiende la IA. */
@@ -69,6 +115,14 @@ export class CallSessionsService implements OnApplicationShutdown {
 
   /** Llamadas fuera de horario: solo se les dice este mensaje y se cuelga. */
   private readonly closedCalls = new Map<string, string>();
+
+  /** Transcripciones recibidas por llamada (para detectar llamadas en las que no llegó la voz del cliente). */
+  private readonly transcripts = new Map<
+    string,
+    { total: number; finals: number }
+  >();
+  /** Número desde el que vino desviada la llamada (encabezado Diversion), para el resumen al colgar. */
+  private readonly divertedFrom = new Map<string, string>();
 
   get activeCalls(): number {
     return this.sessions.size;
@@ -120,6 +174,17 @@ export class CallSessionsService implements OnApplicationShutdown {
             `${this.tag(id)} llamada de ${payload.from} a ${payload.to ?? '?'} (sucursal ${location.name})`,
           );
           this.reports.callStarted(id, location.id, payload.from ?? '');
+          const diversion = (payload.sip_headers ?? []).find(
+            (h) => h.name?.toLowerCase() === 'diversion',
+          )?.value;
+          if (diversion) {
+            const m = /sip:(\+?\d+)@([^:;>]+)/.exec(diversion);
+            const via = m
+              ? `${m[1]} (gateway ${m[2]})`
+              : diversion.slice(0, 80);
+            this.divertedFrom.set(id, via);
+            this.logger.log(`${this.tag(id)} entró desviada desde ${via}`);
+          }
           // Fuera de horario no se enciende la IA: se contesta, se dice la disculpa con el horario y se cuelga.
           const closed = closedMessage(
             location.hours,
@@ -218,6 +283,10 @@ export class CallSessionsService implements OnApplicationShutdown {
 
       case 'call.transcription': {
         const t = payload.transcription_data;
+        const count = this.transcripts.get(id) ?? { total: 0, finals: 0 };
+        count.total++;
+        if (t?.is_final ?? true) count.finals++;
+        this.transcripts.set(id, count);
         this.sessions
           .get(id)
           ?.onTranscript(t?.transcript ?? '', t?.is_final ?? true);
@@ -253,6 +322,22 @@ export class CallSessionsService implements OnApplicationShutdown {
               `no contestó (${payload.hangup_cause ?? 'sin causa'})`,
             );
           return;
+        }
+        {
+          const session = this.sessions.get(id);
+          const { line, noVoice } = audioSummary(
+            payload.call_quality_stats,
+            this.transcripts.get(id) ?? { total: 0, finals: 0 },
+            session?.listened ?? false,
+          );
+          if (session || payload.call_quality_stats)
+            this.logger.log(`${this.tag(id)} ${line}`);
+          if (noVoice)
+            this.logger.warn(
+              `${this.tag(id)} SIN VOZ DEL CLIENTE: llegó su audio a Telnyx pero no hubo ninguna transcripción${this.divertedFrom.has(id) ? ` (desviada desde ${this.divertedFrom.get(id)})` : ''}`,
+            );
+          this.transcripts.delete(id);
+          this.divertedFrom.delete(id);
         }
         this.sessions.get(id)?.dispose();
         if (this.sessions.delete(id))

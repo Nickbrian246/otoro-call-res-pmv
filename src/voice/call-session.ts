@@ -339,23 +339,24 @@ const KEEPALIVE_LINE: Record<CallLanguage, string> = {
   es: 'Ajá.',
 };
 /**
- * "Ya te oí" mientras el modelo piensa (ver THINKING_ACK_MS). No es "Mm-hm." (invita a seguir hablando)
- * ni "Okay." / "Muy bien." (la confirmación del pedido empieza con "Okay, let's confirm…": sonaría doble).
+ * "Sigo en eso" mientras el modelo piensa (ver THINKING_ACK_MS). No es "Mm-hm." (invita a seguir hablando)
+ * ni "Got it." / "Okay." (el cliente contestaba "Okay" y cortaba la lectura del pedido, prueba del 16 dic).
+ * Nick pidió esta frase el 17 dic tras silencios largos en llamadas reales.
  */
-const THINKING_LINE: Record<CallLanguage, string> = {
-  en: 'Got it.',
-  es: 'Entendido.',
+export const THINKING_LINE: Record<CallLanguage, string> = {
+  en: 'Still working on it.',
+  es: 'Sigo trabajando en eso.',
 };
 
 /**
  * Si el modelo tarda en contestar (p. ej. al agregar varios platillos, ~4.5 s), a los THINKING_ACK_MS se
- * dice un "Got it." corto para que el cliente sepa que sí lo oímos. Una vez por turno; 0 lo apaga.
+ * dice "Still working on it." para que el cliente no se quede en silencio. Una vez por turno; 0 lo apaga.
+ * Esa frase no se interrumpe y lo que diga el cliente mientras tanto no corta la respuesta que viene:
+ * "okay"/"Hello?" se ignoran y lo demás se atiende cuando la respuesta ya salió (ver holdingReply).
  */
 export const THINKING_ACK_MS = (() => {
-  // Apagado por defecto: en la prueba del 16 dic el "Got it." provocó que el cliente contestara "Okay"
-  // y eso cortaba la lectura del pedido (bucle). Se puede prender con CALL_THINKING_ACK_MS.
-  const n = Number(process.env.CALL_THINKING_ACK_MS ?? 0);
-  return Number.isFinite(n) && n >= 0 ? n : 0;
+  const n = Number(process.env.CALL_THINKING_ACK_MS ?? 3000);
+  return Number.isFinite(n) && n >= 0 ? n : 3000;
 })();
 
 /**
@@ -395,6 +396,12 @@ export class CallSession {
   private pendingSpeech = 0;
   /** El siguiente speak debe cortar lo que se esté diciendo (el cliente habló encima). */
   private interruptNext = false;
+  /**
+   * Ya sonó "Still working on it." y la respuesta todavía no sale: nada de lo que diga el cliente la corta.
+   * Lo que diga (que no sea "okay"/"Hello?") se guarda y se atiende después.
+   */
+  private holdingReply = false;
+  private heldTranscripts: string[] = [];
   private after?: 'hangup' | 'transfer';
   private afterTimer?: NodeJS.Timeout;
   private transferring = false;
@@ -527,6 +534,21 @@ export class CallSession {
         this.onTranscript(text, true);
         this.promotedPartial = text;
       }, PARTIAL_STALE_MS);
+    }
+    if (this.holdingReply) {
+      // "Still working on it." ya sonó: no se corta ni la frase ni la respuesta que viene.
+      if (!isFinal) return;
+      if (isHello(said) || isBackchannel(said) || isStrayWord(said)) {
+        this.deps.log(
+          `[${this.id}] cliente (mientras sigue trabajando, se ignora): ${said}`,
+        );
+        return;
+      }
+      this.deps.log(
+        `[${this.id}] cliente (mientras sigue trabajando, se atiende después): ${said}`,
+      );
+      this.heldTranscripts.push(said);
+      return;
     }
     if (!isFinal) {
       // Habló después de la despedida: no se cuelga mientras termina de hablar.
@@ -963,6 +985,15 @@ export class CallSession {
       await this.speak(APOLOGY[this.language]).catch(() => undefined);
     } finally {
       clearTimeout(thinking);
+      if (this.current === controller && this.holdingReply) {
+        this.holdingReply = false;
+        const held = this.heldTranscripts.splice(0);
+        if (held.length && !this.ended) {
+          this.heard.push(...held);
+          this.lastHeardAt = Date.now();
+          this.scheduleReply();
+        }
+      }
       if (this.current === controller) {
         this.current = undefined;
         this.currentIsMark = false;
@@ -986,6 +1017,8 @@ export class CallSession {
     this.deps.log(
       `[${this.id}] el modelo lleva ${Date.now() - this.replyStartedAt} ms: "${line}" mientras contesta`,
     );
+    this.holdingReply = true;
+    this.heldTranscripts = [];
     this.lastAudioAt = Date.now();
     void this.speak(line, { backchannel: true, filler: true }).catch(
       () => undefined,

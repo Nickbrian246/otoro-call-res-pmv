@@ -966,10 +966,10 @@ describe('CallSession: despedida', () => {
   });
 
   it.each([
-    [4_000, ['Hi', 'Got it.', 'Perfect, anything else?']],
+    [4_000, ['Hi', 'Still working on it.', 'Perfect, anything else?']],
     [500, ['Hi', 'Perfect, anything else?']],
   ])(
-    'si el modelo tarda %i ms, dice "Got it." a los 2 s solo cuando tarda',
+    'si el modelo tarda %i ms, dice "Still working on it." a los 2 s solo cuando tarda',
     async (modelMs, expected) => {
       jest.useFakeTimers();
       try {
@@ -1025,6 +1025,72 @@ describe('CallSession: despedida', () => {
       }
     },
   );
+
+  it('"Still working on it." no se corta: un "okay" se ignora y lo demás se atiende después de la respuesta', async () => {
+    jest.useFakeTimers();
+    try {
+      const said: string[] = [];
+      const asked: string[] = [];
+      const session = new CallSession(
+        { callControlId: 'v3:x', from: '+1', to: '+2' },
+        {
+          commands: {
+            answer: () => Promise.resolve(),
+            speak: (_id, text) => (said.push(text), Promise.resolve()),
+            startTranscription: () => Promise.resolve(),
+            stopTranscription: () => Promise.resolve(),
+            transfer: () => Promise.resolve(),
+            hangup: () => Promise.resolve(),
+          },
+          startConversation: () =>
+            Promise.resolve({
+              language: 'en' as const,
+              reply: async (t: string, h: ReplyHandlers) => {
+                asked.push(t);
+                const slow = asked.length === 1;
+                await new Promise((r) => setTimeout(r, slow ? 5_000 : 100));
+                const out = slow ? 'Perfect, anything else?' : 'Sure, added.';
+                h.onToken(out);
+                h.onFlush?.();
+                return { spoken: out, endCall: false, transfer: false };
+              },
+            }),
+          greeting: 'Hi',
+          voice: {
+            en: { sttLanguage: 'en', ttsLanguage: 'en-US', ttsVoice: 'v' },
+            es: { sttLanguage: 'es', ttsLanguage: 'es-US', ttsVoice: 'v' },
+          },
+          stt: { engine: 'Deepgram', model: 'nova-3' },
+          transferTarget: () => Promise.resolve(null),
+          thinkingAckMs: 3_000,
+          log: () => undefined,
+          error: () => undefined,
+        },
+      );
+      session.onAnswered();
+      await jest.advanceTimersByTimeAsync(10);
+      session.onSpeakEnded();
+      session.onTranscript('a spider roll and a steak combo', true);
+      await jest.advanceTimersByTimeAsync(3_100); // sonó "Still working on it."
+      session.onTranscript('okay so', false);
+      session.onTranscript('Okay.', true);
+      session.onTranscript('and a coke please', true);
+      await jest.advanceTimersByTimeAsync(2_500); // sale la respuesta lenta, sin cortarse
+      session.onSpeakEnded();
+      session.onSpeakEnded();
+      await jest.advanceTimersByTimeAsync(3_000);
+      expect(said).toEqual([
+        'Hi',
+        'Still working on it.',
+        'Perfect, anything else?',
+        'Sure, added.',
+      ]);
+      expect(asked).toEqual(['a spider roll and a steak combo', 'and a coke please']);
+      session.dispose();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 
   it('si el cliente dicta de corrido, a los 18 s sin audio nuestro dice "Mm-hm." (que no se corte la llamada)', async () => {
     jest.useFakeTimers();

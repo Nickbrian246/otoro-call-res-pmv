@@ -258,6 +258,38 @@ export const HELLO_GRACE_MS = 1_500;
 export const HELLO_REPEAT_MS = 5_000;
 
 /** Frase que se quedó a medias: termina en coma, "and", "with", "can I get", una muletilla, etc. */
+/** "Okay", "yeah", "uh-huh", "mm-hm", "right": acompañar mientras el otro habla (1-2 palabras). */
+export function isBackchannel(text: string): boolean {
+  const t = text
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\s-]/gu, '')
+    .trim();
+  if (!t || t.split(/\s+/).length > 2) return false;
+  return /^(ok(ay)?|yeah|yep|yup|yes|uh[- ]?huh|mm[- ]?hm+|m+hm+|mhm|right|sure|alright|all right|got it|cool|ok ok|okay okay|yeah yeah|aj[aá]|s[ií]|claro|ok s[ií])$/u.test(
+    t,
+  );
+}
+
+/**
+ * Respuesta corta a la despedida ("Thanks!", "Cool.", "You too, bye", "Okay great"): no pide nada.
+ * Hasta 5 palabras, sin pregunta y sin pedir algo ("wait", "add", "can I"...).
+ */
+export function isClosingAck(text: string): boolean {
+  const t = text.trim().toLowerCase();
+  if (!t || /\?/.test(t)) return false;
+  if (t.split(/\s+/).length > 5) return false;
+  if (
+    /\b(wait|hold on|add|change|cancel|actually|can i|could i|how|what|when|where|why|forgot|no[, ]+i|espere|agregue|cambie|cancel)/.test(
+      t,
+    )
+  )
+    return false;
+  return /\b(thanks?|thank you|thx|cool|great|awesome|perfect|ok(ay)?|alright|all right|fine|good|bye|goodbye|you too|same to you|appreciate|sounds good|nice|gracias|igualmente|adi[oó]s|bueno|perfecto|ok)\b/.test(
+    t,
+  );
+}
+
 export function looksUnfinished(text: string): boolean {
   const t = text.trim().toLowerCase();
   if (!t) return false;
@@ -344,6 +376,8 @@ export class CallSession {
   private after?: 'hangup' | 'transfer';
   private afterTimer?: NodeJS.Timeout;
   private transferring = false;
+  /** Veces que se agendó colgar tras una despedida (ver onTranscript). */
+  private goodbyes = 0;
   private ended = false;
   private silenceTimer?: NodeJS.Timeout;
   /** Avisos de silencio seguidos sin que el cliente hable (se dejan de mandar a los 2). */
@@ -497,6 +531,25 @@ export class CallSession {
     }
     // "Hello?" / "Can you hear me?" solo: se contesta al instante con una frase fija (ver onHello).
     if (isHello(said)) return this.onHello(said);
+    // La IA está hablando y el cliente dice solo "okay", "yeah", "uh-huh": es acompañar, no pedir la
+    // palabra. No corta la lectura del pedido (en las pruebas del 16 dic cada "Okay." la cortaba y se
+    // volvía a leer). Solo con más de una frase por decir: en la última ("Does that sound right?") un
+    // "yes" puede ser la respuesta y el evento de fin de voz llega tarde.
+    if (this.pendingSpeech > 1 && isBackchannel(said)) {
+      this.deps.log(
+        `[${this.id}] cliente (mientras habla la IA, no corta): ${said}`,
+      );
+      return;
+    }
+    // Ya se despidió: un "thanks", "cool", "bye" no reabre la llamada (en la prueba del 16 dic la IA
+    // contestaba "Glad to hear it!" a cada uno y nunca colgaba). Tras dos despedidas se cuelga igual.
+    if (this.after === 'hangup' && (isClosingAck(said) || this.goodbyes >= 2)) {
+      this.deps.log(
+        `[${this.id}] cliente (después de la despedida, se cuelga igual): ${said}`,
+      );
+      if (this.pendingSpeech === 0) this.afterGrace();
+      return;
+    }
     // Si el cliente habla mientras la IA responde o cuelga, se cancela eso y se le atiende.
     clearTimeout(this.afterTimer);
     this.after = undefined;
@@ -962,6 +1015,7 @@ export class CallSession {
   /** Cuelga o transfiere cuando termine de decirse lo pendiente (con tope por si no llega el evento). */
   private scheduleAfter(action: 'hangup' | 'transfer', spoken: string): void {
     this.after = action;
+    if (action === 'hangup') this.goodbyes++;
     // Al transferir no queda nada pendiente por contestar: ni texto ya oído ni una respuesta agendada.
     if (action === 'transfer') {
       clearTimeout(this.replyTimer);

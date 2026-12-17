@@ -326,9 +326,11 @@ export function closedMessage(
     const h12 = h % 12 === 0 ? 12 : h % 12;
     return `${m ? `${h12}:${String(m).padStart(2, '0')}` : h12} ${h < 12 ? 'AM' : 'PM'}`;
   };
-  // Horario para pedir por teléfono: de que abre hasta el último pedido.
+  // Horario para pedir por teléfono: de que abre hasta el último pedido. Un corte de pocos minutos
+  // ("8:58 PM") suena raro: con 5 min o menos se dice la hora de cierre.
+  const cutoff = hours.lastOrderMinutes > 5 ? hours.lastOrderMinutes : 0;
   const window = (d: DayHours) =>
-    `from ${clock(minutesOf(d.open))} to ${clock(Math.max(minutesOf(d.close) - hours.lastOrderMinutes, minutesOf(d.open)))}`;
+    `from ${clock(minutesOf(d.open))} to ${clock(Math.max(minutesOf(d.close) - cutoff, minutesOf(d.open)))}`;
   const open = hours.days.filter((d): d is DayHours => d !== null);
   const sameEveryDay =
     open.length === 7 &&

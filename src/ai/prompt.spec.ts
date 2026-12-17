@@ -78,6 +78,9 @@ describe('buildSystemPrompt: descuentos de la sucursal', () => {
     );
     expect(p).toContain('that is not in "Discounts we offer" below');
     expect(p).toContain('never apply it yourself');
-    expect(p).toContain('Never say a percentage or an amount');
+    expect(p).toContain(
+      'with its percentage or amount if one is written above',
+    );
+    expect(p).toContain('the total you read stays without the discount');
   });
 });

@@ -1085,7 +1085,10 @@ describe('CallSession: despedida', () => {
         'Perfect, anything else?',
         'Sure, added.',
       ]);
-      expect(asked).toEqual(['a spider roll and a steak combo', 'and a coke please']);
+      expect(asked).toEqual([
+        'a spider roll and a steak combo',
+        'and a coke please',
+      ]);
       session.dispose();
     } finally {
       jest.useRealTimers();

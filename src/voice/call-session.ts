@@ -313,9 +313,10 @@ export function looksUnfinished(text: string): boolean {
  * Si no le mandamos audio al cliente por ~30 s, su compañía telefónica corta la llamada (pasó en Leeds:
  * siempre a los 30 s de la última frase de la IA, mientras el cliente dictaba un pedido largo).
  * Si el cliente sigue hablando y la IA lleva KEEPALIVE_MS sin sonar, se dice un "Mm-hm." corto (no va al
- * modelo); si nadie habla, KEEPALIVE_IDLE_MS es el tope de seguridad.
+ * modelo); si nadie habla, KEEPALIVE_IDLE_MS es el tope de seguridad. Antes eran 10 s y salía en casi
+ * cada llamada, justo antes de la respuesta: sonaba fuera de lugar (17 dic). 18 s sigue antes de los 30.
  */
-export const KEEPALIVE_MS = 10_000;
+export const KEEPALIVE_MS = 18_000;
 export const KEEPALIVE_IDLE_MS = 22_000;
 const KEEPALIVE_LINE: Record<CallLanguage, string> = {
   en: 'Mm-hm.',
@@ -828,11 +829,15 @@ export class CallSession {
 
   private keepAlive(): void {
     if (this.ended) return clearInterval(this.keepAliveTimer);
+    // Ya viene una respuesta (el modelo está contestando o está por contestar): un "Mm-hm." justo antes
+    // suena fuera de lugar ("Mm-hm. Perfect, anything else?"). Nick, 17 dic: confundía a la gente.
     if (
       this.transferring ||
       this.after ||
       this.pendingSpeech > 0 ||
-      !this.lastAudioAt
+      !this.lastAudioAt ||
+      this.current ||
+      this.heard.length > 0
     )
       return;
     const now = Date.now();

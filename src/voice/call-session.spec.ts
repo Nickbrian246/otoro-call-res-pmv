@@ -256,8 +256,61 @@ describe('CallSession', () => {
 
     session.onTransferFailed();
     await session.idle();
-    expect(spoken().at(-1)).toMatch(/couldn't reach a manager/);
-    expect(names().at(-1)).toBe('startTranscription');
+    expect(spoken().at(-1)).toMatch(/very busy.*call you back/);
+    expect(names()).not.toContain('hangup');
+    // Termina de sonar el aviso: se cuelga (tras la espera corta) y no se vuelve a escuchar.
+    session.onSpeakEnded();
+    await new Promise((r) => setTimeout(r, 30));
+    await session.idle();
+    expect(names().at(-1)).toBe('hangup');
+    expect(names().filter((n) => n === 'startTranscription')).toHaveLength(1);
+  });
+
+  it('call.bridged (timbrando) no da la transferencia por hecha; si no contesta, avisa y cuelga', async () => {
+    const { session, names, spoken } = setup([
+      {
+        tokens: ["One moment, I'll connect you with a manager."],
+        result: { transfer: true },
+      },
+    ]);
+    session.onAnswered();
+    await session.idle();
+    session.onSpeakEnded();
+    session.onTranscript('manager please', true);
+    await session.idle();
+    session.onSpeakEnded();
+    await session.idle();
+    expect(names()).toContain('transfer');
+
+    session.onBridged(); // empieza a timbrar
+    expect(session.isEnded).toBe(false);
+    session.onTransferFailed('no contestó (timeout)');
+    await session.idle();
+    expect(spoken().at(-1)).toMatch(/call you back/);
+  });
+
+  it('cuando el gerente contesta (call.answered de su pierna) la sesión termina', async () => {
+    const { session, names } = setup([
+      {
+        tokens: ["One moment, I'll connect you with a manager."],
+        result: { transfer: true },
+      },
+    ]);
+    session.onAnswered();
+    await session.idle();
+    session.onSpeakEnded();
+    session.onTranscript('manager please', true);
+    await session.idle();
+    session.onSpeakEnded();
+    await session.idle();
+    session.onBridged();
+    session.onTransferAnswered();
+    expect(session.isEnded).toBe(true);
+    // Si después cuelga la pierna del gerente, ya no se dice nada.
+    session.onTransferFailed();
+    await session.idle();
+    expect(names().filter((n) => n === 'speak').length).toBeGreaterThan(0);
+    expect(names().at(-1)).not.toBe('hangup');
   });
 
   it('si el cliente habla encima, la siguiente respuesta corta el audio pendiente', async () => {
@@ -426,7 +479,7 @@ describe('CallSession: el cliente habla mientras suena "One moment…" (transfer
     await t.session.idle();
     await t.session.idle(); // la transferencia fallida encola su frase al correr
     expect(t.names()).not.toContain('transfer');
-    expect(t.spoken().at(-1)).toMatch(/couldn't reach a manager/);
+    expect(t.spoken().at(-1)).toMatch(/very busy.*call you back/);
   });
 
   it('no transfiere dos veces si termina la voz y luego vence el tope', async () => {

@@ -30,6 +30,9 @@ export interface TelnyxEvent {
       /** call.cost */
       total_cost?: string;
       billed_duration_secs?: number;
+      /** call.hangup */
+      hangup_cause?: string;
+      hangup_source?: string;
     };
   };
 }
@@ -190,6 +193,12 @@ export class CallSessionsService implements OnApplicationShutdown {
         return;
 
       case 'call.answered': {
+        // Contestó el gerente (pierna de la transferencia): hasta aquí la llamada cuenta como transferida.
+        if (transferLeg?.transferOf) {
+          this.reports.callTransferred(transferLeg.transferOf);
+          this.sessions.get(transferLeg.transferOf)?.onTransferAnswered();
+          return;
+        }
         const closed = this.closedCalls.get(id);
         if (closed) {
           const voice = this.config.getOrThrow<VoiceLanguageConfig>('voice.en');
@@ -228,7 +237,7 @@ export class CallSessionsService implements OnApplicationShutdown {
         return;
 
       case 'call.bridged':
-        this.reports.callTransferred(id);
+        // Llega al empezar a timbrar, no al contestar (ver CallSession.onBridged).
         this.sessions.get(id)?.onBridged();
         return;
 
@@ -238,12 +247,18 @@ export class CallSessionsService implements OnApplicationShutdown {
         if (!transferLeg?.transferOf) this.reports.callEnded(id);
         if (transferLeg?.transferOf) {
           // Colgó la pierna del gerente: si nunca se conectó, la sesión retoma la llamada.
-          this.sessions.get(transferLeg.transferOf)?.onTransferFailed();
+          this.sessions
+            .get(transferLeg.transferOf)
+            ?.onTransferFailed(
+              `no contestó (${payload.hangup_cause ?? 'sin causa'})`,
+            );
           return;
         }
         this.sessions.get(id)?.dispose();
         if (this.sessions.delete(id))
-          this.logger.log(`${this.tag(id)} llamada terminada`);
+          this.logger.log(
+            `${this.tag(id)} llamada terminada (colgó: ${payload.hangup_source ?? '?'}, ${payload.hangup_cause ?? '?'})`,
+          );
         this.locationOf.delete(id);
         return;
 

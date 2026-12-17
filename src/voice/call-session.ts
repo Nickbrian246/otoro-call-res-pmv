@@ -41,9 +41,13 @@ export function asksAnythingElse(spoken: string): boolean {
   return /anything else|what else|go ahead|algo m[aá]s/i.test(spoken);
 }
 
-const TRANSFER_FAILED: Record<CallLanguage, string> = {
-  en: "Sorry, I couldn't reach a manager right now. I can keep helping you with your order.",
-  es: 'Disculpe, no pude comunicarme con un gerente en este momento. Puedo seguir ayudándole con su pedido.',
+/**
+ * El gerente no contestó (o no hay a quién transferir): se avisa que están ocupados, que le regresamos
+ * la llamada, y se cuelga. La llamada queda en "Missed Orders" para devolverla.
+ */
+export const TRANSFER_FAILED: Record<CallLanguage, string> = {
+  en: "I'm sorry, our team is very busy right now and couldn't pick up. We'll call you back as soon as possible. Thank you for calling!",
+  es: 'Lo siento, en este momento estamos muy ocupados y no pudieron contestar. Le llamaremos de regreso lo antes posible. ¡Gracias por llamar!',
 };
 
 /** Espera tras la despedida antes de colgar (si el cliente habla, no se cuelga). */
@@ -516,23 +520,39 @@ export class CallSession {
     }, ms);
   }
 
-  /** call.bridged en nuestra pierna mientras transferíamos: el gerente contestó. */
+  /**
+   * call.bridged mientras transferimos. Telnyx lo manda en cuanto empieza a timbrar (medios tempranos),
+   * NO cuando el gerente contesta: solo se anota; la sesión sigue viva por si no contesta.
+   */
   onBridged(): void {
-    if (!this.transferring) return;
-    this.deps.log(`[${this.id}] transferida al gerente`);
+    if (!this.transferring || this.ended) return;
+    this.deps.log(`[${this.id}] timbrando al gerente`);
+  }
+
+  /** call.answered de la pierna del gerente: ahora sí contestó. La llamada ya es suya. */
+  onTransferAnswered(): void {
+    if (!this.transferring || this.ended) return;
+    this.deps.log(`[${this.id}] transferida al gerente (contestó)`);
     this.dispose();
   }
 
-  /** call.hangup de la pierna del gerente antes de conectar: no contestó o falló. */
-  onTransferFailed(): void {
+  /**
+   * La pierna del gerente colgó sin contestar (timeout, ocupado, rechazo) o no hay gerente: se le dice al
+   * cliente que están muy ocupados y que le regresamos la llamada, y se cuelga.
+   */
+  onTransferFailed(reason = 'no contestó'): void {
     if (!this.transferring || this.ended) return;
     this.transferring = false;
-    this.deps.log(`[${this.id}] el gerente no contestó`);
+    this.deps.log(
+      `[${this.id}] el gerente ${reason}: se avisa que le regresamos la llamada`,
+    );
     this.enqueue(async () => {
       this.interruptNext = true;
-      this.conversation?.noteTransferFailed?.(TRANSFER_FAILED[this.language]);
-      await this.speak(TRANSFER_FAILED[this.language]);
-      await this.startListening();
+      const line = TRANSFER_FAILED[this.language];
+      this.conversation?.noteTransferFailed?.(line);
+      this.deps.log(`[${this.id}] asistente: ${line}`);
+      await this.speak(line);
+      this.scheduleAfter('hangup', line);
     });
   }
 
@@ -762,7 +782,7 @@ export class CallSession {
       const target = await this.deps.transferTarget();
       if (!target) {
         this.transferring = true;
-        return this.onTransferFailed();
+        return this.onTransferFailed('no está configurado');
       }
       this.transferring = true;
       this.deps.log(`[${this.id}] transfiriendo a ${target}`);
@@ -780,7 +800,7 @@ export class CallSession {
         });
       } catch (error) {
         this.deps.error(`[${this.id}] ${(error as Error).message}`);
-        this.onTransferFailed();
+        this.onTransferFailed('no se pudo marcar');
       }
     });
   }

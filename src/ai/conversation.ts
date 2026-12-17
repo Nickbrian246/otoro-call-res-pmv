@@ -1,3 +1,4 @@
+import { spokenTotal } from './spoken-total';
 import {
   defaultLastPickup,
   formatPickup,
@@ -249,6 +250,11 @@ export class PriceGate {
   }
 }
 
+/** Última petición al modelo por sucursal (para no calentar la caché si ya está caliente). */
+const lastModelCall = new Map<number, number>();
+/** OpenAI guarda el prompt en caché unos 5-10 min sin uso: si hubo petición hace menos, no se calienta. */
+const WARM_SKIP_MS = 4 * 60 * 1000;
+
 /** Tools que solo anotan: si salen bien y el modelo ya habló, no se le pide otra respuesta. */
 const QUICK_TOOLS = new Set([
   'get_order',
@@ -354,6 +360,12 @@ export class Conversation {
   private callerSaid: string[] = [];
   /** Se leyó en voz alta el pedido (esta versión): lo que marca la lista para cerrar. get_order solo no cuenta. */
   private heardReadBack = false;
+  /** Lecturas de esta versión del pedido con un total distinto al real (ver spokenTotal). */
+  private readBackMisses = 0;
+  /** Qué estuvo mal en la última lectura (para decírselo al modelo en la lista de cierre). */
+  private readBackProblem = '';
+  /** Veces que el modelo pidió get_order en esta respuesta (a la segunda se le dice que conteste). */
+  private getOrderCalls = 0;
   /** Ya se leyó el pedido alguna vez en la llamada: tras un cambio basta decir qué cambió y el total. */
   private everReadBack = false;
   /** Valor de everReadBack antes de la última lectura (si se anula por interrupción, se restaura). */
@@ -421,6 +433,37 @@ export class Conversation {
    * Genera la respuesta a lo que dijo el cliente, emitiendo el texto por `onToken`
    * conforme llega (streaming) para empezar a hablar cuanto antes.
    */
+  /**
+   * Calienta la caché de OpenAI con el prompt de la sucursal mientras suena el saludo: sin esto la primera
+   * respuesta de una llamada tras unos minutos sin llamadas llega ~0.5-1 s más lenta (0 tokens en caché).
+   * Solo si la sucursal no tuvo una petición al modelo en WARM_SKIP_MS (la caché sigue caliente). Nunca
+   * rompe la llamada: los errores se ignoran.
+   */
+  warmUp(): void {
+    const last = lastModelCall.get(this.call.locationId) ?? 0;
+    if (Date.now() - last < WARM_SKIP_MS) return;
+    lastModelCall.set(this.call.locationId, Date.now());
+    const started = Date.now();
+    void this.openai.chat.completions
+      .create({
+        model: this.model,
+        messages: [
+          { role: 'system', content: this.systemPrompt },
+          { role: 'user', content: '(warm-up, ignore)' },
+        ],
+        tools: ORDER_TOOLS,
+        max_completion_tokens: 16,
+        ...(reasoningParams(this.model) as object),
+        prompt_cache_key: `otoro-call-${this.call.locationId}`,
+      })
+      .then(() =>
+        this.logger.log(
+          `${this.tag} caché calentada en ${Date.now() - started} ms`,
+        ),
+      )
+      .catch(() => undefined);
+  }
+
   async reply(
     userText: string,
     { onToken, onLanguage, onFlush }: ReplyHandlers,
@@ -493,6 +536,7 @@ export class Conversation {
 
     let spoken = '';
     let retried = false;
+    this.getOrderCalls = 0;
     const confirmedBefore = this.confirmed;
     let endCall = false;
     let transfer = false;
@@ -519,6 +563,7 @@ export class Conversation {
         stallTimer = undefined;
       };
       try {
+        lastModelCall.set(this.call.locationId, Date.now());
         const stream = await this.openai.chat.completions.create(
           {
             model: this.model,
@@ -769,6 +814,21 @@ export class Conversation {
       }
       return false;
     }
+    // El total dicho tiene que ser el del pedido guardado: si dijo otro, no cuenta como lectura.
+    const said$ = spokenTotal(said);
+    const actual = this.draft.snapshot().total;
+    if (said$ !== null && Math.abs(said$ - actual) > 0.005) {
+      this.readBackMisses++;
+      this.readBackProblem = `Your last read-back said the total is $${said$.toFixed(2)}, but the order total is $${actual.toFixed(2)}.`;
+      this.logger.warn(
+        `${this.tag} lectura con total equivocado (${this.readBackMisses}): dijo $${said$.toFixed(2)}, el pedido es $${actual.toFixed(2)}`,
+      );
+      this.heardReadBack = false;
+      this.awaitingYes = false;
+      this.affirmed = false;
+      return false;
+    }
+    this.readBackProblem = '';
     // Cada lectura pide una respuesta nueva: un "sí" anterior no confirma lo que se volvió a leer.
     this.affirmed = false;
     this.lastAnswer = '';
@@ -932,6 +992,14 @@ export class Conversation {
           return { ok: true, order: this.draft.snapshot() };
 
         case 'get_order':
+          // El pedido ya viene en el estado de la llamada: si lo vuelve a pedir en la misma respuesta
+          // (pasó 9 veces seguidas sin decir nada), se le dice que conteste.
+          if (++this.getOrderCalls > 1)
+            return {
+              ok: true,
+              order: this.draft.snapshot(),
+              note: 'You already have the order. Do not call get_order again: answer the caller now.',
+            };
           // Solo cuenta como lectura nueva si la orden cambió desde la última; releer en el turno del
           // "sí" no debe bloquear la confirmación.
           if (!this.reviewed) {
@@ -995,7 +1063,7 @@ export class Conversation {
     const uncooked = missingDoneness(this.draft.snapshot().lines);
     if (uncooked.length) {
       throw new Error(
-        `Missing how the steak is cooked for: ${uncooked.join(', ')}. Ask the caller "How would you like your steak cooked?", save it in that item's notes with set_order_item (keep its other notes), call get_order, say the total before tax and ask "Does that sound right?", then confirm after a yes.`,
+        `Missing how the steak is cooked for: ${uncooked.join(', ')}. Ask the caller "How would you like your steak cooked?", save it in that item's notes with set_order_item (keep its other notes), then say the total before tax from the result and ask "Does that sound right?", then confirm after a yes.`,
       );
     }
 
@@ -1024,7 +1092,7 @@ export class Conversation {
     }
     if (!this.reviewed) {
       throw new Error(
-        'The order changed since it was last read back. Call get_order, tell the caller what changed and the new total, ask "Does that sound right?", and confirm only after they say yes.',
+        'The order changed since it was last read back. Using the order in the call state, tell the caller what changed and the new total, ask "Does that sound right?", and confirm only after they say yes.',
       );
     }
 
@@ -1143,6 +1211,8 @@ export class Conversation {
   /** Huella del pedido: para saber si un set_order_item realmente cambió algo (y no pedir otra lectura). */
   /** El pedido cambió: hay que leerlo otra vez (una vez) y volver a pedir el sí. */
   private orderChanged(): void {
+    this.readBackMisses = 0;
+    this.readBackProblem = '';
     this.reviewed = false;
     this.affirmed = false;
     this.lastAnswer = '';
@@ -1157,6 +1227,15 @@ export class Conversation {
 
   private orderKey(): string {
     return JSON.stringify(this.draft.snapshot());
+  }
+
+  /** Lectura armada por el sistema con el pedido guardado (tras dos lecturas equivocadas). */
+  private exactReadBack(): string {
+    const order = this.draft.snapshot();
+    const items = order.lines
+      .map((l) => `${l.quantity} ${l.name}${l.notes ? `, ${l.notes}` : ''}`)
+      .join('; ');
+    return `Okay, let's confirm your order: ${items}. Your total is $${order.total.toFixed(2)} before tax. Does that sound right?`;
   }
 
   /**
@@ -1174,6 +1253,10 @@ export class Conversation {
       next =
         'The order was already sent to the kitchen and the system already said goodbye. Answer in one short sentence; if they want to add or order something else, kindly say this order is already in and they can call again for a new one. The call ends after your answer.';
     else if (!hasItems) next = 'Take the order.';
+    else if (!readBack && this.readBackMisses >= 2)
+      next = this.call.transferAvailable
+        ? 'The read-back did not match the order twice. Say "Let me connect you with a manager to confirm your order." and call transfer_to_manager now (reason: "read-back did not match the order").'
+        : `The read-back did not match the order twice. Read exactly this, word for word (in the caller's language): "${this.exactReadBack()}"`;
     else if (!readBack && missingDoneness(this.draft.snapshot().lines).length)
       next = `Keep taking items. When the caller is done, first ask once how the meat is cooked for: ${missingDoneness(this.draft.snapshot().lines).join(', ')}. Then read the order back.`;
     else if (!readBack && this.everReadBack)
@@ -1191,6 +1274,8 @@ export class Conversation {
         ? `Do not read the order again. Ask "Is this under ${this.call.caller.name}?" If they say no and the name they give is unclear, ask "Sorry, what name should I put on the order?"; never guess a name.`
         : 'Do not read the order again. Ask for a name for the order.';
     else next = 'Do not read the order again. Call confirm_order now.';
+    if (this.readBackProblem && !readBack)
+      next = `${this.readBackProblem} Read the order back again with the correct total. ${next}`;
     return [
       '# Closing checklist',
       `${box(hasItems)} Items taken`,

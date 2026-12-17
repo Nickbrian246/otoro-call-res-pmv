@@ -45,6 +45,17 @@ export class OrdersService implements OrderSink {
    * Punto único por donde pasa toda orden confirmada: se guarda (para cerrarla al recogerla y para
    * recordar lo que pide cada cliente) se avisa a la tableta y se manda el ticket a la cola de impresión.
    */
+  /** Guarda el nombre que dio el cliente (el último gana). Nunca rompe el pedido. */
+  private async rememberName(phone: string, name: string): Promise<void> {
+    if (!phone || !name.trim()) return;
+    await this.customers
+      .upsert(
+        { phone: phone.slice(0, 32), name: name.slice(0, 100) },
+        { conflictPaths: ['phone'] },
+      )
+      .catch((error: Error) => this.logger.error(error.message));
+  }
+
   async submit(order: ConfirmedOrder): Promise<PhoneOrder> {
     // Números de prueba (ORDER_TEST_CALLERS): la llamada sigue igual, pero el pedido NO se guarda,
     // no llega a la tableta ni se imprime. La IA cierra sin número de orden.
@@ -52,6 +63,9 @@ export class OrdersService implements OrderSink {
       this.logger.warn(
         `PRUEBA: pedido de ${order.customerPhone} no enviado a cocina (ORDER_TEST_CALLERS): ${JSON.stringify(order.lines)}`,
       );
+      // El nombre sí se recuerda (como en un pedido real): si el cliente lo corrigió, la próxima
+      // llamada ya pregunta por el nuevo en vez de repetir el viejo.
+      await this.rememberName(order.customerPhone, order.customerName);
       return { id: 0, number: null } as unknown as PhoneOrder;
     }
     // El número corre por sucursal. El candado (por sucursal) evita que dos llamadas al mismo tiempo
@@ -79,15 +93,8 @@ export class OrdersService implements OrderSink {
         }),
       );
     });
-    if (order.customerPhone) {
-      // Recuerda el nombre que dio; los contadores se mueven al cerrar el pedido.
-      await this.customers
-        .upsert(
-          { phone: order.customerPhone, name: saved.customerName },
-          { conflictPaths: ['phone'] },
-        )
-        .catch((error: Error) => this.logger.error(error.message));
-    }
+    // Recuerda el nombre que dio; los contadores se mueven al cerrar el pedido.
+    await this.rememberName(order.customerPhone, saved.customerName);
     const where = order.locationName || `sucursal ${order.locationId}`;
     // Aviso a la tableta y ticket para la impresora. Si algo de esto falla, el pedido ya quedó guardado.
     this.events.emit({ type: 'order.created', order: saved });

@@ -1,4 +1,4 @@
-import { isBackchannel, isClosingAck } from './call-session';
+import { isBackchannel, isClosingAck, isStrayWord } from './call-session';
 
 describe('isClosingAck', () => {
   it.each([
@@ -25,5 +25,14 @@ describe('isBackchannel', () => {
   it.each(['Medium.', 'No', 'two california rolls', 'wait wait'])(
     'no: %s',
     (t) => expect(isBackchannel(t)).toBe(false),
+  );
+});
+
+describe('isStrayWord', () => {
+  it.each(['I', 'the', 'So.', 'Medium'])('suelta: %s', (t) =>
+    expect(isStrayWord(t)).toBe(true),
+  );
+  it.each(['No.', 'Wait!', 'stop', 'Sorry?', 'two rolls'])('corta: %s', (t) =>
+    expect(isStrayWord(t)).toBe(false),
   );
 });

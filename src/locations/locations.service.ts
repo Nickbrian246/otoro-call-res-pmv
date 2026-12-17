@@ -35,6 +35,8 @@ export interface LocationInput {
   speechTerms?: unknown;
   /** Tiempo para recoger que dice la IA ("20 to 25 minutes"); "" o null = el de siempre. */
   pickupWait?: unknown;
+  /** Descuentos de la sucursal (texto libre); "" o null = ninguno. */
+  discounts?: unknown;
 }
 
 /** Largo máximo de los alias (el prompt no debe crecer sin control). */
@@ -133,6 +135,8 @@ export class LocationsService {
       loc.speechTerms = parseSpeechTerms(input.speechTerms);
     if (input.pickupWait !== undefined)
       loc.pickupWait = parsePickupWait(input.pickupWait);
+    if (input.discounts !== undefined)
+      loc.discounts = parseDiscounts(input.discounts);
     return this.save(loc);
   }
 
@@ -278,6 +282,21 @@ function parseSpeechTerms(value: unknown): string[] | null {
 }
 
 /** Tiempo para recoger: texto corto en inglés ("20 to 25 minutes"); vacío = null. */
+/** Largo máximo del texto de descuentos (va al prompt). */
+export const MAX_DISCOUNTS = 500;
+
+function parseDiscounts(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string')
+    throw new BadRequestException('discounts must be text.');
+  const t = value.trim();
+  if (t.length > MAX_DISCOUNTS)
+    throw new BadRequestException(
+      `discounts is too long (max ${MAX_DISCOUNTS} characters).`,
+    );
+  return t || null;
+}
+
 function parsePickupWait(value: unknown): string | null {
   if (value === null || value === undefined) return null;
   if (typeof value !== 'string') {

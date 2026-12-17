@@ -68,6 +68,13 @@ export class Location {
   @Column({ name: 'speech_terms', type: 'text', array: true, nullable: true })
   speechTerms: string[] | null;
 
+  /**
+   * Descuentos que ofrece la sucursal ("Military, police and firefighters: 10%"), los pone el gerente en Staff
+   * Manager. La IA solo los menciona (se piden y se aplican al pagar al recoger). null = no hay descuentos.
+   */
+  @Column({ type: 'text', nullable: true })
+  discounts: string | null;
+
   /** Tiempo para recoger que dice la IA, en inglés ("20 to 25 minutes"). null = el de CALL_PICKUP_WAIT. */
   @Column({ name: 'pickup_wait', type: 'varchar', length: 60, nullable: true })
   pickupWait: string | null;

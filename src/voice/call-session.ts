@@ -260,6 +260,22 @@ export const HELLO_GRACE_MS = 1_500;
 export const HELLO_REPEAT_MS = 5_000;
 
 /** Frase que se quedó a medias: termina en coma, "and", "with", "can I get", una muletilla, etc. */
+/**
+ * Una sola palabra suelta mientras la IA habla ("I", "the", "so"): casi siempre un pedazo mal oído o ruido.
+ * No corta la lectura (prueba del 17 dic: un "I" la hizo repetir). "No", "wait", "stop" sí cortan.
+ */
+export function isStrayWord(text: string): boolean {
+  const t = text
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\s'-]/gu, '')
+    .trim();
+  if (!t || t.split(/\s+/).length !== 1) return false;
+  return !/^(no|nope|nah|wait|stop|hold|hey|sorry|what|huh|excuse|cancel|espere|alto|perd[oó]n)$/u.test(
+    t,
+  );
+}
+
 /** "Okay", "yeah", "uh-huh", "mm-hm", "right": acompañar mientras el otro habla (1-2 palabras). */
 export function isBackchannel(text: string): boolean {
   const t = text
@@ -559,7 +575,7 @@ export class CallSession {
     // palabra. No corta la lectura del pedido (en las pruebas del 16 dic cada "Okay." la cortaba y se
     // volvía a leer). Solo con más de una frase por decir: en la última ("Does that sound right?") un
     // "yes" puede ser la respuesta y el evento de fin de voz llega tarde.
-    if (this.pendingSpeech > 1 && isBackchannel(said)) {
+    if (this.pendingSpeech > 1 && (isBackchannel(said) || isStrayWord(said))) {
       this.deps.log(
         `[${this.id}] cliente (mientras habla la IA, no corta): ${said}`,
       );

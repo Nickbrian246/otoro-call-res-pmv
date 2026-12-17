@@ -1068,7 +1068,7 @@ export class Conversation {
         case 'transfer_to_manager':
           if (!this.call.transferAvailable) {
             throw new Error(
-              'No manager is available to take the call right now. Apologize and keep helping with the order. Never promise a callback.',
+              'No manager is available to take the call right now. If it is a complaint or they want a callback, follow "Manager": say the team is busy, you will pass their message along and someone will call them back as soon as they are free, thank them and call end_call. Otherwise apologize and keep helping with the order.',
             );
           }
           this.logger.log(

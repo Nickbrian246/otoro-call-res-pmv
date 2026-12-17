@@ -71,12 +71,13 @@ describe('buildSystemPrompt: descuentos de la sucursal', () => {
       '',
       '',
       '',
-      'Military: 10%\nPolice and firefighters: 10%',
+      'Military\nPolice and firefighters',
     );
     expect(p).toContain(
-      '- Discounts we offer (from the restaurant): Military: 10%; Police and firefighters: 10%',
+      '- Discounts we offer (from the restaurant): Military; Police and firefighters',
     );
     expect(p).toContain('that is not in "Discounts we offer" below');
     expect(p).toContain('never apply it yourself');
+    expect(p).toContain('Never say a percentage or an amount');
   });
 });

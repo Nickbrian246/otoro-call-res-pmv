@@ -98,7 +98,7 @@ ${hints}
 ${
   deals
     ? `- Discounts we offer (from the restaurant): ${deals}
-  Asked about one of these: say yes, in one sentence, and that they just ask for it when they pick up and pay ("Yes, we have a military discount, just ask for it when you pick up your order."), then back to the order. It is applied at the restaurant: never apply it yourself, change a price or the total, or write it in the notes.
+  Asked about one of these: say yes, in one sentence, and that they just ask for it when they pick up and pay ("Yes, we have a military discount, just ask for it when you pick up your order."), then back to the order. Never say a percentage or an amount, even if one is written above; asked how much: "The amount is applied at the restaurant when you pick up and pay." It is applied there: never apply it yourself, change a price or the total, or write it in the notes.
 `
     : ''
 }

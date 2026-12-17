@@ -1,3 +1,4 @@
+import { isTestOrderCaller } from './test-callers';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -45,6 +46,14 @@ export class OrdersService implements OrderSink {
    * recordar lo que pide cada cliente) se avisa a la tableta y se manda el ticket a la cola de impresión.
    */
   async submit(order: ConfirmedOrder): Promise<PhoneOrder> {
+    // Números de prueba (ORDER_TEST_CALLERS): la llamada sigue igual, pero el pedido NO se guarda,
+    // no llega a la tableta ni se imprime. La IA cierra sin número de orden.
+    if (isTestOrderCaller(order.customerPhone)) {
+      this.logger.warn(
+        `PRUEBA: pedido de ${order.customerPhone} no enviado a cocina (ORDER_TEST_CALLERS): ${JSON.stringify(order.lines)}`,
+      );
+      return { id: 0, number: null } as unknown as PhoneOrder;
+    }
     // El número corre por sucursal. El candado (por sucursal) evita que dos llamadas al mismo tiempo
     // saquen el mismo número.
     const saved = await this.orders.manager.transaction(async (m) => {

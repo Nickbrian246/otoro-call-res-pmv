@@ -1188,7 +1188,7 @@ export class Conversation {
         : 'The caller heard the order but has not said yes. If they said no, ask what to change. Otherwise do not read it again (unless they ask to hear it): just ask "Sorry, does everything sound right?".';
     else if (!named)
       next = this.call.caller?.name
-        ? `Do not read the order again. Ask "Is this under ${this.call.caller.name}?"`
+        ? `Do not read the order again. Ask "Is this under ${this.call.caller.name}?" If they say no and the name they give is unclear, ask "Sorry, what name should I put on the order?"; never guess a name.`
         : 'Do not read the order again. Ask for a name for the order.';
     else next = 'Do not read the order again. Call confirm_order now.';
     return [

@@ -5,6 +5,8 @@ export const CALL_OUTCOMES = [
   'ordered',
   'no_order',
   'transferred',
+  /** Llamada de un número de prueba (ORDER_TEST_CALLERS) sin pedido real: no cuenta como perdida. */
+  'test',
 ] as const;
 export type CallOutcome = (typeof CALL_OUTCOMES)[number];
 

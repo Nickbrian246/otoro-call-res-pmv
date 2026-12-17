@@ -410,6 +410,11 @@ export class Conversation {
     return this.confirmed;
   }
 
+  /** El pedido ya se mandó a cocina: la llamada cuelga al terminar la despedida (ver CallSession). */
+  get orderConfirmed(): boolean {
+    return this.confirmed;
+  }
+
   get hasItems(): boolean {
     return !this.draft.isEmpty;
   }

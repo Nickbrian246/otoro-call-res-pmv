@@ -70,6 +70,8 @@ export interface ConversationLike {
   language: CallLanguage;
   /** true si el pedido ya tiene platillos. */
   readonly hasItems?: boolean;
+  /** El pedido ya se confirmó (se mandó a cocina): al terminar la despedida se cuelga sí o sí. */
+  readonly orderConfirmed?: boolean;
   /** Pedido sin confirmar, para el log si la llamada se corta. */
   readonly openOrderSummary?: string;
   /** El cliente interrumpió: deja en el historial solo lo que alcanzó a oír. */
@@ -271,6 +273,9 @@ export function isBackchannel(text: string): boolean {
   );
 }
 
+/** Tras la despedida, lo más que el cliente hablando (parciales) puede aplazar el colgar. */
+export const HANGUP_MAX_POSTPONE_MS = 8_000;
+
 /**
  * Respuesta corta a la despedida ("Thanks!", "Cool.", "You too, bye", "Okay great"): no pide nada.
  * Hasta 5 palabras, sin pregunta y sin pedir algo ("wait", "add", "can I"...).
@@ -378,6 +383,8 @@ export class CallSession {
   private transferring = false;
   /** Veces que se agendó colgar tras una despedida (ver onTranscript). */
   private goodbyes = 0;
+  /** Cuándo se agendó colgar o transferir (ver HANGUP_MAX_POSTPONE_MS). */
+  private afterSince = 0;
   private ended = false;
   private silenceTimer?: NodeJS.Timeout;
   /** Avisos de silencio seguidos sin que el cliente hable (se dejan de mandar a los 2). */
@@ -444,6 +451,16 @@ export class CallSession {
         );
       return;
     }
+    // Pedido confirmado: ya no se atiende nada. Se dice la despedida completa ("…ready in about 10 to
+    // 15 minutes. Have a great day!") y se cuelga; si el cliente necesita algo más, vuelve a llamar.
+    // (Decisión de Nick, 17 dic: la IA seguía contestando y la llamada no colgaba.)
+    if (this.conversation?.orderConfirmed) {
+      if (isFinal)
+        this.deps.log(
+          `[${this.id}] cliente (pedido confirmado, no se contesta): ${said}`,
+        );
+      return;
+    }
     // "uh", "um", "eh": está pensando. Cuenta como que sigue hablando (aplaza la respuesta y el
     // silencio), pero no se le manda a la IA ni corta lo que esté diciendo.
     if (isFiller(said)) {
@@ -496,7 +513,13 @@ export class CallSession {
     }
     if (!isFinal) {
       // Habló después de la despedida: no se cuelga mientras termina de hablar.
-      if (this.after === 'hangup' && this.pendingSpeech === 0) {
+      // Con tope: ruido o una plática de fondo (una TV, otra persona) no debe tener la línea abierta
+      // para siempre (prueba del 17 dic: no colgó mientras alguien hablaba cerca del teléfono).
+      if (
+        this.after === 'hangup' &&
+        this.pendingSpeech === 0 &&
+        Date.now() - this.afterSince < HANGUP_MAX_POSTPONE_MS
+      ) {
         this.afterGrace(); // vuelve a contar; si sigue hablando, la frase final lo cancela
       }
       // Sigue hablando: se aplaza la respuesta a lo que ya dijo.
@@ -547,7 +570,11 @@ export class CallSession {
       this.deps.log(
         `[${this.id}] cliente (después de la despedida, se cuelga igual): ${said}`,
       );
-      if (this.pendingSpeech === 0) this.afterGrace();
+      if (
+        this.pendingSpeech === 0 &&
+        Date.now() - this.afterSince < HANGUP_MAX_POSTPONE_MS
+      )
+        this.afterGrace();
       return;
     }
     // Si el cliente habla mientras la IA responde o cuelga, se cancela eso y se le atiende.
@@ -1015,6 +1042,7 @@ export class CallSession {
   /** Cuelga o transfiere cuando termine de decirse lo pendiente (con tope por si no llega el evento). */
   private scheduleAfter(action: 'hangup' | 'transfer', spoken: string): void {
     this.after = action;
+    this.afterSince = Date.now();
     if (action === 'hangup') this.goodbyes++;
     // Al transferir no queda nada pendiente por contestar: ni texto ya oído ni una respuesta agendada.
     if (action === 'transfer') {
@@ -1032,7 +1060,10 @@ export class CallSession {
    */
   private afterGrace(): void {
     clearTimeout(this.afterTimer);
-    const grace = this.deps.hangupGraceMs ?? HANGUP_GRACE_MS;
+    // Con el pedido confirmado no hay espera: terminó la despedida, se cuelga.
+    const grace = this.conversation?.orderConfirmed
+      ? 0
+      : (this.deps.hangupGraceMs ?? HANGUP_GRACE_MS);
     if (this.after !== 'hangup' || grace <= 0) return this.runAfter();
     this.afterTimer = setTimeout(() => this.runAfter(), grace);
   }

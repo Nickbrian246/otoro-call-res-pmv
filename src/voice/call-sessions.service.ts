@@ -313,7 +313,7 @@ export class CallSessionsService implements OnApplicationShutdown {
         utteranceEndMs: this.config.get<number>('telnyx.sttUtteranceEndMs'),
         // Una vez Telnyx dejó de mandar transcripciones con keyterms (llamadas sordas): por eso solo
         // con TELNYX_STT_KEYTERMS=true (todos) o para los números de TELNYX_STT_KEYTERMS_CALLERS (prueba).
-        ...(keytermsFor(from)
+        ...(keytermsFor(from, process.env, location.id)
           ? { keyterms: () => this.ai.menuKeyterms(location) }
           : {}),
       },

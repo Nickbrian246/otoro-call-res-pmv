@@ -16,3 +16,16 @@ describe('keytermsFor', () => {
     expect(keytermsFor('+529931884465', {})).toBe(false);
   });
 });
+
+describe('keytermsFor por sucursal', () => {
+  const env = { TELNYX_STT_KEYTERMS_LOCATIONS: '1, 3' };
+  it('a todas las llamadas de las sucursales listadas', () => {
+    expect(keytermsFor('+12055550100', env, 1)).toBe(true);
+    expect(keytermsFor('+12055550100', env, 3)).toBe(true);
+  });
+  it('no a otras sucursales ni sin sucursal', () => {
+    expect(keytermsFor('+12055550100', env, 2)).toBe(false);
+    expect(keytermsFor('+12055550100', env, 11)).toBe(false);
+    expect(keytermsFor('+12055550100', env)).toBe(false);
+  });
+});

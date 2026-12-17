@@ -845,6 +845,11 @@ export class Conversation {
     this.history.push({ role: 'assistant', content: said });
   }
 
+  noteAside(callerSaid: string, said: string): void {
+    this.history.push({ role: 'user', content: callerSaid });
+    this.history.push({ role: 'assistant', content: said });
+  }
+
   noteInterruption(utteranceUntilInterrupt: string): void {
     const last = this.history.at(-1);
     if (

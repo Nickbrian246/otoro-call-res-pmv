@@ -76,6 +76,8 @@ export interface ConversationLike {
   noteInterruption?(heard: string): void;
   /** La transferencia al gerente no se pudo: queda en el historial lo que se le dijo al cliente. */
   noteTransferFailed?(said: string): void;
+  /** "Hello?" del cliente contestado con una frase fija: queda en el historial para que la IA no lo repita. */
+  noteAside?(callerSaid: string, said: string): void;
   reply(
     userText: string,
     handlers: ReplyHandlers,
@@ -162,6 +164,95 @@ export function isFiller(text: string): boolean {
   return words.length > 0 && words.every((w) => FILLER.test(w));
 }
 
+/** Frases con las que el cliente solo revisa si hay alguien ("Hello?", "Can you hear me?", "¿Bueno?"). */
+const HELLO_PHRASES = [
+  'hello',
+  'helo',
+  'hi',
+  'hey',
+  'are you still there',
+  'are you there',
+  'you there',
+  'anybody there',
+  'anyone there',
+  'is anybody there',
+  'is anyone there',
+  'can you hear me',
+  'could you hear me',
+  'do you hear me',
+  "who's this",
+  'whos this',
+  'who is this',
+  'hola',
+  'bueno',
+  'oiga',
+  'me escucha',
+  'me oye',
+  'hay alguien',
+];
+const HELLO_LEAD = new Set([
+  'yes',
+  'yeah',
+  'yep',
+  'si',
+  'sí',
+  'uh',
+  'um',
+  'oh',
+]);
+
+/**
+ * El cliente solo dijo "Hello?" / "Are you there?" / "Can you hear me?" (o varias seguidas, o con un
+ * "yes" delante). "Hello, can I get a steak bowl" NO: eso es un pedido y va a la IA como siempre.
+ */
+export function isHello(text: string): boolean {
+  let t = text
+    .toLowerCase()
+    .replace(/[¿¡?!.,;:"]/g, ' ')
+    .replace(/[’]/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!t) return false;
+  const words = t.split(' ');
+  while (words.length && HELLO_LEAD.has(words[0])) words.shift();
+  t = words.join(' ');
+  let matched = false;
+  for (;;) {
+    const hit = HELLO_PHRASES.find((p) => t === p || t.startsWith(`${p} `));
+    if (!hit) break;
+    matched = true;
+    t = t.slice(hit.length).trim();
+    if (!t) break;
+  }
+  return matched && !t;
+}
+
+/** Última pregunta de lo que dijo la IA ("…anything else?"), para repetirla tras un "Hello?". */
+export function lastQuestionOf(spoken: string): string | undefined {
+  const parts = spoken.match(/[^.!?¿]*\?/g);
+  const q = parts?.at(-1)?.trim();
+  return q || undefined;
+}
+
+/** Contestación fija a "Hello?" (sin esperar al modelo). */
+const HELLO_BACK: Record<CallLanguage, string> = {
+  en: "Yes, I'm here!",
+  es: 'Sí, aquí estoy.',
+};
+const HELLO_GO_AHEAD: Record<CallLanguage, string> = {
+  en: 'Go ahead.',
+  es: 'Adelante.',
+};
+/** "Hello?" antes de que la IA haya contestado algo (justo después del saludo). */
+const HELLO_START: Record<CallLanguage, string> = {
+  en: 'Hi! What can I get started for you?',
+  es: '¡Hola! ¿Qué le puedo preparar?',
+};
+/** Si lo nuestro terminó de sonar hace menos de esto, el "Hello?" se cruzó con nuestra voz: no se repite. */
+export const HELLO_GRACE_MS = 1_500;
+/** Dos "Hello?" seguidos dentro de este tiempo se contestan una sola vez. */
+export const HELLO_REPEAT_MS = 5_000;
+
 /** Frase que se quedó a medias: termina en coma, "and", "with", "can I get", una muletilla, etc. */
 export function looksUnfinished(text: string): boolean {
   const t = text.trim().toLowerCase();
@@ -210,6 +301,10 @@ export class CallSession {
   private spokenHeard: string[] = [];
   /** Lo último que dijo la IA y si ya cedió la palabra en este turno (ver GO_AHEAD). */
   private lastSpoken = '';
+  /** Cuándo se contestó el último "Hello?" con la frase fija. */
+  private lastHelloAt = 0;
+  /** La respuesta en curso es a un aviso del sistema ("[silence]"/"[pause]"), no a algo que dijo el cliente. */
+  private currentIsMark = false;
   /** Última vez que el cliente dijo algo (también a medias). */
   private lastVoiceAt = 0;
   private saidGoAhead = false;
@@ -354,7 +449,11 @@ export class CallSession {
       // Si todavía no sale audio, basta una palabra: el cliente no había terminado y se le deja
       // hablar; la respuesta se arma de nuevo con todo lo que dijo.
       const words = said.split(/\s+/).length;
-      if (this.pendingSpeech > 0 ? words >= 3 : this.current && words >= 1) {
+      // Un "Hello?" suelto no cancela lo que ya viene en camino (ver onHello).
+      if (
+        !isHello(said) &&
+        (this.pendingSpeech > 0 ? words >= 3 : this.current && words >= 1)
+      ) {
         if (this.pendingSpeech > 0) this.interruptNext = true;
         this.interrupted = this.pendingSpeech > 0;
         this.current?.abort();
@@ -372,6 +471,8 @@ export class CallSession {
       }
       return;
     }
+    // "Hello?" / "Can you hear me?" solo: se contesta al instante con una frase fija (ver onHello).
+    if (isHello(said)) return this.onHello(said);
     // Si el cliente habla mientras la IA responde o cuelga, se cancela eso y se le atiende.
     clearTimeout(this.afterTimer);
     this.after = undefined;
@@ -521,6 +622,51 @@ export class CallSession {
   }
 
   /**
+   * El cliente dijo solo "Hello?" / "Are you there?" / "Can you hear me?". Casi siempre es que no oyó
+   * nada nuestro en un rato. Se contesta al instante con una frase fija, sin el modelo, y SIN cancelar
+   * lo que ya viene. Para no ser redundantes, NO se contesta cuando:
+   * - ya hay una respuesta en camino (se está generando o sonando): la va a oír enseguida;
+   * - lo nuestro terminó de sonar hace menos de HELLO_GRACE_MS: el "Hello?" se cruzó con nuestra voz;
+   * - todavía le debemos respuesta a algo que dijo antes (se le contesta eso);
+   * - ya se contestó otro "Hello?" hace menos de HELLO_REPEAT_MS ("Hello? Hello?");
+   * - estamos colgando o transfiriendo.
+   * Una respuesta a "[silence]" ("Are you still there?") sí se cancela: el cliente ya habló.
+   */
+  private onHello(said: string): void {
+    this.lastHeardAt = Date.now();
+    const skip = (why: string) =>
+      this.deps.log(`[${this.id}] cliente: ${said} (no se repite: ${why})`);
+    if (this.after) return skip('ya nos estamos despidiendo');
+    if (this.heard.length) {
+      this.scheduleReply();
+      return skip('ya viene la respuesta a lo anterior');
+    }
+    if (this.current && !this.currentIsMark)
+      return skip('ya se le está contestando');
+    if (this.pendingSpeech > 0) return skip('está sonando nuestra voz');
+    const now = Date.now();
+    if (this.lastAudioAt && now - this.lastAudioAt < HELLO_GRACE_MS)
+      return skip('acaba de oírnos');
+    if (now - this.lastHelloAt < HELLO_REPEAT_MS)
+      return skip('ya se le contestó');
+    if (this.current) this.current.abort(); // la respuesta a "[silence]"
+    this.lastHelloAt = now;
+    const lang = this.language;
+    const line = this.lastSpoken
+      ? `${HELLO_BACK[lang]} ${lastQuestionOf(this.lastSpoken) ?? HELLO_GO_AHEAD[lang]}`
+      : HELLO_START[lang];
+    this.deps.log(`[${this.id}] cliente: ${said}`);
+    this.enqueue(async () => {
+      if (this.ended || this.after || this.transferring) return;
+      this.deps.log(`[${this.id}] asistente: ${line} (frase fija)`);
+      this.conversation?.noteAside?.(said, line);
+      this.lastSpoken = line;
+      this.shortAck = false;
+      await this.speak(line);
+    });
+  }
+
+  /**
    * call.bridged mientras transferimos. Telnyx lo manda en cuanto empieza a timbrar (medios tempranos),
    * NO cuando el gerente contesta: solo se anota; la sesión sigue viva por si no contesta.
    */
@@ -620,6 +766,7 @@ export class CallSession {
     }
     this.spokenHeard = [];
     const controller = (this.current = new AbortController());
+    this.currentIsMark = text === SILENCE_MARK || text === PAUSE_MARK;
     this.replyStartedAt = Date.now();
     this.firstAudioAt = 0;
     const sentences: string[] = [];
@@ -681,7 +828,10 @@ export class CallSession {
       this.deps.error(`[${this.id}] ${(error as Error).message}`);
       await this.speak(APOLOGY[this.language]).catch(() => undefined);
     } finally {
-      if (this.current === controller) this.current = undefined;
+      if (this.current === controller) {
+        this.current = undefined;
+        this.currentIsMark = false;
+      }
     }
   }
 

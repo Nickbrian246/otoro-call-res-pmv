@@ -8,6 +8,9 @@ import { CustomersService } from '../customers/customers.service';
 import { OrdersService } from '../orders/orders.service';
 import type { Location } from '../locations/location.entity';
 import { CallContext, Conversation } from './conversation';
+
+/** Tope de palabras para Deepgram (nova-3 acepta hasta 100). */
+export const MAX_KEYTERMS = 100;
 import { buildSystemPrompt } from './prompt';
 
 /** Palabras del menú que el teléfono suele confundir ("crab rangoon" → "crappling room"). */
@@ -73,9 +76,13 @@ export class AiService {
       .filter((i) => i.categoryName === 'sushi')
       .map((i) => clean(i.displayName));
     // Las palabras difíciles las pone cada restaurante en Staff Manager; los rolls salen solos del menú.
-    return [...new Set([...(location.speechTerms ?? []), ...rolls])]
-      .filter((n) => n.length >= 3 && n.length <= 40)
-      .slice(0, 50);
+    return (
+      [...new Set([...(location.speechTerms ?? []), ...rolls])]
+        .filter((n) => n.length >= 3 && n.length <= 40)
+        // Deepgram (nova-3) acepta hasta 100: con 50 solo cabían ~10 rolls tras las palabras del
+        // restaurante y "Spider Roll" se oía "spine roll" (prueba del 16 dic).
+        .slice(0, MAX_KEYTERMS)
+    );
   }
 
   async startConversation(

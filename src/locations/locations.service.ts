@@ -40,7 +40,7 @@ export interface LocationInput {
 /** Largo máximo de los alias (el prompt no debe crecer sin control). */
 export const MAX_NAME_HINTS = 3000;
 /** Tope de palabras para el reconocimiento de voz: con demasiadas "oye" platillos que nadie dijo. */
-export const MAX_SPEECH_TERMS = 40;
+export const MAX_SPEECH_TERMS = 60;
 
 /** Largo máximo de las reglas del negocio (el prompt no debe crecer sin control). */
 export const MAX_HOUSE_RULES = 4000;

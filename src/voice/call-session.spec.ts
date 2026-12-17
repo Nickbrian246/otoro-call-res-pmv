@@ -1026,7 +1026,7 @@ describe('CallSession: despedida', () => {
     },
   );
 
-  it('si el cliente dicta de corrido, a los 10 s sin audio nuestro dice "Mm-hm." (que no se corte la llamada)', async () => {
+  it('si el cliente dicta de corrido, a los 18 s sin audio nuestro dice "Mm-hm." (que no se corte la llamada)', async () => {
     jest.useFakeTimers();
     try {
       const said: string[] = [];
@@ -1073,9 +1073,9 @@ describe('CallSession: despedida', () => {
         );
       for (let i = 1; i <= words.length; i++) {
         session.onTranscript(words.slice(0, i).join(' '), false);
-        await jest.advanceTimersByTimeAsync(900);
+        await jest.advanceTimersByTimeAsync(1_600);
       }
-      await jest.advanceTimersByTimeAsync(1_500); // ~12 s sin audio nuestro, sigue hablando
+      await jest.advanceTimersByTimeAsync(1_500); // ~20 s sin audio nuestro, sigue hablando
       expect(said).toEqual(['Hi', 'Mm-hm.']);
       expect(
         logs.some((l) => l.includes('para que no se corte la llamada')),

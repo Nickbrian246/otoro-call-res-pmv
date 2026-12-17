@@ -70,6 +70,8 @@ export interface ConversationLike {
   language: CallLanguage;
   /** true si el pedido ya tiene platillos. */
   readonly hasItems?: boolean;
+  /** El pedido ya se confirmó (se mandó a cocina): al terminar la despedida se cuelga sí o sí. */
+  readonly orderConfirmed?: boolean;
   /** Pedido sin confirmar, para el log si la llamada se corta. */
   readonly openOrderSummary?: string;
   /** El cliente interrumpió: deja en el historial solo lo que alcanzó a oír. */
@@ -446,6 +448,16 @@ export class CallSession {
       if (isFinal)
         this.deps.log(
           `[${this.id}] cliente (esperando transferencia): ${said}`,
+        );
+      return;
+    }
+    // Pedido confirmado: ya no se atiende nada. Se dice la despedida completa ("…ready in about 10 to
+    // 15 minutes. Have a great day!") y se cuelga; si el cliente necesita algo más, vuelve a llamar.
+    // (Decisión de Nick, 17 dic: la IA seguía contestando y la llamada no colgaba.)
+    if (this.conversation?.orderConfirmed) {
+      if (isFinal)
+        this.deps.log(
+          `[${this.id}] cliente (pedido confirmado, no se contesta): ${said}`,
         );
       return;
     }
@@ -1048,7 +1060,10 @@ export class CallSession {
    */
   private afterGrace(): void {
     clearTimeout(this.afterTimer);
-    const grace = this.deps.hangupGraceMs ?? HANGUP_GRACE_MS;
+    // Con el pedido confirmado no hay espera: terminó la despedida, se cuelga.
+    const grace = this.conversation?.orderConfirmed
+      ? 0
+      : (this.deps.hangupGraceMs ?? HANGUP_GRACE_MS);
     if (this.after !== 'hangup' || grace <= 0) return this.runAfter();
     this.afterTimer = setTimeout(() => this.runAfter(), grace);
   }

@@ -845,6 +845,62 @@ describe('CallSession: despedida', () => {
     }
   });
 
+  it('tras despedirse, una plática de fondo (solo parciales) no deja la línea abierta: cuelga a los ~8 s', async () => {
+    jest.useFakeTimers();
+    try {
+      const calls: string[] = [];
+      const session = new CallSession(
+        { callControlId: 'v3:x', from: '+1', to: '+2' },
+        {
+          commands: {
+            answer: () => Promise.resolve(),
+            speak: () => (calls.push('speak'), Promise.resolve()),
+            startTranscription: () => Promise.resolve(),
+            stopTranscription: () => Promise.resolve(),
+            transfer: () => Promise.resolve(),
+            hangup: () => (calls.push('hangup'), Promise.resolve()),
+          },
+          startConversation: () =>
+            Promise.resolve({
+              language: 'en' as const,
+              reply: (_t: string, h: ReplyHandlers) => {
+                h.onToken('Thank you, Nick! Have a great day!');
+                return Promise.resolve({
+                  spoken: 'Thank you, Nick! Have a great day!',
+                  endCall: true,
+                  transfer: false,
+                });
+              },
+            }),
+          greeting: 'Hi',
+          voice: {
+            en: { sttLanguage: 'en', ttsLanguage: 'en-US', ttsVoice: 'v' },
+            es: { sttLanguage: 'es', ttsLanguage: 'es-US', ttsVoice: 'v' },
+          },
+          stt: { engine: 'Deepgram', model: 'nova-3' },
+          transferTarget: () => Promise.resolve(null),
+          log: () => undefined,
+          error: () => undefined,
+        },
+      );
+      session.onAnswered();
+      await jest.runOnlyPendingTimersAsync();
+      session.onSpeakEnded();
+      session.onTranscript('yes', true);
+      await jest.advanceTimersByTimeAsync(10);
+      session.onSpeakEnded(); // las dos frases de la despedida
+      session.onSpeakEnded();
+      // Alguien sigue hablando cerca del teléfono: un parcial cada segundo, sin frase final.
+      for (let i = 0; i < 12 && !calls.includes('hangup'); i++) {
+        session.onTranscript('so the order was like', false);
+        await jest.advanceTimersByTimeAsync(1_000);
+      }
+      expect(calls).toContain('hangup');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it.each([
     [4_000, ['Hi', 'Got it.', 'Perfect, anything else?']],
     [500, ['Hi', 'Perfect, anything else?']],

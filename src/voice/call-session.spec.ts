@@ -9,6 +9,9 @@ import {
   CallSession,
   ConversationLike,
   isFiller,
+  isHello,
+  lastQuestionOf,
+  HELLO_GRACE_MS,
   isListeningAck,
   isQuestion,
   isShortAck,
@@ -256,8 +259,61 @@ describe('CallSession', () => {
 
     session.onTransferFailed();
     await session.idle();
-    expect(spoken().at(-1)).toMatch(/couldn't reach a manager/);
-    expect(names().at(-1)).toBe('startTranscription');
+    expect(spoken().at(-1)).toMatch(/very busy.*call you back/);
+    expect(names()).not.toContain('hangup');
+    // Termina de sonar el aviso: se cuelga (tras la espera corta) y no se vuelve a escuchar.
+    session.onSpeakEnded();
+    await new Promise((r) => setTimeout(r, 30));
+    await session.idle();
+    expect(names().at(-1)).toBe('hangup');
+    expect(names().filter((n) => n === 'startTranscription')).toHaveLength(1);
+  });
+
+  it('call.bridged (timbrando) no da la transferencia por hecha; si no contesta, avisa y cuelga', async () => {
+    const { session, names, spoken } = setup([
+      {
+        tokens: ["One moment, I'll connect you with a manager."],
+        result: { transfer: true },
+      },
+    ]);
+    session.onAnswered();
+    await session.idle();
+    session.onSpeakEnded();
+    session.onTranscript('manager please', true);
+    await session.idle();
+    session.onSpeakEnded();
+    await session.idle();
+    expect(names()).toContain('transfer');
+
+    session.onBridged(); // empieza a timbrar
+    expect(session.isEnded).toBe(false);
+    session.onTransferFailed('no contestó (timeout)');
+    await session.idle();
+    expect(spoken().at(-1)).toMatch(/call you back/);
+  });
+
+  it('cuando el gerente contesta (call.answered de su pierna) la sesión termina', async () => {
+    const { session, names } = setup([
+      {
+        tokens: ["One moment, I'll connect you with a manager."],
+        result: { transfer: true },
+      },
+    ]);
+    session.onAnswered();
+    await session.idle();
+    session.onSpeakEnded();
+    session.onTranscript('manager please', true);
+    await session.idle();
+    session.onSpeakEnded();
+    await session.idle();
+    session.onBridged();
+    session.onTransferAnswered();
+    expect(session.isEnded).toBe(true);
+    // Si después cuelga la pierna del gerente, ya no se dice nada.
+    session.onTransferFailed();
+    await session.idle();
+    expect(names().filter((n) => n === 'speak').length).toBeGreaterThan(0);
+    expect(names().at(-1)).not.toBe('hangup');
   });
 
   it('si el cliente habla encima, la siguiente respuesta corta el audio pendiente', async () => {
@@ -426,7 +482,7 @@ describe('CallSession: el cliente habla mientras suena "One moment…" (transfer
     await t.session.idle();
     await t.session.idle(); // la transferencia fallida encola su frase al correr
     expect(t.names()).not.toContain('transfer');
-    expect(t.spoken().at(-1)).toMatch(/couldn't reach a manager/);
+    expect(t.spoken().at(-1)).toMatch(/very busy.*call you back/);
   });
 
   it('no transfiere dos veces si termina la voz y luego vence el tope', async () => {
@@ -940,5 +996,133 @@ describe('CallSession: despedida', () => {
     await session.idle();
     expect(spoken()).toEqual(['Otoro, what can I get you?']);
     expect(names()).not.toContain('transfer');
+  });
+});
+
+describe('isHello / lastQuestionOf', () => {
+  it('reconoce solo los "¿hay alguien?"', () => {
+    for (const t of [
+      'Hello?',
+      'Hello? Hello?',
+      'Yes. Can you hear me?',
+      "Who's this? Hello?",
+      'Are you there?',
+      '¿Bueno?',
+      'hello, are you still there',
+    ])
+      expect(isHello(t)).toBe(true);
+    for (const t of [
+      'Hello, can I get a steak bowl?',
+      'Hi, I want to place an order',
+      'Yes.',
+      'Hibachi chicken',
+      'Hey can I get two rolls',
+      '',
+    ])
+      expect(isHello(t)).toBe(false);
+  });
+  it('toma la última pregunta de lo dicho', () => {
+    expect(
+      lastQuestionOf(
+        'Your total is ten dollars before tax. Does that sound right?',
+      ),
+    ).toBe('Does that sound right?');
+    expect(lastQuestionOf('Perfect, anything else?')).toBe(
+      'Perfect, anything else?',
+    );
+    expect(lastQuestionOf('Got it.')).toBeUndefined();
+  });
+});
+
+describe('CallSession: "Hello?" del cliente', () => {
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const start = async (script: Step[]) => {
+    const t = setup(script);
+    t.session.onAnswered();
+    await t.session.idle();
+    t.session.onSpeakEnded(); // terminó el saludo
+    return t;
+  };
+
+  it('justo después del saludo: "Hi! What can I get started for you?" sin llamar al modelo', async () => {
+    const t = await start([]);
+    await wait(HELLO_GRACE_MS + 50);
+    t.session.onTranscript('Hello?', true);
+    await t.session.idle();
+    expect(t.spoken().at(-1)).toBe('Hi! What can I get started for you?');
+    expect(t.received).toEqual([]);
+  });
+
+  it('tras un silencio: "Yes, I\'m here!" + la última pregunta, sin llamar al modelo', async () => {
+    const t = await start([{ tokens: ['Perfect, anything else?'] }]);
+    t.session.onTranscript('one steak bowl', true);
+    await t.session.idle();
+    t.session.onSpeakEnded();
+    await wait(HELLO_GRACE_MS + 50);
+    t.session.onTranscript('Hello?', true);
+    await t.session.idle();
+    expect(t.spoken().at(-1)).toBe("Yes, I'm here! Perfect, anything else?");
+    expect(t.received).toEqual(['one steak bowl']);
+  });
+
+  it('no repite si el "Hello?" se cruzó con nuestra voz', async () => {
+    const t = await start([{ tokens: ['Perfect, anything else?'] }]);
+    t.session.onTranscript('one steak bowl', true);
+    await t.session.idle();
+    const before = t.spoken().length;
+    t.session.onTranscript('Hello?', true); // todavía está sonando
+    await t.session.idle();
+    t.session.onSpeakEnded();
+    t.session.onTranscript('Hello?', true); // acaba de terminar de sonar
+    await t.session.idle();
+    expect(t.spoken().length).toBe(before);
+    expect(t.received).toEqual(['one steak bowl']);
+  });
+
+  it('"Hello? Hello?" seguido se contesta una sola vez', async () => {
+    const t = await start([]);
+    await wait(HELLO_GRACE_MS + 50);
+    t.session.onTranscript('Hello?', true);
+    await t.session.idle();
+    t.session.onSpeakEnded();
+    await wait(HELLO_GRACE_MS + 50);
+    t.session.onTranscript('Hello?', true);
+    await t.session.idle();
+    expect(
+      t.spoken().filter((x) => x === 'Hi! What can I get started for you?'),
+    ).toHaveLength(1);
+  });
+
+  it('un "Hello?" parcial no cancela la respuesta que ya viene', async () => {
+    let release!: () => void;
+    const t = await start([]);
+    t.conversation.reply = (text, handlers) => {
+      t.received.push(text);
+      return new Promise((resolve) => {
+        release = () => {
+          handlers.onToken('Perfect, anything else?');
+          resolve({
+            spoken: 'Perfect, anything else?',
+            endCall: false,
+            transfer: false,
+          });
+        };
+      });
+    };
+    t.session.onTranscript('one steak bowl', true);
+    await wait(10);
+    t.session.onTranscript('Hello', false);
+    t.session.onTranscript('Hello?', true);
+    release();
+    await t.session.idle();
+    expect(t.spoken().at(-1)).toBe('Perfect, anything else?');
+    expect(t.received).toEqual(['one steak bowl']);
+  });
+
+  it('"Hello, can I get a steak bowl" va a la IA como siempre', async () => {
+    const t = await start([{ tokens: ['Perfect, anything else?'] }]);
+    t.session.onTranscript('Hello, can I get a steak bowl', true);
+    await t.session.idle();
+    expect(t.received).toEqual(['Hello, can I get a steak bowl']);
   });
 });

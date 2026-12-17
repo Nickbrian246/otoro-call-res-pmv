@@ -14,6 +14,7 @@ import { RealtimeGateway } from './realtime/realtime.gateway';
 import { ReportsService } from '../reports/reports.service';
 import { MissedCallsService } from '../reports/missed-calls.service';
 import { keytermsFor } from './keyterms-for';
+import { audioSummary, type CallQualityLeg } from './audio-summary';
 
 /** Webhook de Telnyx Call Control (solo los campos que usamos). */
 export interface TelnyxEvent {
@@ -30,6 +31,15 @@ export interface TelnyxEvent {
       /** call.cost */
       total_cost?: string;
       billed_duration_secs?: number;
+      /** call.hangup */
+      hangup_cause?: string;
+      hangup_source?: string;
+      call_quality_stats?: {
+        inbound?: CallQualityLeg;
+        outbound?: CallQualityLeg;
+      };
+      /** call.initiated: encabezados SIP (p. ej. Diversion cuando la llamada viene desviada). */
+      sip_headers?: { name?: string; value?: string }[];
     };
   };
 }
@@ -66,6 +76,14 @@ export class CallSessionsService implements OnApplicationShutdown {
 
   /** Llamadas fuera de horario: solo se les dice este mensaje y se cuelga. */
   private readonly closedCalls = new Map<string, string>();
+
+  /** Transcripciones recibidas por llamada (para detectar llamadas en las que no llegó la voz del cliente). */
+  private readonly transcripts = new Map<
+    string,
+    { total: number; finals: number }
+  >();
+  /** Número desde el que vino desviada la llamada (encabezado Diversion), para el resumen al colgar. */
+  private readonly divertedFrom = new Map<string, string>();
 
   get activeCalls(): number {
     return this.sessions.size;
@@ -117,6 +135,17 @@ export class CallSessionsService implements OnApplicationShutdown {
             `${this.tag(id)} llamada de ${payload.from} a ${payload.to ?? '?'} (sucursal ${location.name})`,
           );
           this.reports.callStarted(id, location.id, payload.from ?? '');
+          const diversion = (payload.sip_headers ?? []).find(
+            (h) => h.name?.toLowerCase() === 'diversion',
+          )?.value;
+          if (diversion) {
+            const m = /sip:(\+?\d+)@([^:;>]+)/.exec(diversion);
+            const via = m
+              ? `${m[1]} (gateway ${m[2]})`
+              : diversion.slice(0, 80);
+            this.divertedFrom.set(id, via);
+            this.logger.log(`${this.tag(id)} entró desviada desde ${via}`);
+          }
           // Fuera de horario no se enciende la IA: se contesta, se dice la disculpa con el horario y se cuelga.
           const closed = closedMessage(
             location.hours,
@@ -190,6 +219,12 @@ export class CallSessionsService implements OnApplicationShutdown {
         return;
 
       case 'call.answered': {
+        // Contestó el gerente (pierna de la transferencia): hasta aquí la llamada cuenta como transferida.
+        if (transferLeg?.transferOf) {
+          this.reports.callTransferred(transferLeg.transferOf);
+          this.sessions.get(transferLeg.transferOf)?.onTransferAnswered();
+          return;
+        }
         const closed = this.closedCalls.get(id);
         if (closed) {
           const voice = this.config.getOrThrow<VoiceLanguageConfig>('voice.en');
@@ -209,6 +244,10 @@ export class CallSessionsService implements OnApplicationShutdown {
 
       case 'call.transcription': {
         const t = payload.transcription_data;
+        const count = this.transcripts.get(id) ?? { total: 0, finals: 0 };
+        count.total++;
+        if (t?.is_final ?? true) count.finals++;
+        this.transcripts.set(id, count);
         this.sessions
           .get(id)
           ?.onTranscript(t?.transcript ?? '', t?.is_final ?? true);
@@ -228,7 +267,7 @@ export class CallSessionsService implements OnApplicationShutdown {
         return;
 
       case 'call.bridged':
-        this.reports.callTransferred(id);
+        // Llega al empezar a timbrar, no al contestar (ver CallSession.onBridged).
         this.sessions.get(id)?.onBridged();
         return;
 
@@ -238,12 +277,34 @@ export class CallSessionsService implements OnApplicationShutdown {
         if (!transferLeg?.transferOf) this.reports.callEnded(id);
         if (transferLeg?.transferOf) {
           // Colgó la pierna del gerente: si nunca se conectó, la sesión retoma la llamada.
-          this.sessions.get(transferLeg.transferOf)?.onTransferFailed();
+          this.sessions
+            .get(transferLeg.transferOf)
+            ?.onTransferFailed(
+              `no contestó (${payload.hangup_cause ?? 'sin causa'})`,
+            );
           return;
+        }
+        {
+          const session = this.sessions.get(id);
+          const { line, noVoice } = audioSummary(
+            payload.call_quality_stats,
+            this.transcripts.get(id) ?? { total: 0, finals: 0 },
+            session?.listened ?? false,
+          );
+          if (session || payload.call_quality_stats)
+            this.logger.log(`${this.tag(id)} ${line}`);
+          if (noVoice)
+            this.logger.warn(
+              `${this.tag(id)} SIN VOZ DEL CLIENTE: llegó su audio a Telnyx pero no hubo ninguna transcripción${this.divertedFrom.has(id) ? ` (desviada desde ${this.divertedFrom.get(id)})` : ''}`,
+            );
+          this.transcripts.delete(id);
+          this.divertedFrom.delete(id);
         }
         this.sessions.get(id)?.dispose();
         if (this.sessions.delete(id))
-          this.logger.log(`${this.tag(id)} llamada terminada`);
+          this.logger.log(
+            `${this.tag(id)} llamada terminada (colgó: ${payload.hangup_source ?? '?'}, ${payload.hangup_cause ?? '?'})`,
+          );
         this.locationOf.delete(id);
         return;
 
@@ -298,7 +359,7 @@ export class CallSessionsService implements OnApplicationShutdown {
         utteranceEndMs: this.config.get<number>('telnyx.sttUtteranceEndMs'),
         // Una vez Telnyx dejó de mandar transcripciones con keyterms (llamadas sordas): por eso solo
         // con TELNYX_STT_KEYTERMS=true (todos) o para los números de TELNYX_STT_KEYTERMS_CALLERS (prueba).
-        ...(keytermsFor(from)
+        ...(keytermsFor(from, process.env, location.id)
           ? { keyterms: () => this.ai.menuKeyterms(location) }
           : {}),
       },

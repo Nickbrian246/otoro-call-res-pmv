@@ -840,8 +840,13 @@ export class Conversation {
     this.history.push({
       role: 'system',
       content:
-        'The transfer to the manager did not go through. Keep helping with the order; offer a transfer again only if the caller asks for a person again.',
+        'The transfer to the manager did not go through. The caller was told the team is very busy and that we will call them back; the call is ending.',
     });
+    this.history.push({ role: 'assistant', content: said });
+  }
+
+  noteAside(callerSaid: string, said: string): void {
+    this.history.push({ role: 'user', content: callerSaid });
     this.history.push({ role: 'assistant', content: said });
   }
 

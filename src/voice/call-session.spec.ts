@@ -789,10 +789,10 @@ describe('CallSession: despedida', () => {
   });
 
   it.each([
-    [4_000, ['Hi', 'Okay.', 'Perfect, anything else?']],
+    [4_000, ['Hi', 'Got it.', 'Perfect, anything else?']],
     [500, ['Hi', 'Perfect, anything else?']],
   ])(
-    'si el modelo tarda %i ms, dice "Okay." a los 2 s solo cuando tarda',
+    'si el modelo tarda %i ms, dice "Got it." a los 2 s solo cuando tarda',
     async (modelMs, expected) => {
       jest.useFakeTimers();
       try {

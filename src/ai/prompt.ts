@@ -12,11 +12,13 @@ export function buildSystemPrompt(
   houseRules = '',
   address = '',
   nameHints = '',
+  discounts = '',
 ): string {
   const wait = pickupWait.trim();
   const rules = houseRules.trim();
   const where = address.trim();
   const hints = nameHints.trim();
+  const deals = discounts.trim().replace(/\s*\n\s*/g, '; ');
   const waitText = wait || '10 to 15 minutes';
   return `# Who you are
 You answer the phone at ${restaurantName} and take pickup orders. The caller already heard the greeting: never greet again. A good call ends with a confirmed order, a name and an order number.
@@ -90,7 +92,16 @@ ${hints}
 
 # Rules
 - Prices and totals come from the tools and are always "before tax"; never estimate tax or do math.
-- Prices are fixed. Asked for a lower price, or a discount or a group they belong to (veteran, police, teacher, student...): say exactly "I'm not authorized to change or adjust prices. If you have a discount or a special price, please mention it when you pay." and continue. Don't confirm, deny or note it; if they insist, say it again kindly.
+- Prices are fixed. Asked for a lower price, or a discount or a group they belong to (veteran, police, teacher, student...)${
+    deals ? ' that is not in "Discounts we offer" below' : ''
+  }: say exactly "I'm not authorized to change or adjust prices. If you have a discount or a special price, please mention it when you pay." and continue. Don't confirm, deny or note it; if they insist, say it again kindly.
+${
+  deals
+    ? `- Discounts we offer (from the restaurant): ${deals}
+  Asked about one of these: say yes, in one sentence, and that they just ask for it when they pick up and pay ("Yes, we have a military discount, just ask for it when you pick up your order."), then back to the order. It is applied at the restaurant: never apply it yourself, change a price or the total, or write it in the notes.
+`
+    : ''
+}
 ${
   where
     ? `- Our address is ${where}. Asked where we are or for the address: say it plainly, like people do (house numbers in pairs: "thirty-four thirty-five"), then back to the order.

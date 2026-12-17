@@ -55,3 +55,28 @@ describe('buildSystemPrompt: reglas de la casa', () => {
     );
   });
 });
+
+describe('buildSystemPrompt: descuentos de la sucursal', () => {
+  it('sin descuentos: la regla de siempre, sin sección de descuentos', () => {
+    const p = buildSystemPrompt('Otoro Hibachi Hoover', 'MENU');
+    expect(p).toContain("I'm not authorized to change or adjust prices.");
+    expect(p).not.toContain('Discounts we offer');
+  });
+
+  it('con descuentos: los menciona y la regla de siempre queda solo para los demás', () => {
+    const p = buildSystemPrompt(
+      'Otoro Hibachi Hoover',
+      'MENU',
+      '',
+      '',
+      '',
+      '',
+      'Military: 10%\nPolice and firefighters: 10%',
+    );
+    expect(p).toContain(
+      '- Discounts we offer (from the restaurant): Military: 10%; Police and firefighters: 10%',
+    );
+    expect(p).toContain('that is not in "Discounts we offer" below');
+    expect(p).toContain('never apply it yourself');
+  });
+});

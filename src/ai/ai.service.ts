@@ -112,6 +112,7 @@ export class AiService {
         location.houseRules ?? '',
         location.address ?? '',
         location.nameHints ?? '',
+        location.discounts ?? '',
       ),
       new OrderDraft(items),
       this.orders,

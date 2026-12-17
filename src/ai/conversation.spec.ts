@@ -585,6 +585,62 @@ describe('Conversation: el sí cuenta solo como respuesta a la lectura', () => {
   });
 });
 
+describe('Conversation: lectura con el total equivocado', () => {
+  const wrong =
+    "Okay, let's confirm your order: one California Roll. Your total is nine dollars before tax. Does that sound right?";
+  const right =
+    "Okay, let's confirm your order: one California Roll. Your total is six dollars before tax. Does that sound right?";
+  const addRoll = (conversation: Conversation) =>
+    conversation.executeTool(
+      'set_order_item',
+      JSON.stringify({ line_number: 0, item_id: 1, quantity: 1, notes: '' }),
+    );
+
+  it('un total distinto al del pedido no cuenta como lectura y se le dice el correcto', async () => {
+    const { conversation } = setup([]);
+    conversation.noteCallerTurn('one california roll');
+    await addRoll(conversation);
+    expect(conversation.noteReadBack(wrong)).toBe(false);
+    conversation.noteCallerTurn('yes');
+    expect(conversation.callState).toMatch(/\[ \] Order read back/);
+    expect(conversation.callState).toMatch(
+      /said the total is \$9\.00, but the order total is \$6\.00/,
+    );
+    // La segunda vez bien: cuenta y ya no sale el aviso.
+    expect(conversation.noteReadBack(right)).toBe(true);
+    conversation.noteCallerTurn('yes');
+    expect(conversation.callState).toMatch(/\[x\] Caller said yes/);
+    expect(conversation.callState).not.toMatch(/order total is \$6\.00\./);
+  });
+
+  it.each([
+    [true, /call transfer_to_manager now/],
+    [false, /Read exactly this, word for word.*1 California Roll.*\$6\.00/],
+  ])(
+    'dos lecturas equivocadas: con gerente=%s',
+    async (transferAvailable, expected) => {
+      const { conversation } = setup([], transferAvailable);
+      conversation.noteCallerTurn('one california roll');
+      await addRoll(conversation);
+      conversation.noteReadBack(wrong);
+      conversation.noteCallerTurn('yes');
+      conversation.noteReadBack(wrong);
+      expect(conversation.callState).toMatch(expected);
+    },
+  );
+
+  it('get_order dos veces en la misma respuesta: a la segunda se le dice que conteste', async () => {
+    const { say, toolResults } = setup([
+      { tools: [['get_order', {}]] },
+      { tools: [['get_order', {}]] },
+      { say: 'Anything else?' },
+    ]);
+    await say('what do I have?');
+    const results = toolResults() as { note?: string }[];
+    expect(results.at(-1)?.note).toMatch(/Do not call get_order again/);
+  });
+});
+
 describe('Conversation: español y lecturas que no se dijeron en voz', () => {
   it('"Sí." con acento cuenta como sí tras la lectura en español', async () => {
     const { conversation } = setup([]);

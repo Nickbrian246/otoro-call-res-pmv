@@ -78,6 +78,8 @@ export interface ConversationLike {
   noteTransferFailed?(said: string): void;
   /** "Hello?" del cliente contestado con una frase fija: queda en el historial para que la IA no lo repita. */
   noteAside?(callerSaid: string, said: string): void;
+  /** Calienta la caché del modelo mientras suena el saludo (la primera respuesta sale más rápido). */
+  warmUp?(): void;
   reply(
     userText: string,
     handlers: ReplyHandlers,
@@ -105,6 +107,8 @@ export interface CallSessionDeps {
    * varios "finales" ("Can I get," … "a steak and shrimp"): se juntan hasta que de verdad se calle.
    */
   replyDelayMs?: number;
+  /** Ver THINKING_ACK_MS (las pruebas lo prenden). */
+  thinkingAckMs?: number;
   /** Silencio del cliente (ms) tras el que la IA hace una última pregunta ("Anything else?"). 0 = nunca. */
   silenceMs?: number;
   /** Espera (ms) tras la despedida antes de colgar; si el cliente habla, no se cuelga. */
@@ -294,8 +298,10 @@ const THINKING_LINE: Record<CallLanguage, string> = {
  * dice un "Got it." corto para que el cliente sepa que sí lo oímos. Una vez por turno; 0 lo apaga.
  */
 export const THINKING_ACK_MS = (() => {
-  const n = Number(process.env.CALL_THINKING_ACK_MS ?? 2_000);
-  return Number.isFinite(n) && n >= 0 ? n : 2_000;
+  // Apagado por defecto: en la prueba del 16 dic el "Got it." provocó que el cliente contestara "Okay"
+  // y eso cortaba la lectura del pedido (bucle). Se puede prender con CALL_THINKING_ACK_MS.
+  const n = Number(process.env.CALL_THINKING_ACK_MS ?? 0);
+  return Number.isFinite(n) && n >= 0 ? n : 0;
 })();
 
 /**
@@ -377,6 +383,7 @@ export class CallSession {
         customerPhone: this.call.from,
         transferAvailable,
       });
+      this.conversation.warmUp?.();
       if (this.deps.directToManager && transferAvailable) {
         // Si el gerente no contesta, onTransferFailed se disculpa y la IA sigue con la llamada.
         await this.speak(CALLBACK_GREETING);
@@ -790,9 +797,10 @@ export class CallSession {
     this.currentIsMark = text === SILENCE_MARK || text === PAUSE_MARK;
     this.replyStartedAt = Date.now();
     this.firstAudioAt = 0;
+    const ackMs = this.deps.thinkingAckMs ?? THINKING_ACK_MS;
     const thinking =
-      THINKING_ACK_MS > 0 && !this.currentIsMark
-        ? setTimeout(() => this.thinkingAck(controller), THINKING_ACK_MS)
+      ackMs > 0 && !this.currentIsMark
+        ? setTimeout(() => this.thinkingAck(controller), ackMs)
         : undefined;
     const sentences: string[] = [];
     const chunker = new SentenceChunker((sentence) => sentences.push(sentence));

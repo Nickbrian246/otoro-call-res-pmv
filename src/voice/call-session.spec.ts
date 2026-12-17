@@ -829,6 +829,7 @@ describe('CallSession: despedida', () => {
             },
             stt: { engine: 'Deepgram', model: 'nova-3' },
             transferTarget: () => Promise.resolve(null),
+            thinkingAckMs: 2_000,
             log: () => undefined,
             error: () => undefined,
           },

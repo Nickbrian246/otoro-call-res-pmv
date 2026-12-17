@@ -122,6 +122,30 @@ export function missingDoneness(
     .map((l) => l.name);
 }
 
+/**
+ * La IA preguntó "Is this under Carlos?" y el cliente dijo que sí, pero el reconocimiento oyó otro nombre
+ * ("Yes, Carla"): se queda el que se preguntó. Si dice que no o corrige ("No, it's Nick"), gana lo nuevo.
+ */
+export function keepConfirmedName(
+  name: string,
+  asked: string,
+  callerSaid: string,
+  onKeep?: (asked: string, heard: string) => void,
+): string {
+  if (!asked || !name || name.toLowerCase() === asked.toLowerCase())
+    return name;
+  const t = callerSaid.trim().toLowerCase();
+  const yes =
+    /^(?:yes|yeah|yep|yup|correct|that's right|right|s[ií]|claro)\b/.test(t);
+  const changes =
+    /\b(?:no|not|nope|actually|change|instead|wrong|it's under|put it under|under)\b/.test(
+      t,
+    );
+  if (!yes || changes) return name;
+  onKeep?.(asked, name);
+  return asked;
+}
+
 /** La IA está leyendo el pedido para que el cliente lo confirme. */
 export function isReadBack(said: string): boolean {
   return (
@@ -1072,7 +1096,15 @@ export class Conversation {
       );
     }
 
-    const customerName = text(args.customer_name).trim() || this.orderName;
+    const customerName = keepConfirmedName(
+      text(args.customer_name).trim() || this.orderName,
+      this.lastAskedName(),
+      this.callerSaid.at(-1) ?? '',
+      (asked, heard) =>
+        this.logger.warn(
+          `${this.tag} dijo que sí a "${asked}" y se oyó "${heard}": se queda ${asked}`,
+        ),
+    );
     if (!customerName) {
       throw new Error(
         'Missing customer name. Ask the caller for a name for the order.',
@@ -1232,6 +1264,22 @@ export class Conversation {
 
   private orderKey(): string {
     return JSON.stringify(this.draft.snapshot());
+  }
+
+  /** El nombre de la última pregunta "Is this under <name>?" de la IA (si fue lo último que dijo). */
+  private lastAskedName(): string {
+    for (let i = this.history.length - 1; i >= 0; i--) {
+      const m = this.history[i];
+      if (m.role !== 'assistant') continue;
+      const said = typeof m.content === 'string' ? m.content : '';
+      if (!said.trim()) continue;
+      return (
+        /\b(?:is this|is it|that's|es)\s+(?:under|a nombre de)\s+([\p{L}][\p{L}'-]*)\s*\?/iu.exec(
+          said,
+        )?.[1] ?? ''
+      );
+    }
+    return '';
   }
 
   /** Lectura armada por el sistema con el pedido guardado (tras dos lecturas equivocadas). */

@@ -978,8 +978,10 @@ export class CallSession {
     if (this.ended) return;
     if (!opts.backchannel && !this.firstAudioAt && this.replyStartedAt) {
       this.firstAudioAt = Date.now();
+      // Si el cliente siguió hablando y se juntó con lo anterior, lastHeardAt queda después del inicio:
+      // no hay espera negativa.
       const heard = this.lastHeardAt
-        ? this.replyStartedAt - this.lastHeardAt
+        ? Math.max(0, this.replyStartedAt - this.lastHeardAt)
         : 0;
       this.deps.log(
         `[${this.id}] latencia: espera ${heard} ms + modelo ${this.firstAudioAt - this.replyStartedAt} ms hasta mandar la voz`,

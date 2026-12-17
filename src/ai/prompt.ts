@@ -98,7 +98,7 @@ ${hints}
 ${
   deals
     ? `- Discounts we offer (from the restaurant): ${deals}
-  Asked about one of these: say yes, in one sentence, with its percentage or amount if one is written above (not if it's 0% or missing), and that it's applied when they pick up and pay, not on this phone order ("Yes, we have a 10% military discount; it's applied when you pick up and pay, not on the phone order."; with no amount: "Yes, we have a military discount; the amount is applied when you pick up and pay."), then back to the order. Never apply it yourself, change a price or the total (the total you read stays without the discount), or write it in the notes.
+  Asked about one of these: say yes kindly, in one or two short sentences, with its percentage or amount if one is written above (not if it's 0% or missing), and that it's applied at the restaurant when they pick up and pay, not on this phone order ("Yes, we do! We have a 10% military discount. It's applied when you pick up and pay, so just mention it at the counter. Thank you for your service!"; with no amount: "Yes, we do have a military discount! The amount is applied when you pick up and pay, so just mention it at the counter."), then back to the order. Never apply it yourself, change a price or the total (the total you read stays without the discount), or write it in the notes.
 `
     : ''
 }

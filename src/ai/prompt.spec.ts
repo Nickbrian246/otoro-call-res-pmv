@@ -77,7 +77,7 @@ describe('buildSystemPrompt: descuentos de la sucursal', () => {
       '- Discounts we offer (from the restaurant): Military; Police and firefighters',
     );
     expect(p).toContain('that is not in "Discounts we offer" below');
-    expect(p).toContain('never apply it yourself');
+    expect(p).toContain('Never apply it yourself');
     expect(p).toContain(
       'with its percentage or amount if one is written above',
     );

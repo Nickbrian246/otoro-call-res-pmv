@@ -1,4 +1,4 @@
-import { audioSummary } from './call-sessions.service';
+import { audioSummary } from './audio-summary';
 
 describe('audioSummary (calidad de audio al colgar)', () => {
   const stats = (inPk: string, skip = '10') => ({

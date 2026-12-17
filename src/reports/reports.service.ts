@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { PhoneOrder } from '../orders/phone-order.entity';
+import { isTestOrderCaller } from '../orders/test-callers';
 import { CallLog } from './call-log.entity';
 import { MissedCallsService } from './missed-calls.service';
 
@@ -69,16 +70,24 @@ export class ReportsService {
         order: { id: 'DESC' },
       });
       const endedAt = new Date();
+      // Número de prueba: sus pedidos no se guardan, así que no es una llamada perdida.
+      const test = !order && !transferred && isTestOrderCaller(log.callerPhone);
       await this.calls.update(log.id, {
         endedAt,
         durationSec: Math.round(
           (endedAt.getTime() - log.startedAt.getTime()) / 1000,
         ),
         orderId: order?.id ?? null,
-        outcome: order ? 'ordered' : transferred ? 'transferred' : 'no_order',
+        outcome: order
+          ? 'ordered'
+          : transferred
+            ? 'transferred'
+            : test
+              ? 'test'
+              : 'no_order',
       });
       // Missed Orders: sin pedido ni gerente, se guarda la conversación para regresar la llamada.
-      if (!order && !transferred)
+      if (!order && !transferred && !test)
         await this.missed.saveMissed(
           {
             ...log,

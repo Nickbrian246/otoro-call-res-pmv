@@ -280,6 +280,23 @@ const KEEPALIVE_LINE: Record<CallLanguage, string> = {
   en: 'Mm-hm.',
   es: 'Ajá.',
 };
+/** "Ya te oí" mientras el modelo piensa (ver THINKING_ACK_MS). No es "Mm-hm.": ese invita a seguir hablando. */
+const THINKING_LINE: Record<CallLanguage, string> = {
+  en: 'Okay.',
+  es: 'Muy bien.',
+};
+/** Relleno que no va al historial ni reinicia la espera de silencio. */
+const isBackchannelLine = (text: string | undefined, lang: CallLanguage) =>
+  text === KEEPALIVE_LINE[lang] || text === THINKING_LINE[lang];
+
+/**
+ * Si el modelo tarda en contestar (p. ej. al agregar varios platillos, ~4.5 s), a los THINKING_ACK_MS se
+ * dice un "Okay." corto para que el cliente sepa que sí lo oímos. Una vez por turno; 0 lo apaga.
+ */
+export const THINKING_ACK_MS = (() => {
+  const n = Number(process.env.CALL_THINKING_ACK_MS ?? 2_000);
+  return Number.isFinite(n) && n >= 0 ? n : 2_000;
+})();
 
 /**
  * A veces el reconocimiento manda un parcial ("One shrimp bowl.") y nunca su final: sin esto la IA se queda
@@ -535,11 +552,14 @@ export class CallSession {
     this.pendingSpeech = Math.max(0, this.pendingSpeech - 1);
     this.lastAudioAt = Date.now();
     const done = this.speaking.shift();
-    if (done && done !== KEEPALIVE_LINE[this.language])
+    if (done && !isBackchannelLine(done, this.language))
       this.spokenHeard.push(done);
     if (this.pendingSpeech === 0 && this.after) this.afterGrace();
     // El "Mm-hm." de relleno no reinicia la espera de silencio (si no, nunca se colgaría a una línea muda).
-    else if (this.pendingSpeech === 0 && done !== KEEPALIVE_LINE[this.language])
+    else if (
+      this.pendingSpeech === 0 &&
+      !isBackchannelLine(done, this.language)
+    )
       this.armSilence();
   }
 
@@ -769,6 +789,10 @@ export class CallSession {
     this.currentIsMark = text === SILENCE_MARK || text === PAUSE_MARK;
     this.replyStartedAt = Date.now();
     this.firstAudioAt = 0;
+    const thinking =
+      THINKING_ACK_MS > 0 && !this.currentIsMark
+        ? setTimeout(() => this.thinkingAck(controller), THINKING_ACK_MS)
+        : undefined;
     const sentences: string[] = [];
     const chunker = new SentenceChunker((sentence) => sentences.push(sentence));
     let sent = Promise.resolve();
@@ -828,11 +852,32 @@ export class CallSession {
       this.deps.error(`[${this.id}] ${(error as Error).message}`);
       await this.speak(APOLOGY[this.language]).catch(() => undefined);
     } finally {
+      clearTimeout(thinking);
       if (this.current === controller) {
         this.current = undefined;
         this.currentIsMark = false;
       }
     }
+  }
+
+  /** El modelo sigue pensando y no ha sonado nada: "Okay." (ver THINKING_ACK_MS). */
+  private thinkingAck(controller: AbortController): void {
+    if (
+      this.ended ||
+      this.after ||
+      this.transferring ||
+      controller.signal.aborted ||
+      this.current !== controller ||
+      this.firstAudioAt ||
+      this.pendingSpeech > 0
+    )
+      return;
+    const line = THINKING_LINE[this.language];
+    this.deps.log(
+      `[${this.id}] el modelo lleva ${Date.now() - this.replyStartedAt} ms: "${line}" mientras contesta`,
+    );
+    this.lastAudioAt = Date.now();
+    void this.speak(line, { backchannel: true }).catch(() => undefined);
   }
 
   private async speak(

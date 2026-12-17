@@ -788,6 +788,66 @@ describe('CallSession: despedida', () => {
     }
   });
 
+  it.each([
+    [4_000, ['Hi', 'Okay.', 'Perfect, anything else?']],
+    [500, ['Hi', 'Perfect, anything else?']],
+  ])(
+    'si el modelo tarda %i ms, dice "Okay." a los 2 s solo cuando tarda',
+    async (modelMs, expected) => {
+      jest.useFakeTimers();
+      try {
+        const said: string[] = [];
+        const session = new CallSession(
+          { callControlId: 'v3:x', from: '+1', to: '+2' },
+          {
+            commands: {
+              answer: () => Promise.resolve(),
+              speak: (_id, text) => (said.push(text), Promise.resolve()),
+              startTranscription: () => Promise.resolve(),
+              stopTranscription: () => Promise.resolve(),
+              transfer: () => Promise.resolve(),
+              hangup: () => Promise.resolve(),
+            },
+            startConversation: () =>
+              Promise.resolve({
+                language: 'en' as const,
+                reply: async (_t: string, h: ReplyHandlers) => {
+                  await new Promise((r) => setTimeout(r, modelMs));
+                  h.onToken('Perfect, anything else?');
+                  h.onFlush?.();
+                  return {
+                    spoken: 'Perfect, anything else?',
+                    endCall: false,
+                    transfer: false,
+                  };
+                },
+              }),
+            greeting: 'Hi',
+            voice: {
+              en: { sttLanguage: 'en', ttsLanguage: 'en-US', ttsVoice: 'v' },
+              es: { sttLanguage: 'es', ttsLanguage: 'es-US', ttsVoice: 'v' },
+            },
+            stt: { engine: 'Deepgram', model: 'nova-3' },
+            transferTarget: () => Promise.resolve(null),
+            log: () => undefined,
+            error: () => undefined,
+          },
+        );
+        session.onAnswered();
+        await jest.advanceTimersByTimeAsync(10);
+        session.onSpeakEnded();
+        session.onTranscript('a spider roll and a steak combo', true);
+        await jest.advanceTimersByTimeAsync(modelMs + 4_000);
+        session.onSpeakEnded();
+        session.onSpeakEnded();
+        expect(said).toEqual(expected);
+        session.dispose();
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
+
   it('si el cliente dicta de corrido, a los 10 s sin audio nuestro dice "Mm-hm." (que no se corte la llamada)', async () => {
     jest.useFakeTimers();
     try {

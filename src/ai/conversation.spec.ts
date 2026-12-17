@@ -10,6 +10,7 @@ import {
   CallLanguage,
   Conversation,
   reasoningParams,
+  keepConfirmedName,
 } from './conversation';
 
 type Turn = { say?: string; tools?: [name: string, args: object][] };
@@ -1169,5 +1170,18 @@ describe('Conversation: el cliente hace una pausa y sigue hablando', () => {
       { role: 'user', content: 'I want a hibachi chicken' },
       { role: 'user', content: '[pause]' },
     ]);
+  });
+});
+
+describe('keepConfirmedName', () => {
+  it.each([
+    ['Carla', 'Carlos', 'Yes, Carla.', 'Carlos'],
+    ['Meg', 'Nick', 'Yes, Meg', 'Nick'],
+    ['Nick', 'Meat', "No. It's Nick.", 'Nick'],
+    ['Nick', 'Meat', 'Yes. It is under Nick', 'Nick'],
+    ['Carlos', 'Carlos', 'Yes', 'Carlos'],
+    ['Ana', '', 'Ana', 'Ana'],
+  ])('%s (preguntó %s, dijo "%s") → %s', (name, asked, said, expected) => {
+    expect(keepConfirmedName(name, asked, said)).toBe(expected);
   });
 });

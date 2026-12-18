@@ -460,8 +460,8 @@ const splitSentences = (t: string) =>
   t.split(/(?<=[.!?])\s+/).filter((x) => x.trim());
 /** "¿Algo más?" dicho con otras palabras cuando la IA iba a repetirlo tal cual. */
 const ANYTHING_ELSE_AGAIN: Record<CallLanguage, string> = {
-  en: 'What else can I get for you?',
-  es: '¿Qué más le preparo?',
+  en: 'Would you like anything else?',
+  es: '¿Desea algo más?',
 };
 /** La misma frase corta que se acaba de decir no se repite dentro de este tiempo. */
 export const NO_REPEAT_MS = 12_000;

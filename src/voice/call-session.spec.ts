@@ -1567,7 +1567,8 @@ describe('CallSession: despedida', () => {
       }
       expect(
         said.filter(
-          (t) => t !== 'Anything else?' && t !== 'What else can I get for you?',
+          (t) =>
+            t !== 'Anything else?' && t !== 'Would you like anything else?',
         ),
       ).toEqual(['Hi', 'Still working on it.', 'Got it, one moment.']);
       session.dispose();
@@ -1679,7 +1680,7 @@ describe('CallSession: despedida', () => {
       expect(said).toEqual([
         'Hi',
         'Anything else?',
-        'What else can I get for you?',
+        'Would you like anything else?',
       ]);
       session.dispose();
     } finally {

@@ -37,6 +37,7 @@ function setup(
   replyDelayMs = 0,
   hasItems?: boolean,
   directToManager = false,
+  recording = false,
 ) {
   const received: string[] = [];
   const calls: [string, ...unknown[]][] = [];
@@ -56,6 +57,10 @@ function setup(
       Promise.resolve()
     ),
     hangup: (...args) => (calls.push(['hangup', ...args]), Promise.resolve()),
+    stopRecording: (...args) => (
+      calls.push(['stopRecording', ...args]),
+      Promise.resolve()
+    ),
   };
   const conversation: ConversationLike = {
     language: 'en',
@@ -97,6 +102,7 @@ function setup(
       hangupGraceMs: 0,
       transferTarget: () => Promise.resolve(transferTarget),
       directToManager,
+      recording,
       log: () => undefined,
       error: () => undefined,
     },
@@ -269,6 +275,42 @@ describe('CallSession', () => {
     await session.idle();
     expect(names().at(-1)).toBe('hangup');
     expect(names().filter((n) => n === 'startTranscription')).toHaveLength(1);
+  });
+
+  it('si se está grabando, detiene la grabación antes de transferir (sin grabación, no la toca)', async () => {
+    for (const recording of [true, false]) {
+      const { session, names } = setup(
+        [
+          {
+            tokens: ["One moment, I'll connect you with a manager."],
+            result: { transfer: true },
+          },
+        ],
+        '+12055550100',
+        0,
+        0,
+        0,
+        undefined,
+        false,
+        recording,
+      );
+      session.onAnswered();
+      await session.idle();
+      session.onSpeakEnded();
+      session.onTranscript('manager please', true);
+      await session.idle();
+      session.onSpeakEnded();
+      await session.idle();
+      const n = names();
+      if (recording) {
+        expect(n.indexOf('stopRecording')).toBeGreaterThan(-1);
+        expect(n.indexOf('stopRecording')).toBeLessThan(n.indexOf('transfer'));
+      } else {
+        expect(n).not.toContain('stopRecording');
+        expect(n).toContain('transfer');
+      }
+      session.dispose();
+    }
   });
 
   it('call.bridged (timbrando) no da la transferencia por hecha; si no contesta, avisa y cuelga', async () => {

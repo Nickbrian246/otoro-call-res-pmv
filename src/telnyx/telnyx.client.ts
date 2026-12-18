@@ -113,6 +113,23 @@ export class TelnyxClient implements CallCommands {
     return this.command(callControlId, 'hangup', {});
   }
 
+  /**
+   * Graba la llamada: mp3, dos canales (canal A = cliente, la primera pierna; canal B = la IA) y sin beep.
+   * https://developers.telnyx.com/api-reference/call-commands/recording-start
+   */
+  startRecording(callControlId: string) {
+    return this.command(callControlId, 'record_start', {
+      format: 'mp3',
+      channels: 'dual',
+      play_beep: false,
+    });
+  }
+
+  /** https://developers.telnyx.com/api-reference/call-commands/recording-stop */
+  stopRecording(callControlId: string) {
+    return this.command(callControlId, 'record_stop', {});
+  }
+
   // ───────── Reenvío del número (botón de emergencia de Staff Manager) ─────────
 
   /** Reenvío actual de un número de Telnyx. */

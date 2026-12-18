@@ -366,9 +366,10 @@ export const FILLER_TOOLS = new Set([
   'confirm_order',
 ]);
 
+// 1.7 s del modelo + 0.8 s de espera + ~0.5 s de arranque de la voz ≈ 3 s de silencio reales (Nick, 18 dic).
 export const THINKING_ACK_MS = (() => {
-  const n = Number(process.env.CALL_THINKING_ACK_MS ?? 3000);
-  return Number.isFinite(n) && n >= 0 ? n : 3000;
+  const n = Number(process.env.CALL_THINKING_ACK_MS ?? 1700);
+  return Number.isFinite(n) && n >= 0 ? n : 1700;
 })();
 
 /**

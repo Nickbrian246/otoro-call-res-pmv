@@ -256,6 +256,11 @@ const HELLO_START: Record<CallLanguage, string> = {
 };
 /** Si lo nuestro terminó de sonar hace menos de esto, el "Hello?" se cruzó con nuestra voz: no se repite. */
 export const HELLO_GRACE_MS = 1_500;
+/**
+ * "Hi." suelto: se espera esto antes de contestar con la frase fija. Si el cliente sigue hablando ("Hi. Can I
+ * get…"), no se contesta el saludo y se le deja pedir (prueba del 18 dic: la frase fija le pisaba el pedido).
+ */
+export const HELLO_WAIT_MS = 1_200;
 /** Dos "Hello?" seguidos dentro de este tiempo se contestan una sola vez. */
 export const HELLO_REPEAT_MS = 5_000;
 
@@ -361,9 +366,10 @@ export const FILLER_TOOLS = new Set([
   'confirm_order',
 ]);
 
+// 1.7 s del modelo + 0.8 s de espera + ~0.5 s de arranque de la voz ≈ 3 s de silencio reales (Nick, 18 dic).
 export const THINKING_ACK_MS = (() => {
-  const n = Number(process.env.CALL_THINKING_ACK_MS ?? 3000);
-  return Number.isFinite(n) && n >= 0 ? n : 3000;
+  const n = Number(process.env.CALL_THINKING_ACK_MS ?? 1700);
+  return Number.isFinite(n) && n >= 0 ? n : 1700;
 })();
 
 /**
@@ -391,6 +397,8 @@ export class CallSession {
   private spokenHeard: string[] = [];
   /** Lo último que dijo la IA y si ya cedió la palabra en este turno (ver GO_AHEAD). */
   private lastSpoken = '';
+  /** Frase fija a un "Hi." esperando HELLO_WAIT_MS por si el cliente sigue hablando. */
+  private helloWait?: ReturnType<typeof setTimeout>;
   /** Cuándo se contestó el último "Hello?" con la frase fija. */
   private lastHelloAt = 0;
   /** La respuesta en curso es a un aviso del sistema ("[silence]"/"[pause]"), no a algo que dijo el cliente. */
@@ -485,6 +493,15 @@ export class CallSession {
   onTranscript(text: string, isFinal: boolean): void {
     const said = text.trim();
     if (!said || this.ended || this.transferring) return;
+    // Siguió hablando después del "Hi.": no se contesta el saludo, se le deja pedir.
+    if (this.helloWait && !isHello(said) && !isFiller(said)) {
+      clearTimeout(this.helloWait);
+      this.helloWait = undefined;
+      this.lastHelloAt = 0;
+      this.deps.log(
+        `[${this.id}] siguió hablando tras el saludo: no se contesta el "Hi"`,
+      );
+    }
     // Transferencia ya pedida ("One moment, I'll connect you with a manager."): lo que diga el cliente
     // mientras suena ("Hello?", "Yeah") no la cancela ni corta la frase. Se ejecuta al terminar la voz
     // (onSpeakEnded) o por el tope de scheduleAfter. Colgar (hangup) sí se puede interrumpir.
@@ -853,14 +870,20 @@ export class CallSession {
       ? `${HELLO_BACK[lang]} ${lastQuestionOf(this.lastSpoken) ?? HELLO_GO_AHEAD[lang]}`
       : HELLO_START[lang];
     this.deps.log(`[${this.id}] cliente: ${said}`);
-    this.enqueue(async () => {
-      if (this.ended || this.after || this.transferring) return;
-      this.deps.log(`[${this.id}] asistente: ${line} (frase fija)`);
-      this.conversation?.noteAside?.(said, line);
-      this.lastSpoken = line;
-      this.shortAck = false;
-      await this.speak(line);
-    });
+    clearTimeout(this.helloWait);
+    this.helloWait = setTimeout(() => {
+      this.helloWait = undefined;
+      // En la espera llegó algo más (o ya hay respuesta en camino): el saludo no se contesta.
+      if (this.heard.length || this.current || this.pendingSpeech > 0) return;
+      this.enqueue(async () => {
+        if (this.ended || this.after || this.transferring) return;
+        this.deps.log(`[${this.id}] asistente: ${line} (frase fija)`);
+        this.conversation?.noteAside?.(said, line);
+        this.lastSpoken = line;
+        this.shortAck = false;
+        await this.speak(line);
+      });
+    }, HELLO_WAIT_MS);
   }
 
   /**
@@ -901,6 +924,7 @@ export class CallSession {
 
   /** call.hangup en nuestra pierna. */
   dispose(): void {
+    clearTimeout(this.helloWait);
     this.ended = true;
     clearTimeout(this.silenceTimer);
     clearTimeout(this.replyTimer);

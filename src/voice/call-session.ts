@@ -484,6 +484,18 @@ export function isWeakAck(text: string): boolean {
     t,
   );
 }
+/** Solo reafirma un sí ("It is.", "Yep.", "Yes, that's right."), sin nada nuevo. */
+export function isReaffirm(text: string): boolean {
+  const t = text
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\s']/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return /^(?:(?:yes|yeah|yep|yup|yes ma'am|yes sir|it is|it sure is|that's right|that is right|that's it|correct|right|sure|okay|ok|uh huh|mm hm|s[ií]|así es|correcto)(?: |$))+$/u.test(
+    t + ' ',
+  );
+}
 const SOUND_RIGHT_AGAIN: Record<CallLanguage, string> = {
   en: 'Sorry, does everything sound right?',
   es: 'Perdón, ¿está todo correcto?',
@@ -774,6 +786,14 @@ export class CallSession {
       if (isHello(said) || isBackchannel(said) || isStrayWord(said)) {
         this.deps.log(
           `[${this.id}] cliente (mientras sigue trabajando, se ignora): ${said}`,
+        );
+        return;
+      }
+      // Ya dijo que sí al nombre y solo lo reafirma ("Yes." … "It is."): no se cancela el guardado del pedido
+      // (llamada de Nancy, Hoover 18 dic: se volvió a pensar, la IA repitió la pregunta y quedaron 44 s callados).
+      if (ASKS_NAME.test(this.lastSpoken) && isReaffirm(said)) {
+        this.deps.log(
+          `[${this.id}] cliente (reafirma el nombre, no se vuelve a pensar): ${said}`,
         );
         return;
       }

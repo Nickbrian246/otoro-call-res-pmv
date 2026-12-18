@@ -7,6 +7,7 @@ import type {
 import { decodeClientState } from '../telnyx/client-state';
 import type { CallCommands } from '../telnyx/call-commands';
 import {
+  ASKS_NAME,
   CallSession,
   ConversationLike,
   isFiller,
@@ -1970,5 +1971,26 @@ describe('CallSession: "Hello?" del cliente', () => {
     t.session.onTranscript('Hello, can I get a steak bowl', true);
     await t.session.idle();
     expect(t.received).toEqual(['Hello, can I get a steak bowl']);
+  });
+});
+
+describe('ASKS_NAME (frase de relleno al dar el nombre, pedido 23 de Homewood)', () => {
+  it('reconoce cualquier forma de preguntar el nombre', () => {
+    for (const q of [
+      'Is this order under Taek?',
+      'Is this under Nick?',
+      'Can I get a name for the order?',
+      'What name should I put on the order?',
+      'Great! Is this under Russell?',
+    ])
+      expect(ASKS_NAME.test(q)).toBe(true);
+  });
+  it('no confunde otras preguntas', () => {
+    for (const q of [
+      'Perfect, anything else?',
+      'Your total is eighteen dollars before tax. Does that sound right?',
+      'How would you like the steak cooked?',
+    ])
+      expect(ASKS_NAME.test(q)).toBe(false);
   });
 });

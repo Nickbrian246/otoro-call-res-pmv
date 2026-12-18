@@ -77,6 +77,8 @@ export interface ConversationLike {
   noteAside?(callerSaid: string, said: string): void;
   /** Calienta la caché del modelo mientras suena el saludo (la primera respuesta sale más rápido). */
   warmUp?(): void;
+  /** Paso del cierre del pedido (Conversation.closingStep): decide la frase de relleno al confirmar. */
+  readonly closingStep?: 'ordering' | 'readback' | 'name' | 'done';
   /** ¿Lo que dijo el cliente pone a trabajar a la IA (pedido o pregunta)? Para "Still working on it.". */
   classifyTurn?(userText: string, signal: AbortSignal): Promise<TurnKind>;
   reply(
@@ -481,6 +483,10 @@ const SOUND_RIGHT_AGAIN: Record<CallLanguage, string> = {
   en: 'Sorry, does everything sound right?',
   es: 'Perdón, ¿está todo correcto?',
 };
+
+/** La IA está pidiendo el nombre del pedido (respaldo de Conversation.closingStep): cualquier variante. */
+export const ASKS_NAME =
+  /\b(?:is (?:this|it|that|the order|this order|your order) (?:under|for)|under (?:the )?name|(?:a |the )?name (?:for|on|to put on) (?:the|your|this) order|what name|what'?s the name|a nombre de|qu[eé] nombre|nombre)\b/i;
 
 /** "Are you still there?" mientras la IA sigue trabajando: amable, sin cortar la respuesta que viene. */
 export const STILL_HERE_LINE: Record<CallLanguage, string> = {
@@ -1277,17 +1283,15 @@ export class CallSession {
     let gotText = false;
     let kind: TurnKind = 'order';
     // Preguntando el nombre: "No, it's not" no es una corrección del pedido. Ahí solo suena la de confirmar.
-    const askingName =
-      /is this under|name for the order|what name|nombre/i.test(
-        this.lastSpoken,
-      );
+    // Paso del cierre ANTES de que el modelo procese este turno (si no, un "yes" ya lo movería de paso).
+    const step = this.conversation.closingStep;
+    const askingName = step === 'name' || ASKS_NAME.test(this.lastSpoken);
     const lineFor = (): string => {
-      if (kind === 'confirm')
-        return CONFIRM_LINES[
-          /is this under|name for the order|nombre/i.test(this.lastSpoken)
-            ? 'placing'
-            : 'name'
-        ][this.language];
+      // Ya se está guardando el pedido, o el cliente contesta la pregunta del nombre: va a cocina.
+      if (askingName && kind !== 'change')
+        return CONFIRM_LINES.placing[this.language];
+      // Dijo que sí a la lectura: falta el nombre (nunca suena a despedida).
+      if (kind === 'confirm') return CONFIRM_LINES.name[this.language];
       const k = kind === 'none' ? 'order' : kind;
       const list = FIRST_LINES[k][this.language];
       const used = this.firstLineUses[k] ?? 0;

@@ -451,6 +451,20 @@ describe('missingDoneness', () => {
   });
 });
 
+describe('missingDoneness: "well" solo (pedido 23 de Homewood, 18 dic)', () => {
+  it('"well" o "cooked well" cuentan como término; "as well" y "well with…" no', () => {
+    expect(
+      missingDoneness([
+        { name: 'Steak Chicken Shrimp Combo', notes: 'no broccoli, well' },
+        { name: 'Steak Bowl', notes: 'steak cooked well' },
+        { name: 'Steak Dinner', notes: 'extra rice as well' },
+        { name: 'Steak Bento', notes: 'well with extra sauce' },
+        { name: 'Filet Mignon Dinner', notes: 'medium well' },
+      ]),
+    ).toEqual(['Steak Dinner', 'Steak Bento']);
+  });
+});
+
 describe('Conversation: lista para cerrar (una sola lectura por versión del pedido)', () => {
   it('si el cliente pidió la lectura y dijo que sí, se confirma sin volver a leer', async () => {
     const { say, submit, conversation } = setup([

@@ -80,7 +80,7 @@ const FAREWELL: Record<CallLanguage, string> = {
 const STEAK = /\b(?:steak|filet|filete|ribeye|sirloin)\b/i;
 /** Términos de la carne, en inglés o español. */
 const DONENESS =
-  /\b(?:rare|medium(?![\s-]*(?:spicy|hot|heat|sauce|size|portion))|well[\s-]*done|blue|chef'?s\s+choice|bien\s+cocid[ao]|t[eé]rmino|tres\s+cuartos|rojo|jugos[ao])\b/i;
+  /\b(?:rare|medium(?![\s-]*(?:spicy|hot|heat|sauce|size|portion))|well[\s-]*done|(?<!as\s)well(?![\s-]*(?:done|with|and))|blue|chef'?s\s+choice|bien\s+cocid[ao]|t[eé]rmino|tres\s+cuartos|rojo|jugos[ao])\b/i;
 
 /**
  * Las notas van tal cual al ticket de cocina: solo la instrucción ("no rice, extra noodles", "medium rare").
@@ -457,6 +457,18 @@ export class Conversation {
 
   get hasItems(): boolean {
     return !this.draft.isEmpty;
+  }
+
+  /**
+   * En qué paso del cierre va el pedido (para elegir la frase de relleno, ver CallSession):
+   * readback = ya se leyó y falta el sí; name = ya dijo que sí y falta el nombre o confirmar; done = enviado.
+   */
+  get closingStep(): 'ordering' | 'readback' | 'name' | 'done' {
+    if (this.confirmed) return 'done';
+    const readBack = !this.draft.isEmpty && this.reviewed && this.heardReadBack;
+    if (readBack && this.affirmed) return 'name';
+    if (readBack) return 'readback';
+    return 'ordering';
   }
   /** Contexto de quien llama; va aparte del system prompt para no romper la caché. */
   private readonly callerNote: string | null;

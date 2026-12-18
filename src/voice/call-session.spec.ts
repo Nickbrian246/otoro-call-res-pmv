@@ -1162,6 +1162,41 @@ describe('CallSession: despedida', () => {
     }
   });
 
+  it('al agregar productos, si el aviso de la herramienta llega tarde, dice "Still working on it." en ese momento', async () => {
+    jest.useFakeTimers();
+    try {
+      const said: string[] = [];
+      const session = mkSession(said, [], async (_t, h) => {
+        await new Promise((r) => setTimeout(r, 5_000));
+        h.onTool?.('set_order_item');
+        await new Promise((r) => setTimeout(r, 1_000));
+        h.onToken('Perfect, anything else?');
+        h.onFlush?.();
+        return {
+          spoken: 'Perfect, anything else?',
+          endCall: false,
+          transfer: false,
+        };
+      });
+      session.onAnswered();
+      await jest.advanceTimersByTimeAsync(10);
+      session.onSpeakEnded();
+      session.onTranscript('two chicken hibachi and a steak hibachi', true);
+      await jest.advanceTimersByTimeAsync(5_500);
+      expect(said).toEqual(['Hi', 'Still working on it.']);
+      session.onSpeakEnded();
+      await jest.advanceTimersByTimeAsync(2_000);
+      expect(said).toEqual([
+        'Hi',
+        'Still working on it.',
+        'Perfect, anything else?',
+      ]);
+      session.dispose();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('la lectura del pedido no se corta: lo que dice el cliente se atiende al terminar', async () => {
     jest.useFakeTimers();
     try {

@@ -645,7 +645,11 @@ export class Conversation {
             });
             if (call.type !== 'function') continue;
             if (part.id) call.id = part.id;
-            if (part.function?.name) call.function.name += part.function.name;
+            if (part.function?.name) {
+              call.function.name += part.function.name;
+              // Aviso temprano (antes de ejecutarla): así "Still working on it." no espera a que termine el stream.
+              onTool?.(call.function.name);
+            }
             if (part.function?.arguments)
               call.function.arguments += part.function.arguments;
           }

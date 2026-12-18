@@ -8,6 +8,7 @@ import { decodeClientState } from '../telnyx/client-state';
 import type { CallCommands } from '../telnyx/call-commands';
 import {
   ASKS_NAME,
+  isReaffirm,
   CallSession,
   ConversationLike,
   isFiller,
@@ -1133,6 +1134,93 @@ describe('CallSession: despedida', () => {
     }
   });
 
+  it('ya dijo que sí al nombre y agrega "It is.": no se vuelve a pensar, se guarda el pedido (Nancy, Hoover 18 dic)', async () => {
+    jest.useFakeTimers();
+    try {
+      const said: string[] = [];
+      const asked: string[] = [];
+      const session = new CallSession(
+        { callControlId: 'v3:x', from: '+1', to: '+2' },
+        {
+          commands: {
+            answer: () => Promise.resolve(),
+            speak: (_id, text) => (said.push(text), Promise.resolve()),
+            startTranscription: () => Promise.resolve(),
+            stopTranscription: () => Promise.resolve(),
+            transfer: () => Promise.resolve(),
+            hangup: () => Promise.resolve(),
+          },
+          startConversation: () =>
+            Promise.resolve({
+              language: 'en' as const,
+              reply: async (t: string, h: ReplyHandlers) => {
+                asked.push(t);
+                const first = asked.length === 1;
+                if (!first) h.onTool?.('confirm_order');
+                await new Promise((r) => setTimeout(r, first ? 100 : 5_000));
+                const out = first
+                  ? 'Is this under Nancy?'
+                  : 'Thank you, Nancy! Your order number is 109.';
+                h.onToken(out);
+                h.onFlush?.();
+                return { spoken: out, endCall: false, transfer: false };
+              },
+            }),
+          greeting: 'Hi',
+          voice: {
+            en: { sttLanguage: 'en', ttsLanguage: 'en-US', ttsVoice: 'v' },
+            es: { sttLanguage: 'es', ttsLanguage: 'es-US', ttsVoice: 'v' },
+          },
+          stt: { engine: 'Deepgram', model: 'nova-3' },
+          transferTarget: () => Promise.resolve(null),
+          thinkingAckMs: 3_000,
+          log: () => undefined,
+          error: () => undefined,
+        },
+      );
+      session.onAnswered();
+      await jest.advanceTimersByTimeAsync(10);
+      session.onSpeakEnded();
+      session.onTranscript("That's it.", true);
+      await jest.advanceTimersByTimeAsync(3_000);
+      session.onSpeakEnded();
+      session.onTranscript('Yes.', true);
+      await jest.advanceTimersByTimeAsync(3_100); // suena la frase de relleno
+      session.onTranscript('It is.', true);
+      session.onTranscript('Okay.', true);
+      await jest.advanceTimersByTimeAsync(3_000);
+      session.onSpeakEnded();
+      session.onSpeakEnded();
+      await jest.advanceTimersByTimeAsync(3_000);
+      expect(asked).toHaveLength(2);
+      expect(said.slice(-2)).toEqual([
+        'Thank you, Nancy!',
+        'Your order number is 109.',
+      ]);
+      expect(said.filter((x) => x === 'Is this under Nancy?')).toHaveLength(1);
+      session.dispose();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('isReaffirm: solo reafirmar el sí, sin nada nuevo', () => {
+    for (const t of [
+      'It is.',
+      'Yep.',
+      "Yes, that's right.",
+      'Okay.',
+      "Yes ma'am.",
+    ])
+      expect(isReaffirm(t)).toBe(true);
+    for (const t of [
+      'Actually, put it under Mike.',
+      'No.',
+      'It is Nancy Smith.',
+    ])
+      expect(isReaffirm(t)).toBe(false);
+  });
+
   const mkSession = (
     said: string[],
     asked: string[],
@@ -1477,11 +1565,12 @@ describe('CallSession: despedida', () => {
           session.onSpeakEnded();
         }
       }
-      expect(said.filter((t) => t !== 'Anything else?')).toEqual([
-        'Hi',
-        'Still working on it.',
-        'Got it, one moment.',
-      ]);
+      expect(
+        said.filter(
+          (t) =>
+            t !== 'Anything else?' && t !== 'Would you like anything else?',
+        ),
+      ).toEqual(['Hi', 'Still working on it.', 'Got it, one moment.']);
       session.dispose();
     } finally {
       jest.useRealTimers();
@@ -1560,6 +1649,38 @@ describe('CallSession: despedida', () => {
       await jest.advanceTimersByTimeAsync(7_000);
       expect(asked).toEqual([
         'Can I get a steak bowl? Like maybe a chicken bowl too',
+      ]);
+      session.dispose();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('si iba a repetir "Anything else?" tal cual, lo dice con otras palabras (nunca se queda callada)', async () => {
+    jest.useFakeTimers();
+    try {
+      const said: string[] = [];
+      const session = mkSession(said, [], (_t, h) => {
+        h.onToken('Anything else?');
+        h.onFlush?.();
+        return Promise.resolve({
+          spoken: 'Anything else?',
+          endCall: false,
+          transfer: false,
+        });
+      });
+      session.onAnswered();
+      await jest.advanceTimersByTimeAsync(10);
+      session.onSpeakEnded();
+      session.onTranscript('a spider roll', true);
+      await jest.advanceTimersByTimeAsync(500);
+      session.onSpeakEnded();
+      session.onTranscript('blue zero', true);
+      await jest.advanceTimersByTimeAsync(1_500);
+      expect(said).toEqual([
+        'Hi',
+        'Anything else?',
+        'Would you like anything else?',
       ]);
       session.dispose();
     } finally {

@@ -458,6 +458,11 @@ const normSentence = (t: string) =>
     .trim();
 const splitSentences = (t: string) =>
   t.split(/(?<=[.!?])\s+/).filter((x) => x.trim());
+/** "¿Algo más?" dicho con otras palabras cuando la IA iba a repetirlo tal cual. */
+const ANYTHING_ELSE_AGAIN: Record<CallLanguage, string> = {
+  en: 'Would you like anything else?',
+  es: '¿Desea algo más?',
+};
 /** La misma frase corta que se acaba de decir no se repite dentro de este tiempo. */
 export const NO_REPEAT_MS = 12_000;
 /** Si el cliente habló hace menos de esto, está hablando: la frase de relleno espera (Nick, 18 dic). */
@@ -477,6 +482,18 @@ export function isWeakAck(text: string): boolean {
     .trim();
   return /^(great|okay|ok|thanks|thank you|alright|all right|cool|got it|mm-?hm|uh-?huh|nice|awesome|perfect)( thanks| thank you)?$/u.test(
     t,
+  );
+}
+/** Solo reafirma un sí ("It is.", "Yep.", "Yes, that's right."), sin nada nuevo. */
+export function isReaffirm(text: string): boolean {
+  const t = text
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\s']/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return /^(?:(?:yes|yeah|yep|yup|yes ma'am|yes sir|it is|it sure is|that's right|that is right|that's it|correct|right|sure|okay|ok|uh huh|mm hm|s[ií]|así es|correcto)(?: |$))+$/u.test(
+    t + ' ',
   );
 }
 const SOUND_RIGHT_AGAIN: Record<CallLanguage, string> = {
@@ -769,6 +786,14 @@ export class CallSession {
       if (isHello(said) || isBackchannel(said) || isStrayWord(said)) {
         this.deps.log(
           `[${this.id}] cliente (mientras sigue trabajando, se ignora): ${said}`,
+        );
+        return;
+      }
+      // Ya dijo que sí al nombre y solo lo reafirma ("Yes." … "It is."): no se cancela el guardado del pedido
+      // (llamada de Nancy, Hoover 18 dic: se volvió a pensar, la IA repitió la pregunta y quedaron 44 s callados).
+      if (ASKS_NAME.test(this.lastSpoken) && isReaffirm(said)) {
+        this.deps.log(
+          `[${this.id}] cliente (reafirma el nombre, no se vuelve a pensar): ${said}`,
         );
         return;
       }
@@ -1370,28 +1395,28 @@ export class CallSession {
         const sentence = sentences.shift()!;
         // Ya sonó una frase de relleno ("Got it, let me fix that for you."): si la respuesta empieza con otro
         // acuse o disculpa suelta ("Sorry about that.", "Got it."), se salta para no sonar encimado (Nick, 18 dic).
-        // La misma frase corta que se acaba de decir ("Got it, anything else?"): no se repite (Nick, 18 dic).
-        // Solo si la respuesta anterior fue esa misma frase sola (no se salta una pregunta dentro de algo nuevo,
-        // como el "Does that sound right?" tras repetir el total).
+        // La respuesta es otra vez la misma pregunta corta de "¿algo más?" que se acaba de decir: se dice con
+        // otras palabras en vez de repetirla. Nunca se queda callada (llamada del 18 dic, 5:32: se saltó el
+        // "Anything else?" y quedaron 18 s de silencio).
+        let line = sentence;
         if (
           firstSentence &&
           !this.currentIsMark &&
           Date.now() - this.lastSpokenAt < NO_REPEAT_MS &&
-          sentence.trim().split(/\s+/).length <= 6 &&
           splitSentences(prevSpoken).length === 1 &&
-          normSentence(prevSpoken) === normSentence(sentence)
+          normSentence(prevSpoken) === normSentence(sentence) &&
+          asksAnythingElse(sentence)
         ) {
-          firstSentence = false;
+          line = ANYTHING_ELSE_AGAIN[this.language];
           this.deps.log(
-            `[${this.id}] no se repite "${sentence.trim()}" (lo acaba de decir)`,
+            `[${this.id}] en vez de repetir "${sentence.trim()}": "${line}"`,
           );
-          continue;
         }
         if (firstSentence) {
           firstSentence = false;
-          if (this.fillerCount > 0 && LEAD_ACK.test(sentence.trim())) {
+          if (this.fillerCount > 0 && LEAD_ACK.test(line.trim())) {
             this.deps.log(
-              `[${this.id}] se salta "${sentence.trim()}" (ya sonó la frase de relleno)`,
+              `[${this.id}] se salta "${line.trim()}" (ya sonó la frase de relleno)`,
             );
             continue;
           }
@@ -1399,8 +1424,8 @@ export class CallSession {
         sent = sent.then(async () => {
           // Una pregunta no se le hace al cliente mientras habla: se espera a que lleve
           // QUESTION_WAIT_MS callado. Si vuelve a hablar, la respuesta se cancela (ver onTranscript).
-          if (isQuestion(sentence)) await this.quietFor(QUESTION_WAIT_MS);
-          return controller.signal.aborted ? undefined : this.speak(sentence);
+          if (isQuestion(line)) await this.quietFor(QUESTION_WAIT_MS);
+          return controller.signal.aborted ? undefined : this.speak(line);
         });
       }
     };

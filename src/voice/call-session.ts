@@ -349,33 +349,6 @@ export const THINKING_LINE: Record<CallLanguage, string> = {
   en: 'Still working on it.',
   es: 'Sigo trabajando en eso.',
 };
-/**
- * Frases de relleno según lo que dijo el cliente (clasificador rápido). Son fijas a propósito: solo llenan el
- * silencio y nunca prometen nada (platillos, precios) que pueda contradecir a la IA principal (Nick, 18 dic).
- * "order" usa THINKING_LINE.
- */
-export const FILL_LINES: Record<
-  Exclude<TurnKind, 'order' | 'none'>,
-  Record<CallLanguage, string>
-> = {
-  change: {
-    en: 'Got it, let me fix that for you.',
-    es: 'Entendido, déjeme corregirlo.',
-  },
-  question: {
-    en: 'Let me check that for you.',
-    es: 'Déjeme revisarlo.',
-  },
-  // Neutra: a veces la IA pregunta algo antes de leer el pedido (Nick, 18 dic).
-  done: {
-    en: 'Alright, just a second.',
-    es: 'Muy bien, un segundito.',
-  },
-  confirm: {
-    en: 'Perfect, thank you!',
-    es: '¡Perfecto, gracias!',
-  },
-};
 /** Tras confirmar el pedido falta un paso (el nombre o guardarlo): nunca suena a despedida (Nick, 18 dic). */
 export const CONFIRM_LINES = {
   name: {
@@ -408,6 +381,61 @@ export const FILLER_ROTATION: Record<CallLanguage, string[]> = {
 /** Acuse o disculpa suelta al inicio de una respuesta: sobra si ya sonó una frase de relleno. */
 export const LEAD_ACK =
   /^(sorry about that|sorry|my apologies|got it|of course|okay|ok|sure|no problem|perfect|alright|all right|great|absolutely|entendido|claro|perfecto|disculpe)[.!,]?$/i;
+/**
+ * Primera frase de cada turno según el tipo: va rotando durante la llamada para no repetir la misma
+ * turno tras turno (Nick, 18 dic). La primera de cada lista es la de siempre.
+ */
+export const FIRST_LINES: Record<
+  'order' | 'change' | 'question' | 'done',
+  Record<CallLanguage, string[]>
+> = {
+  order: {
+    en: [
+      'Still working on it.',
+      'Got it, one moment.',
+      'On it, just a second.',
+    ],
+    es: [
+      'Sigo trabajando en eso.',
+      'Entendido, un momento.',
+      'Ya voy, un segundito.',
+    ],
+  },
+  change: {
+    en: [
+      'Got it, let me fix that for you.',
+      'Sure, let me update that.',
+      'No problem, fixing that now.',
+    ],
+    es: [
+      'Entendido, déjeme corregirlo.',
+      'Claro, lo actualizo.',
+      'Sin problema, ya lo corrijo.',
+    ],
+  },
+  question: {
+    en: [
+      'Let me check that for you.',
+      'Good question, one moment.',
+      'Let me look that up.',
+    ],
+    es: ['Déjeme revisarlo.', 'Buena pregunta, un momento.', 'Déjeme ver.'],
+  },
+  done: {
+    en: [
+      'Alright, just a second.',
+      'Okay, one moment.',
+      'Sure, just a second.',
+    ],
+    es: [
+      'Muy bien, un segundito.',
+      'Muy bien, un momento.',
+      'Claro, un segundito.',
+    ],
+  },
+};
+/** Si el cliente habló hace menos de esto, está hablando: la frase de relleno espera (Nick, 18 dic). */
+export const CALLER_TALKING_MS = 1_000;
 export const FILLER_GAP_MIN_MS = 3_000;
 export const FILLER_GAP_MAX_MS = 4_000;
 export const FILLER_MAX = 4;
@@ -495,6 +523,8 @@ export class CallSession {
   private fillerGapMs = FILLER_GAP_MIN_MS;
   /** Veces que se volvió a pensar porque el cliente siguió hablando (ráfagas). */
   private burstRestarts = 0;
+  /** Cuántas veces salió la primera frase de cada tipo (para rotarlas). */
+  private firstLineUses: Record<string, number> = {};
   /** Cuándo dijo el cliente un "okay"/"great" encima de nuestra voz. */
   private overlapAckAt = 0;
   /** Medición de latencia: cuándo llegó la última frase final del cliente y cuándo se le contestó. */
@@ -685,8 +715,17 @@ export class CallSession {
       return;
     }
     if (this.holdingReply) {
-      // "Still working on it." ya sonó: no se corta ni la frase ni la respuesta que viene.
-      if (!isFinal) return;
+      // El cliente empezó a hablar mientras suena la frase de relleno: lo que venga después la corta (stop
+      // "all") y no suena otra mientras habla (Nick, 18 dic: "se debe cancelar si el usuario está hablando").
+      if (!isFinal) {
+        if (
+          this.pendingSpeech > 0 &&
+          this.speaking[0]?.filler &&
+          said.split(/\s+/).length >= 2
+        )
+          this.interruptNext = true;
+        return;
+      }
       if (isHello(said) && this.stillHere(said)) return;
       if (isHello(said) || isBackchannel(said) || isStrayWord(said)) {
         this.deps.log(
@@ -1175,10 +1214,12 @@ export class CallSession {
             ? 'placing'
             : 'name'
         ][this.language];
-      return (
-        kind === 'order' || kind === 'none' ? THINKING_LINE : FILL_LINES[kind]
-      )[this.language];
+      const k = kind === 'none' ? 'order' : kind;
+      const list = FIRST_LINES[k][this.language];
+      const used = this.firstLineUses[k] ?? 0;
+      return list[used % list.length];
     };
+    let wantAck = false;
     const ack = () => {
       if (acked || gotText || this.stillHereFor === controller) return;
       // Ya sonó relleno en este turno (la respuesta se volvió a pensar): sigue la rotación a su tiempo.
@@ -1186,13 +1227,22 @@ export class CallSession {
         acked = true;
         return;
       }
-      acked = true;
-      this.thinkingAck(controller, lineFor());
+      const line = lineFor();
+      if (this.thinkingAck(controller, line)) {
+        acked = true;
+        wantAck = false;
+        const k = kind === 'none' ? 'order' : kind;
+        if (k !== 'confirm')
+          this.firstLineUses[k] = (this.firstLineUses[k] ?? 0) + 1;
+      } else wantAck = true; // el cliente está hablando: se intenta de nuevo cuando se calle
     };
     // Mientras no suene la respuesta, tras 3-4 s de silencio otra frase distinta (hasta FILLER_MAX).
     const keepFilling = setInterval(() => {
+      if (!acked) {
+        if (wantAck) ack();
+        return;
+      }
       if (
-        !acked ||
         gotText ||
         this.firstAudioAt ||
         this.pendingSpeech > 0 ||
@@ -1358,7 +1408,7 @@ export class CallSession {
   private thinkingAck(
     controller: AbortController,
     line = THINKING_LINE[this.language],
-  ): void {
+  ): boolean {
     if (
       this.ended ||
       this.after ||
@@ -1368,7 +1418,9 @@ export class CallSession {
       this.firstAudioAt ||
       this.pendingSpeech > 0
     )
-      return;
+      return false;
+    // El cliente está hablando: no se le habla encima (Nick, 18 dic).
+    if (Date.now() - this.lastVoiceAt < CALLER_TALKING_MS) return false;
     this.deps.log(
       `[${this.id}] el modelo lleva ${Date.now() - this.replyStartedAt} ms: "${line}" mientras contesta`,
     );
@@ -1383,6 +1435,7 @@ export class CallSession {
     void this.speak(line, { backchannel: true, filler: true }).catch(
       () => undefined,
     );
+    return true;
   }
 
   private async speak(

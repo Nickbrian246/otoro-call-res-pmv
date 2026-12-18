@@ -394,7 +394,7 @@ export const CONFIRM_LINES = {
 } as const;
 
 /**
- * Si la IA sigue sin contestar, cada FILLER_GAP_MS suena otra frase distinta (cambia para que el cliente
+ * Si la IA sigue sin contestar, tras 3-4 s de silencio suena otra frase distinta (cambia para que el cliente
  * sienta que avanza), hasta FILLER_MAX en total por turno (Nick, 18 dic).
  */
 export const FILLER_ROTATION: Record<CallLanguage, string[]> = {
@@ -409,7 +409,9 @@ export const FILLER_ROTATION: Record<CallLanguage, string[]> = {
     'Unos segunditos más.',
   ],
 };
-export const FILLER_GAP_MS = 4_500;
+/** Silencio entre una frase de relleno y la siguiente: entre 3 y 4 s, al azar (Nick, 18 dic). */
+export const FILLER_GAP_MIN_MS = 3_000;
+export const FILLER_GAP_MAX_MS = 4_000;
 export const FILLER_MAX = 4;
 /** Si el cliente sigue hablando mientras la IA piensa, se junta todo y se vuelve a pensar, hasta estas veces. */
 export const BURST_MAX_RESTARTS = 2;
@@ -492,6 +494,9 @@ export class CallSession {
   /** Frases de relleno del turno en curso (se reinician cuando suena la respuesta de verdad). */
   private fillerCount = 0;
   private lastFillerAt = 0;
+  /** Cuándo terminó de sonar la última frase de relleno, y cuánto esperar para la siguiente. */
+  private lastFillerEndAt = 0;
+  private fillerGapMs = FILLER_GAP_MIN_MS;
   /** Veces que se volvió a pensar porque el cliente siguió hablando (ráfagas). */
   private burstRestarts = 0;
   /** Cuándo dijo el cliente un "okay"/"great" encima de nuestra voz. */
@@ -894,6 +899,7 @@ export class CallSession {
     const item = this.speaking.shift();
     const filler =
       !!item && (item.filler || item.text === KEEPALIVE_LINE[this.language]);
+    if (item?.filler) this.lastFillerEndAt = Date.now();
     const done = item?.text;
     if (done && !filler) this.spokenHeard.push(done);
     if (this.readingBack && this.pendingSpeech === 0) this.endReadback();
@@ -1190,7 +1196,7 @@ export class CallSession {
       acked = true;
       this.thinkingAck(controller, lineFor());
     };
-    // Mientras no suene la respuesta, cada FILLER_GAP_MS otra frase distinta (hasta FILLER_MAX).
+    // Mientras no suene la respuesta, tras 3-4 s de silencio otra frase distinta (hasta FILLER_MAX).
     const keepFilling = setInterval(() => {
       if (
         !acked ||
@@ -1199,7 +1205,8 @@ export class CallSession {
         this.pendingSpeech > 0 ||
         this.fillerCount >= FILLER_MAX ||
         this.current !== controller ||
-        Date.now() - this.lastFillerAt < FILLER_GAP_MS
+        Date.now() - Math.max(this.lastFillerAt, this.lastFillerEndAt) <
+          this.fillerGapMs
       )
         return;
       const rot = FILLER_ROTATION[this.language];
@@ -1364,6 +1371,9 @@ export class CallSession {
     this.lastAudioAt = Date.now();
     this.fillerCount++;
     this.lastFillerAt = Date.now();
+    this.fillerGapMs =
+      FILLER_GAP_MIN_MS +
+      Math.random() * (FILLER_GAP_MAX_MS - FILLER_GAP_MIN_MS);
     void this.speak(line, { backchannel: true, filler: true }).catch(
       () => undefined,
     );

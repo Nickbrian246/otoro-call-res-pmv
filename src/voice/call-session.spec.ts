@@ -401,7 +401,7 @@ describe('CallSession: frase a medias', () => {
 });
 
 describe('CallSession: sigue pidiendo encima de "Anything else?"', () => {
-  it('dice "Oh, sorry, go ahead." una vez y contesta cuando termina', async () => {
+  it('no dice nada ("Oh, sorry, go ahead." se quitó): lo deja hablar y contesta cuando termina', async () => {
     const { session, spoken, received } = setup([
       { tokens: ['Perfect, anything else?'] },
       { tokens: ['Perfect, anything else?'] },
@@ -415,9 +415,7 @@ describe('CallSession: sigue pidiendo encima de "Anything else?"', () => {
     session.onTranscript('and two spring', false);
     session.onTranscript('and two spring rolls please', false);
     await Promise.resolve();
-    expect(spoken().filter((t) => t === 'Oh, sorry, go ahead.')).toHaveLength(
-      1,
-    );
+    expect(spoken()).not.toContain('Oh, sorry, go ahead.');
     session.onTranscript('and two spring rolls please', true);
     await session.idle();
     expect(received).toEqual(['a chicken bowl', 'and two spring rolls please']);
@@ -1228,14 +1226,7 @@ describe('CallSession: despedida', () => {
       ['Hi', 'Got it, let me fix that for you.', 'Perfect, anything else?'],
     ],
     ['none', ['Hi', 'Perfect, anything else?']],
-    [
-      'done',
-      [
-        'Hi',
-        'Perfect, let me read that back for you.',
-        'Perfect, anything else?',
-      ],
-    ],
+    ['done', ['Hi', 'Alright, just a second.', 'Perfect, anything else?']],
   ] as const)(
     'clasificador "%s": la frase sale a tiempo aunque la herramienta llegue al final con la respuesta',
     async (kind, expected) => {

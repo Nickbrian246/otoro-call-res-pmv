@@ -15,12 +15,6 @@ const APOLOGY: Record<CallLanguage, string> = {
   es: 'Disculpe, tuve un problema técnico. ¿Me puede repetir lo que dijo, por favor?',
 };
 
-/** El cliente sigue pidiendo mientras la IA dice "Anything else?": se calla y le cede la palabra. */
-const GO_AHEAD: Record<CallLanguage, string> = {
-  en: 'Oh, sorry, go ahead.',
-  es: 'Perdón, adelante.',
-};
-
 /** Silencio del cliente antes de hacerle una pregunta (no se le pregunta encima). */
 export const QUESTION_WAIT_MS = 1_500;
 
@@ -372,9 +366,10 @@ export const FILL_LINES: Record<
     en: 'Let me check that for you.',
     es: 'Déjeme revisarlo.',
   },
+  // Neutra: a veces la IA pregunta algo antes de leer el pedido (Nick, 18 dic).
   done: {
-    en: 'Perfect, let me read that back for you.',
-    es: 'Perfecto, se lo leo enseguida.',
+    en: 'Alright, just a second.',
+    es: 'Muy bien, un segundito.',
   },
   confirm: {
     en: 'Perfect, thank you!',
@@ -492,8 +487,6 @@ export class CallSession {
   private currentIsMark = false;
   /** Última vez que el cliente dijo algo (también a medias). */
   private lastVoiceAt = 0;
-  /** "Oh, sorry. Go ahead." una sola vez por llamada (Nick, 18 dic: dos seguidos sonaban mal). */
-  private saidGoAhead = false;
   /** Frases de relleno del turno en curso (se reinician cuando suena la respuesta de verdad). */
   private fillerCount = 0;
   private lastFillerAt = 0;
@@ -753,17 +746,8 @@ export class CallSession {
         if (this.pendingSpeech > 0) this.interruptNext = true;
         this.interrupted = this.pendingSpeech > 0;
         this.current?.abort();
-        // Siguió pidiendo encima del "Anything else?": "Oh, sorry, go ahead." (una vez) y se le deja
-        // terminar; la respuesta llega cuando acabe de hablar.
-        if (
-          this.pendingSpeech > 0 &&
-          !this.saidGoAhead &&
-          asksAnythingElse(this.lastSpoken) &&
-          !/go ahead/i.test(this.lastSpoken)
-        ) {
-          this.saidGoAhead = true;
-          void this.speak(GO_AHEAD[this.language]).catch(() => undefined);
-        }
+        // Siguió pidiendo encima del "Anything else?": se le deja hablar sin decir nada (Nick, 18 dic: el
+        // "Oh, sorry. Go ahead." sobraba y hacía que el cliente repitiera lo que ya había pedido).
       }
       return;
     }

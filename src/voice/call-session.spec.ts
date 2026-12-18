@@ -1127,7 +1127,7 @@ describe('CallSession: despedida', () => {
         stt: { engine: 'Deepgram', model: 'nova-3' },
         transferTarget: () => Promise.resolve(null),
         thinkingAckMs: 3_000,
-        log: () => undefined,
+        log: (m: string) => (process.env.DBG ? console.log(m) : undefined),
         error: () => undefined,
       },
     );
@@ -1363,6 +1363,80 @@ describe('CallSession: despedida', () => {
       session.onTranscript('Okay.', true);
       await jest.advanceTimersByTimeAsync(1_000);
       expect(asked).toEqual(['a spider roll']);
+      session.dispose();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('la frase de relleno no suena mientras el cliente sigue hablando; sale cuando se calla', async () => {
+    jest.useFakeTimers();
+    try {
+      const said: string[] = [];
+      const session = mkSession(
+        said,
+        [],
+        async (_t, h) => {
+          await new Promise((r) => setTimeout(r, 6_000));
+          h.onToken('Perfect, anything else?');
+          h.onFlush?.();
+          return {
+            spoken: 'Perfect, anything else?',
+            endCall: false,
+            transfer: false,
+          };
+        },
+        () => Promise.resolve('order'),
+      );
+      session.onAnswered();
+      await jest.advanceTimersByTimeAsync(10);
+      session.onSpeakEnded();
+      session.onTranscript('four sprites', true);
+      // sigue hablando (parciales) hasta los 3.5 s
+      for (let i = 0; i < 7; i++) {
+        await jest.advanceTimersByTimeAsync(500);
+        session.onTranscript('the lemon lime', false);
+      }
+      expect(said).toEqual(['Hi']);
+      // parcial tomado como final a los 2 s → se vuelve a pensar; la frase sale 3 s después (ackMs del helper)
+      await jest.advanceTimersByTimeAsync(6_000);
+      expect(said).toEqual(['Hi', 'Still working on it.']);
+      session.dispose();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('la primera frase rota entre turnos del mismo tipo', async () => {
+    jest.useFakeTimers();
+    try {
+      const said: string[] = [];
+      const session = mkSession(
+        said,
+        [],
+        async (_t, h) => {
+          await new Promise((r) => setTimeout(r, 4_000));
+          h.onToken('Anything else?');
+          h.onFlush?.();
+          return { spoken: 'Anything else?', endCall: false, transfer: false };
+        },
+        () => Promise.resolve('order'),
+      );
+      session.onAnswered();
+      await jest.advanceTimersByTimeAsync(10);
+      session.onSpeakEnded();
+      for (const dish of ['a spider roll', 'two crab rangoons']) {
+        session.onTranscript(dish, true);
+        for (let i = 0; i < 12; i++) {
+          await jest.advanceTimersByTimeAsync(500);
+          session.onSpeakEnded();
+        }
+      }
+      expect(said.filter((t) => t !== 'Anything else?')).toEqual([
+        'Hi',
+        'Still working on it.',
+        'Got it, one moment.',
+      ]);
       session.dispose();
     } finally {
       jest.useRealTimers();

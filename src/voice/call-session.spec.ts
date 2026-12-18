@@ -12,6 +12,7 @@ import {
   isHello,
   lastQuestionOf,
   HELLO_GRACE_MS,
+  HELLO_WAIT_MS,
   isListeningAck,
   isQuestion,
   isShortAck,
@@ -1537,9 +1538,23 @@ describe('CallSession: "Hello?" del cliente', () => {
     const t = await start([]);
     await wait(HELLO_GRACE_MS + 50);
     t.session.onTranscript('Hello?', true);
+    await wait(HELLO_WAIT_MS + 50);
     await t.session.idle();
     expect(t.spoken().at(-1)).toBe('Hi! What can I get started for you?');
     expect(t.received).toEqual([]);
+  });
+
+  it('"Hi." y sigue pidiendo: no contesta el saludo, le deja pedir', async () => {
+    const t = await start([{ tokens: ['Perfect, anything else?'] }]);
+    await wait(HELLO_GRACE_MS + 50);
+    t.session.onTranscript('Hi.', true);
+    await wait(300);
+    t.session.onTranscript('Can I get one steak', false);
+    t.session.onTranscript('Can I get one steak hibachi, medium well?', true);
+    await wait(HELLO_WAIT_MS + 50);
+    await t.session.idle();
+    expect(t.spoken()).not.toContain('Hi! What can I get started for you?');
+    expect(t.received).toEqual(['Can I get one steak hibachi, medium well?']);
   });
 
   it('tras un silencio: "Yes, I\'m here!" + la última pregunta, sin llamar al modelo', async () => {
@@ -1549,6 +1564,7 @@ describe('CallSession: "Hello?" del cliente', () => {
     t.session.onSpeakEnded();
     await wait(HELLO_GRACE_MS + 50);
     t.session.onTranscript('Hello?', true);
+    await wait(HELLO_WAIT_MS + 50);
     await t.session.idle();
     expect(t.spoken().at(-1)).toBe("Yes, I'm here! Perfect, anything else?");
     expect(t.received).toEqual(['one steak bowl']);

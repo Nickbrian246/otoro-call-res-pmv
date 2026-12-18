@@ -1351,14 +1351,17 @@ export class CallSession {
         // Ya sonó una frase de relleno ("Got it, let me fix that for you."): si la respuesta empieza con otro
         // acuse o disculpa suelta ("Sorry about that.", "Got it."), se salta para no sonar encimado (Nick, 18 dic).
         // La misma frase corta que se acaba de decir ("Got it, anything else?"): no se repite (Nick, 18 dic).
+        // Solo si la respuesta anterior fue esa misma frase sola (no se salta una pregunta dentro de algo nuevo,
+        // como el "Does that sound right?" tras repetir el total).
         if (
+          firstSentence &&
           !this.currentIsMark &&
           Date.now() - this.lastSpokenAt < NO_REPEAT_MS &&
           sentence.trim().split(/\s+/).length <= 6 &&
-          splitSentences(prevSpoken).some(
-            (p) => normSentence(p) === normSentence(sentence),
-          )
+          splitSentences(prevSpoken).length === 1 &&
+          normSentence(prevSpoken) === normSentence(sentence)
         ) {
+          firstSentence = false;
           this.deps.log(
             `[${this.id}] no se repite "${sentence.trim()}" (lo acaba de decir)`,
           );

@@ -966,10 +966,10 @@ describe('CallSession: despedida', () => {
   });
 
   it.each([
-    [4_000, ['Hi', 'Got it.', 'Perfect, anything else?']],
+    [4_000, ['Hi', 'Still working on it.', 'Perfect, anything else?']],
     [500, ['Hi', 'Perfect, anything else?']],
   ])(
-    'si el modelo tarda %i ms, dice "Got it." a los 2 s solo cuando tarda',
+    'si guardar el pedido tarda %i ms, dice "Still working on it." a los 2 s solo cuando tarda',
     async (modelMs, expected) => {
       jest.useFakeTimers();
       try {
@@ -989,6 +989,7 @@ describe('CallSession: despedida', () => {
               Promise.resolve({
                 language: 'en' as const,
                 reply: async (_t: string, h: ReplyHandlers) => {
+                  h.onTool?.('confirm_order');
                   await new Promise((r) => setTimeout(r, modelMs));
                   h.onToken('Perfect, anything else?');
                   h.onFlush?.();
@@ -1025,6 +1026,194 @@ describe('CallSession: despedida', () => {
       }
     },
   );
+
+  it('"Still working on it." no se corta: un "okay" se ignora y lo demás se atiende después de la respuesta', async () => {
+    jest.useFakeTimers();
+    try {
+      const said: string[] = [];
+      const asked: string[] = [];
+      const session = new CallSession(
+        { callControlId: 'v3:x', from: '+1', to: '+2' },
+        {
+          commands: {
+            answer: () => Promise.resolve(),
+            speak: (_id, text) => (said.push(text), Promise.resolve()),
+            startTranscription: () => Promise.resolve(),
+            stopTranscription: () => Promise.resolve(),
+            transfer: () => Promise.resolve(),
+            hangup: () => Promise.resolve(),
+          },
+          startConversation: () =>
+            Promise.resolve({
+              language: 'en' as const,
+              reply: async (t: string, h: ReplyHandlers) => {
+                asked.push(t);
+                const slow = asked.length === 1;
+                if (slow) h.onTool?.('confirm_order');
+                await new Promise((r) => setTimeout(r, slow ? 5_000 : 100));
+                const out = slow ? 'Perfect, anything else?' : 'Sure, added.';
+                h.onToken(out);
+                h.onFlush?.();
+                return { spoken: out, endCall: false, transfer: false };
+              },
+            }),
+          greeting: 'Hi',
+          voice: {
+            en: { sttLanguage: 'en', ttsLanguage: 'en-US', ttsVoice: 'v' },
+            es: { sttLanguage: 'es', ttsLanguage: 'es-US', ttsVoice: 'v' },
+          },
+          stt: { engine: 'Deepgram', model: 'nova-3' },
+          transferTarget: () => Promise.resolve(null),
+          thinkingAckMs: 3_000,
+          log: () => undefined,
+          error: () => undefined,
+        },
+      );
+      session.onAnswered();
+      await jest.advanceTimersByTimeAsync(10);
+      session.onSpeakEnded();
+      session.onTranscript('a spider roll and a steak combo', true);
+      await jest.advanceTimersByTimeAsync(3_100); // sonó "Still working on it."
+      session.onTranscript('okay so', false);
+      session.onTranscript('Okay.', true);
+      session.onTranscript('and a coke please', true);
+      await jest.advanceTimersByTimeAsync(2_500); // sale la respuesta lenta, sin cortarse
+      session.onSpeakEnded();
+      session.onSpeakEnded();
+      await jest.advanceTimersByTimeAsync(3_000);
+      expect(said).toEqual([
+        'Hi',
+        'Still working on it.',
+        'Perfect, anything else?',
+        'Sure, added.',
+      ]);
+      expect(asked).toEqual([
+        'a spider roll and a steak combo',
+        'and a coke please',
+      ]);
+      session.dispose();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  const mkSession = (
+    said: string[],
+    asked: string[],
+    reply: (
+      t: string,
+      h: ReplyHandlers,
+    ) => Promise<{ spoken: string; endCall: boolean; transfer: boolean }>,
+  ) =>
+    new CallSession(
+      { callControlId: 'v3:y', from: '+1', to: '+2' },
+      {
+        commands: {
+          answer: () => Promise.resolve(),
+          speak: (_id, text) => (said.push(text), Promise.resolve()),
+          startTranscription: () => Promise.resolve(),
+          stopTranscription: () => Promise.resolve(),
+          transfer: () => Promise.resolve(),
+          hangup: () => Promise.resolve(),
+        },
+        startConversation: () =>
+          Promise.resolve({
+            language: 'en' as const,
+            reply: async (t: string, h: ReplyHandlers) => (
+              asked.push(t),
+              reply(t, h)
+            ),
+          }),
+        greeting: 'Hi',
+        voice: {
+          en: { sttLanguage: 'en', ttsLanguage: 'en-US', ttsVoice: 'v' },
+          es: { sttLanguage: 'es', ttsLanguage: 'es-US', ttsVoice: 'v' },
+        },
+        stt: { engine: 'Deepgram', model: 'nova-3' },
+        transferTarget: () => Promise.resolve(null),
+        thinkingAckMs: 3_000,
+        log: () => undefined,
+        error: () => undefined,
+      },
+    );
+
+  it('sin guardar pedido no dice "Still working on it." aunque el modelo tarde', async () => {
+    jest.useFakeTimers();
+    try {
+      const said: string[] = [];
+      const session = mkSession(said, [], async (_t, h) => {
+        await new Promise((r) => setTimeout(r, 6_000));
+        h.onToken('Perfect, anything else?');
+        return {
+          spoken: 'Perfect, anything else?',
+          endCall: false,
+          transfer: false,
+        };
+      });
+      session.onAnswered();
+      await jest.advanceTimersByTimeAsync(10);
+      session.onSpeakEnded();
+      session.onTranscript('a spider roll', true);
+      await jest.advanceTimersByTimeAsync(7_000);
+      expect(said).toEqual(['Hi', 'Perfect, anything else?']);
+      session.dispose();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('la lectura del pedido no se corta: lo que dice el cliente se atiende al terminar', async () => {
+    jest.useFakeTimers();
+    try {
+      const said: string[] = [];
+      const asked: string[] = [];
+      const session = mkSession(said, asked, (t, h) => {
+        if (asked.length === 1) {
+          const out =
+            "Okay, let's confirm your order: one spider roll. Your total is twelve dollars before tax. Does that sound right?";
+          h.onToken(out);
+          h.onFlush?.();
+          return Promise.resolve({
+            spoken: out,
+            endCall: false,
+            transfer: false,
+          });
+        }
+        h.onToken(
+          t.includes('two')
+            ? 'Got it, two spider rolls.'
+            : 'Great! Can I get a name for the order?',
+        );
+        h.onFlush?.();
+        return Promise.resolve({
+          spoken: 'x',
+          endCall: false,
+          transfer: false,
+        });
+      });
+      session.onAnswered();
+      await jest.advanceTimersByTimeAsync(10);
+      session.onSpeakEnded();
+      session.onTranscript("that's all", true);
+      await jest.advanceTimersByTimeAsync(1_500);
+      const readback = said.length;
+      expect(said.slice(1).join(' ')).toContain("let's confirm your order");
+      // a media lectura: parcial y frases del cliente no la cortan
+      session.onTranscript('wait I want', false);
+      session.onTranscript('Okay.', true);
+      session.onTranscript('wait I want two of them', true);
+      await jest.advanceTimersByTimeAsync(3_000);
+      expect(said.length).toBe(readback);
+      expect(asked).toEqual(["that's all"]);
+      // termina de sonar la lectura (todas sus frases)
+      for (let i = 1; i < readback; i++) session.onSpeakEnded();
+      await jest.advanceTimersByTimeAsync(3_000);
+      expect(asked).toEqual(["that's all", 'wait I want two of them']);
+      session.dispose();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 
   it('si el cliente dicta de corrido, a los 18 s sin audio nuestro dice "Mm-hm." (que no se corte la llamada)', async () => {
     jest.useFakeTimers();

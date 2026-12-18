@@ -82,6 +82,11 @@ export interface ConversationLike {
   noteAside?(callerSaid: string, said: string): void;
   /** Calienta la caché del modelo mientras suena el saludo (la primera respuesta sale más rápido). */
   warmUp?(): void;
+  /** ¿Lo que dijo el cliente pone a trabajar a la IA (pedido o pregunta)? Para "Still working on it.". */
+  classifyTurn?(
+    userText: string,
+    signal: AbortSignal,
+  ): Promise<'work' | 'none'>;
   reply(
     userText: string,
     handlers: ReplyHandlers,
@@ -1024,6 +1029,20 @@ export class CallSession {
       orderTool = true;
       if (due) ack();
     };
+    // El aviso de la herramienta llega al final (junto con la respuesta): un clasificador rápido en paralelo
+    // dice antes si el cliente pidió algo o preguntó algo (pruebas del 18 dic: 6-13 s de silencio sin frase).
+    if (ackMs > 0 && !this.currentIsMark && this.conversation.classifyTurn) {
+      const t0 = Date.now();
+      void this.conversation
+        .classifyTurn(text, controller.signal)
+        .then((kind) => {
+          this.deps.log(
+            `[${this.id}] clasificador: ${kind} en ${Date.now() - t0} ms`,
+          );
+          if (kind === 'work') onTool('set_order_item');
+        })
+        .catch(() => undefined);
+    }
     const sentences: string[] = [];
     const chunker = new SentenceChunker((sentence) => sentences.push(sentence));
     let sent = Promise.resolve();

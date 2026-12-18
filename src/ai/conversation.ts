@@ -55,6 +55,9 @@ export function reasoningParams(model: string): { reasoning_effort?: 'none' } {
     : {};
 }
 
+/** Modelo del clasificador de "Still working on it." (ver classifyTurn). */
+export const INTENT_MODEL = process.env.CALL_INTENT_MODEL || 'gpt-5.4-nano';
+
 export type CallLanguage = 'en' | 'es';
 
 const FAREWELL: Record<CallLanguage, string> = {
@@ -493,6 +496,50 @@ export class Conversation {
         ),
       )
       .catch(() => undefined);
+  }
+
+  /**
+   * Clasificador rápido, en paralelo a la respuesta: ¿lo que dijo el cliente pone a la IA a trabajar
+   * (agregar/cambiar platillos, una pregunta del menú, terminar el pedido) o es solo "yes"/"okay"/su nombre?
+   * Con "work", si pasan THINKING_ACK_MS sin que suene nada, se dice "Still working on it." (Nick, 18 dic).
+   * Modelo chico aparte (INTENT_MODEL, gpt-5.4-nano: 8/8 bien en ~0.6 s; el principal tardaba ~2 s).
+   * Cualquier error cuenta como "none".
+   */
+  async classifyTurn(
+    userText: string,
+    signal: AbortSignal,
+  ): Promise<'work' | 'none'> {
+    const lastSaid = [...this.history]
+      .reverse()
+      .find((m) => m.role === 'assistant' && typeof m.content === 'string')
+      ?.content as string | undefined;
+    try {
+      const res = await this.openai.chat.completions.create(
+        {
+          model: INTENT_MODEL,
+          messages: [
+            {
+              role: 'system',
+              content:
+                'A caller is ordering food by phone at a restaurant. Answer with one word. ' +
+                '"work" if the caller orders, adds, removes or changes dishes or drinks, asks a question about the menu, prices, ingredients or the order, or says they are done ordering. ' +
+                '"none" for anything else: yes, no, okay, thanks, their name, a greeting, small talk.',
+            },
+            {
+              role: 'user',
+              content: `Restaurant said: ${lastSaid ?? '(greeting)'}\nCaller said: ${userText}`,
+            },
+          ],
+          max_completion_tokens: 10,
+          ...(reasoningParams(INTENT_MODEL) as object),
+        },
+        { signal },
+      );
+      const out = res.choices[0]?.message?.content?.trim().toLowerCase() ?? '';
+      return out.startsWith('work') ? 'work' : 'none';
+    } catch {
+      return 'none';
+    }
   }
 
   async reply(

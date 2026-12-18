@@ -1105,6 +1105,7 @@ describe('CallSession: despedida', () => {
       t: string,
       h: ReplyHandlers,
     ) => Promise<{ spoken: string; endCall: boolean; transfer: boolean }>,
+    classify?: (t: string) => Promise<'work' | 'none'>,
   ) =>
     new CallSession(
       { callControlId: 'v3:y', from: '+1', to: '+2' },
@@ -1124,6 +1125,7 @@ describe('CallSession: despedida', () => {
               asked.push(t),
               reply(t, h)
             ),
+            ...(classify ? { classifyTurn: (t: string) => classify(t) } : {}),
           }),
         greeting: 'Hi',
         voice: {
@@ -1224,6 +1226,46 @@ describe('CallSession: despedida', () => {
       jest.useRealTimers();
     }
   });
+
+  it.each([
+    ['work', ['Hi', 'Still working on it.', 'Perfect, anything else?']],
+    ['none', ['Hi', 'Perfect, anything else?']],
+  ] as const)(
+    'clasificador "%s": la frase sale a tiempo aunque la herramienta llegue al final con la respuesta',
+    async (kind, expected) => {
+      jest.useFakeTimers();
+      try {
+        const said: string[] = [];
+        const session = mkSession(
+          said,
+          [],
+          async (_t, h) => {
+            await new Promise((r) => setTimeout(r, 5_000));
+            h.onToken('Perfect, anything else?');
+            h.onTool?.('set_order_item');
+            h.onFlush?.();
+            return {
+              spoken: 'Perfect, anything else?',
+              endCall: false,
+              transfer: false,
+            };
+          },
+          () => new Promise((r) => setTimeout(() => r(kind), 400)),
+        );
+        session.onAnswered();
+        await jest.advanceTimersByTimeAsync(10);
+        session.onSpeakEnded();
+        session.onTranscript('two shrimp hibachi and three diet cokes', true);
+        await jest.advanceTimersByTimeAsync(4_000);
+        session.onSpeakEnded();
+        await jest.advanceTimersByTimeAsync(3_000);
+        expect(said).toEqual(expected);
+        session.dispose();
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
 
   it('la lectura del pedido no se corta: lo que dice el cliente se atiende al terminar', async () => {
     jest.useFakeTimers();

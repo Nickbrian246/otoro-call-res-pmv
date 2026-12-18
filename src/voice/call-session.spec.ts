@@ -1434,11 +1434,11 @@ describe('CallSession: despedida', () => {
           session.onSpeakEnded();
         }
       }
-      expect(said.filter((t) => t !== 'Anything else?')).toEqual([
-        'Hi',
-        'Still working on it.',
-        'Got it, one moment.',
-      ]);
+      expect(
+        said.filter(
+          (t) => t !== 'Anything else?' && t !== 'What else can I get for you?',
+        ),
+      ).toEqual(['Hi', 'Still working on it.', 'Got it, one moment.']);
       session.dispose();
     } finally {
       jest.useRealTimers();
@@ -1517,6 +1517,38 @@ describe('CallSession: despedida', () => {
       await jest.advanceTimersByTimeAsync(7_000);
       expect(asked).toEqual([
         'Can I get a steak bowl? Like maybe a chicken bowl too',
+      ]);
+      session.dispose();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('si iba a repetir "Anything else?" tal cual, lo dice con otras palabras (nunca se queda callada)', async () => {
+    jest.useFakeTimers();
+    try {
+      const said: string[] = [];
+      const session = mkSession(said, [], (_t, h) => {
+        h.onToken('Anything else?');
+        h.onFlush?.();
+        return Promise.resolve({
+          spoken: 'Anything else?',
+          endCall: false,
+          transfer: false,
+        });
+      });
+      session.onAnswered();
+      await jest.advanceTimersByTimeAsync(10);
+      session.onSpeakEnded();
+      session.onTranscript('a spider roll', true);
+      await jest.advanceTimersByTimeAsync(500);
+      session.onSpeakEnded();
+      session.onTranscript('blue zero', true);
+      await jest.advanceTimersByTimeAsync(1_500);
+      expect(said).toEqual([
+        'Hi',
+        'Anything else?',
+        'What else can I get for you?',
       ]);
       session.dispose();
     } finally {

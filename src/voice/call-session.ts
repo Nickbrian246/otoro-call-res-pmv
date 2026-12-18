@@ -454,6 +454,11 @@ const normSentence = (t: string) =>
     .trim();
 const splitSentences = (t: string) =>
   t.split(/(?<=[.!?])\s+/).filter((x) => x.trim());
+/** "¿Algo más?" dicho con otras palabras cuando la IA iba a repetirlo tal cual. */
+const ANYTHING_ELSE_AGAIN: Record<CallLanguage, string> = {
+  en: 'What else can I get for you?',
+  es: '¿Qué más le preparo?',
+};
 /** La misma frase corta que se acaba de decir no se repite dentro de este tiempo. */
 export const NO_REPEAT_MS = 12_000;
 /** Si el cliente habló hace menos de esto, está hablando: la frase de relleno espera (Nick, 18 dic). */
@@ -1364,28 +1369,28 @@ export class CallSession {
         const sentence = sentences.shift()!;
         // Ya sonó una frase de relleno ("Got it, let me fix that for you."): si la respuesta empieza con otro
         // acuse o disculpa suelta ("Sorry about that.", "Got it."), se salta para no sonar encimado (Nick, 18 dic).
-        // La misma frase corta que se acaba de decir ("Got it, anything else?"): no se repite (Nick, 18 dic).
-        // Solo si la respuesta anterior fue esa misma frase sola (no se salta una pregunta dentro de algo nuevo,
-        // como el "Does that sound right?" tras repetir el total).
+        // La respuesta es otra vez la misma pregunta corta de "¿algo más?" que se acaba de decir: se dice con
+        // otras palabras en vez de repetirla. Nunca se queda callada (llamada del 18 dic, 5:32: se saltó el
+        // "Anything else?" y quedaron 18 s de silencio).
+        let line = sentence;
         if (
           firstSentence &&
           !this.currentIsMark &&
           Date.now() - this.lastSpokenAt < NO_REPEAT_MS &&
-          sentence.trim().split(/\s+/).length <= 6 &&
           splitSentences(prevSpoken).length === 1 &&
-          normSentence(prevSpoken) === normSentence(sentence)
+          normSentence(prevSpoken) === normSentence(sentence) &&
+          asksAnythingElse(sentence)
         ) {
-          firstSentence = false;
+          line = ANYTHING_ELSE_AGAIN[this.language];
           this.deps.log(
-            `[${this.id}] no se repite "${sentence.trim()}" (lo acaba de decir)`,
+            `[${this.id}] en vez de repetir "${sentence.trim()}": "${line}"`,
           );
-          continue;
         }
         if (firstSentence) {
           firstSentence = false;
-          if (this.fillerCount > 0 && LEAD_ACK.test(sentence.trim())) {
+          if (this.fillerCount > 0 && LEAD_ACK.test(line.trim())) {
             this.deps.log(
-              `[${this.id}] se salta "${sentence.trim()}" (ya sonó la frase de relleno)`,
+              `[${this.id}] se salta "${line.trim()}" (ya sonó la frase de relleno)`,
             );
             continue;
           }
@@ -1393,8 +1398,8 @@ export class CallSession {
         sent = sent.then(async () => {
           // Una pregunta no se le hace al cliente mientras habla: se espera a que lleve
           // QUESTION_WAIT_MS callado. Si vuelve a hablar, la respuesta se cancela (ver onTranscript).
-          if (isQuestion(sentence)) await this.quietFor(QUESTION_WAIT_MS);
-          return controller.signal.aborted ? undefined : this.speak(sentence);
+          if (isQuestion(line)) await this.quietFor(QUESTION_WAIT_MS);
+          return controller.signal.aborted ? undefined : this.speak(line);
         });
       }
     };

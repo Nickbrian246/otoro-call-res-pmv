@@ -1332,6 +1332,7 @@ describe('CallSession: despedida', () => {
         'Still working on it.',
         "I'm still on it, one moment please.",
         'Almost there, thanks for your patience.',
+        'Just a few more seconds.',
         'Perfect, anything else?',
       ]);
       session.dispose();
@@ -1437,6 +1438,44 @@ describe('CallSession: despedida', () => {
         'Still working on it.',
         'Got it, one moment.',
       ]);
+      session.dispose();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('modo escucha: si el cliente habla en pedazos encima, junta todo y contesta una sola vez', async () => {
+    jest.useFakeTimers();
+    try {
+      const said: string[] = [];
+      const asked: string[] = [];
+      const session = mkSession(said, asked, async (t, h) => {
+        await new Promise((r) => setTimeout(r, 3_000));
+        h.onToken('Got it, anything else?');
+        h.onFlush?.();
+        return {
+          spoken: 'Got it, anything else?',
+          endCall: false,
+          transfer: false,
+        };
+      });
+      session.onAnswered();
+      await jest.advanceTimersByTimeAsync(10);
+      session.onSpeakEnded();
+      session.onTranscript('two steak hibachi', true);
+      await jest.advanceTimersByTimeAsync(500);
+      session.onTranscript('no wait one steak', true);
+      await jest.advanceTimersByTimeAsync(500);
+      session.onTranscript('and one chicken hibachi', true);
+      await jest.advanceTimersByTimeAsync(100);
+      expect(said).toContain('Okay, one moment.');
+      await jest.advanceTimersByTimeAsync(6_000);
+      session.onSpeakEnded();
+      session.onSpeakEnded();
+      expect(said.filter((x) => x === 'Got it, anything else?')).toHaveLength(
+        1,
+      );
+      expect(asked.at(-1)).toContain('and one chicken hibachi');
       session.dispose();
     } finally {
       jest.useRealTimers();

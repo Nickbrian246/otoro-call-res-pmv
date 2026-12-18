@@ -381,6 +381,54 @@ export const FILL_LINES: Record<
     es: '¡Perfecto, gracias!',
   },
 };
+/** Tras confirmar el pedido falta un paso (el nombre o guardarlo): nunca suena a despedida (Nick, 18 dic). */
+export const CONFIRM_LINES = {
+  name: {
+    en: 'Great, just one more thing.',
+    es: 'Muy bien, solo una cosa más.',
+  },
+  placing: {
+    en: 'Great, placing your order now.',
+    es: 'Muy bien, ya estoy registrando su pedido.',
+  },
+} as const;
+
+/**
+ * Si la IA sigue sin contestar, cada FILLER_GAP_MS suena otra frase distinta (cambia para que el cliente
+ * sienta que avanza), hasta FILLER_MAX en total por turno (Nick, 18 dic).
+ */
+export const FILLER_ROTATION: Record<CallLanguage, string[]> = {
+  en: [
+    "I'm still on it, one moment please.",
+    'Almost there, thanks for your patience.',
+    'Just a few more seconds.',
+  ],
+  es: [
+    'Sigo en eso, un momento por favor.',
+    'Ya casi, gracias por su paciencia.',
+    'Unos segunditos más.',
+  ],
+};
+export const FILLER_GAP_MS = 4_500;
+export const FILLER_MAX = 4;
+/** Si el cliente sigue hablando mientras la IA piensa, se junta todo y se vuelve a pensar, hasta estas veces. */
+export const BURST_MAX_RESTARTS = 2;
+/** "great", "okay", "thanks" dichos encima del total no son un sí (prueba del 18 dic). */
+export function isWeakAck(text: string): boolean {
+  const t = text
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\s-]/gu, '')
+    .trim();
+  return /^(great|okay|ok|thanks|thank you|alright|all right|cool|got it|mm-?hm|uh-?huh|nice|awesome|perfect)( thanks| thank you)?$/u.test(
+    t,
+  );
+}
+const SOUND_RIGHT_AGAIN: Record<CallLanguage, string> = {
+  en: 'Sorry, does everything sound right?',
+  es: 'Perdón, ¿está todo correcto?',
+};
+
 /** "Are you still there?" mientras la IA sigue trabajando: amable, sin cortar la respuesta que viene. */
 export const STILL_HERE_LINE: Record<CallLanguage, string> = {
   en: "Yes, I'm still here! Just one moment, I'm getting that ready for you.",
@@ -439,7 +487,15 @@ export class CallSession {
   private currentIsMark = false;
   /** Última vez que el cliente dijo algo (también a medias). */
   private lastVoiceAt = 0;
+  /** "Oh, sorry. Go ahead." una sola vez por llamada (Nick, 18 dic: dos seguidos sonaban mal). */
   private saidGoAhead = false;
+  /** Frases de relleno del turno en curso (se reinician cuando suena la respuesta de verdad). */
+  private fillerCount = 0;
+  private lastFillerAt = 0;
+  /** Veces que se volvió a pensar porque el cliente siguió hablando (ráfagas). */
+  private burstRestarts = 0;
+  /** Cuándo dijo el cliente un "okay"/"great" encima de nuestra voz. */
+  private overlapAckAt = 0;
   /** Medición de latencia: cuándo llegó la última frase final del cliente y cuándo se le contestó. */
   private lastHeardAt = 0;
   private replyStartedAt = 0;
@@ -637,6 +693,25 @@ export class CallSession {
         );
         return;
       }
+      // Ráfaga: la respuesta todavía no suena y el cliente dijo algo más. Se cancela y se vuelve a pensar
+      // con todo junto (una sola respuesta coherente); las frases de relleno siguen mientras tanto.
+      if (
+        this.current &&
+        !this.firstAudioAt &&
+        this.burstRestarts < BURST_MAX_RESTARTS
+      ) {
+        this.burstRestarts++;
+        this.deps.log(
+          `[${this.id}] cliente (mientras sigue trabajando, se junta y se vuelve a pensar): ${said}`,
+        );
+        const held = this.heldTranscripts.splice(0);
+        this.holdingReply = false;
+        this.current.abort();
+        this.heard.push(...held, said);
+        this.lastHeardAt = Date.now();
+        this.scheduleReply();
+        return;
+      }
       this.deps.log(
         `[${this.id}] cliente (mientras sigue trabajando, se atiende después): ${said}`,
       );
@@ -691,9 +766,54 @@ export class CallSession {
     // volvía a leer). Solo con más de una frase por decir: en la última ("Does that sound right?") un
     // "yes" puede ser la respuesta y el evento de fin de voz llega tarde.
     if (this.pendingSpeech > 1 && (isBackchannel(said) || isStrayWord(said))) {
+      if (isWeakAck(said)) this.overlapAckAt = Date.now();
       this.deps.log(
         `[${this.id}] cliente (mientras habla la IA, no corta): ${said}`,
       );
+      return;
+    }
+    if (this.pendingSpeech > 0 && isWeakAck(said))
+      this.overlapAckAt = Date.now();
+    // "Great"/"okay" a la pregunta del total, cuando ya lo había dicho encima de nuestra voz: contestaba
+    // otra cosa, no es un sí. Se pregunta de nuevo cortito, sin el modelo (prueba del 18 dic).
+    if (
+      !this.current &&
+      this.pendingSpeech === 0 &&
+      !this.heard.length &&
+      isWeakAck(said) &&
+      Date.now() - this.overlapAckAt < 8_000 &&
+      /sound right|todo correcto/i.test(this.lastSpoken)
+    ) {
+      this.overlapAckAt = 0;
+      const line = SOUND_RIGHT_AGAIN[this.language];
+      this.deps.log(
+        `[${this.id}] cliente (encima del total, no es un sí): ${said}`,
+      );
+      this.enqueue(async () => {
+        if (this.ended || this.after || this.transferring) return;
+        this.deps.log(`[${this.id}] asistente: ${line} (frase fija)`);
+        this.conversation?.noteAside?.(said, line);
+        this.lastSpoken = line;
+        await this.speak(line);
+      });
+      return;
+    }
+    // Fix 1: "okay"/"yeah" solo justo después de "Anything else?": va a seguir pidiendo. No se contesta
+    // (la IA repetía "Anything else?" y las respuestas se desfasaban, prueba del 18 dic). Si se queda
+    // callado, el silencio vuelve a preguntar.
+    if (
+      !this.current &&
+      this.pendingSpeech === 0 &&
+      !this.heard.length &&
+      !this.after &&
+      isBackchannel(said) &&
+      asksAnythingElse(this.lastSpoken)
+    ) {
+      this.deps.log(
+        `[${this.id}] cliente (tras "Anything else?", se espera a que siga): ${said}`,
+      );
+      this.lastHeardAt = Date.now();
+      this.armSilence();
       return;
     }
     // Ya se despidió: un "thanks", "cool", "bye" no reabre la llamada (en la prueba del 16 dic la IA
@@ -1049,16 +1169,42 @@ export class CallSession {
     // llegue en el mismo momento (prueba del 18 dic: sonó después de la respuesta).
     let gotText = false;
     let kind: TurnKind = 'order';
+    const lineFor = (): string => {
+      if (kind === 'confirm')
+        return CONFIRM_LINES[
+          /is this under|name for the order|nombre/i.test(this.lastSpoken)
+            ? 'placing'
+            : 'name'
+        ][this.language];
+      return (
+        kind === 'order' || kind === 'none' ? THINKING_LINE : FILL_LINES[kind]
+      )[this.language];
+    };
     const ack = () => {
       if (acked || gotText || this.stillHereFor === controller) return;
+      // Ya sonó relleno en este turno (la respuesta se volvió a pensar): sigue la rotación a su tiempo.
+      if (this.fillerCount > 0) {
+        acked = true;
+        return;
+      }
       acked = true;
-      this.thinkingAck(
-        controller,
-        (kind === 'order' || kind === 'none'
-          ? THINKING_LINE
-          : FILL_LINES[kind])[this.language],
-      );
+      this.thinkingAck(controller, lineFor());
     };
+    // Mientras no suene la respuesta, cada FILLER_GAP_MS otra frase distinta (hasta FILLER_MAX).
+    const keepFilling = setInterval(() => {
+      if (
+        !acked ||
+        gotText ||
+        this.firstAudioAt ||
+        this.pendingSpeech > 0 ||
+        this.fillerCount >= FILLER_MAX ||
+        this.current !== controller ||
+        Date.now() - this.lastFillerAt < FILLER_GAP_MS
+      )
+        return;
+      const rot = FILLER_ROTATION[this.language];
+      this.thinkingAck(controller, rot[(this.fillerCount - 1) % rot.length]);
+    }, 500);
     if (ackMs > 0)
       thinking = setTimeout(() => {
         due = true;
@@ -1132,7 +1278,6 @@ export class CallSession {
         `[${this.id}] asistente: ${result.spoken}${controller.signal.aborted ? ' [cortada: el cliente habló antes de oírla]' : ''}`,
       );
       this.lastSpoken = result.spoken;
-      this.saidGoAhead = false;
       this.shortAck = isShortAck(result.spoken);
       if (result.transfer) this.scheduleAfter('transfer', result.spoken);
       else if (result.endCall) this.scheduleAfter('hangup', result.spoken);
@@ -1147,6 +1292,7 @@ export class CallSession {
       await this.speak(APOLOGY[this.language]).catch(() => undefined);
     } finally {
       clearTimeout(thinking);
+      clearInterval(keepFilling);
       if (this.current === controller && this.holdingReply) {
         this.holdingReply = false;
         const held = this.heldTranscripts.splice(0);
@@ -1216,6 +1362,8 @@ export class CallSession {
     this.holdingReply = true;
     this.heldTranscripts = [];
     this.lastAudioAt = Date.now();
+    this.fillerCount++;
+    this.lastFillerAt = Date.now();
     void this.speak(line, { backchannel: true, filler: true }).catch(
       () => undefined,
     );
@@ -1228,6 +1376,8 @@ export class CallSession {
     if (this.ended) return;
     if (!opts.backchannel && !this.firstAudioAt && this.replyStartedAt) {
       this.firstAudioAt = Date.now();
+      this.fillerCount = 0;
+      this.burstRestarts = 0;
       // Si el cliente siguió hablando y se juntó con lo anterior, lastHeardAt queda después del inicio:
       // no hay espera negativa.
       const heard = this.lastHeardAt

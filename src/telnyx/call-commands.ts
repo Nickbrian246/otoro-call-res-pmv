@@ -40,4 +40,7 @@ export interface CallCommands {
   stopTranscription(callControlId: string): Promise<void>;
   transfer(callControlId: string, options: TransferOptions): Promise<void>;
   hangup(callControlId: string): Promise<void>;
+  /** Grabación temporal (opcional: las pruebas pueden no simularla). */
+  startRecording?(callControlId: string): Promise<void>;
+  stopRecording?(callControlId: string): Promise<void>;
 }

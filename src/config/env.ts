@@ -55,6 +55,13 @@ export interface AppConfig {
   callPauseMs: number;
   /** Silencio (ms) que se espera, juntando lo dicho, antes de contestar (CALL_REPLY_DELAY_MS). */
   callReplyDelayMs: number;
+  /** Grabación temporal de llamadas. */
+  callRecording: {
+    /** Se graba solo antes de esta fecha ISO con zona horaria; vacía, inválida o vencida = no (CALL_RECORDING_UNTIL). */
+    until: string;
+    /** Aviso que se dice al inicio de la llamada mientras se graba; vacío = ninguno (CALL_RECORDING_NOTICE). */
+    notice: string;
+  };
   db: {
     host: string;
     port: number;
@@ -136,6 +143,10 @@ export default (): AppConfig => {
     callSilenceMs: Math.max(0, Number(env.CALL_SILENCE_MS ?? 3_800) || 0),
     callPauseMs: Math.max(0, Number(env.CALL_PAUSE_MS ?? 1_300) || 0),
     callReplyDelayMs: Math.max(0, Number(env.CALL_REPLY_DELAY_MS ?? 1000) || 0),
+    callRecording: {
+      until: (env.CALL_RECORDING_UNTIL ?? '').trim(),
+      notice: (env.CALL_RECORDING_NOTICE ?? '').trim(),
+    },
     db: {
       host: env.DB_HOST || 'localhost',
       port: Number(env.DB_PORT ?? 5433),

@@ -93,6 +93,8 @@ export interface CallSessionDeps {
     call: Omit<CallContext, 'locationId'>,
   ) => Promise<ConversationLike>;
   greeting: string;
+  /** Esta llamada se está grabando: se detiene la grabación antes de transferir al gerente. */
+  recording?: boolean;
   voice: Record<CallLanguage, VoiceLanguageConfig>;
   stt: {
     engine: string;
@@ -1659,6 +1661,17 @@ export class CallSession {
       }
       this.transferring = true;
       this.deps.log(`[${this.id}] transfiriendo a ${target}`);
+      // La parte con el gerente no se graba. Si tarda o falla, se transfiere igual.
+      if (this.deps.recording && this.deps.commands.stopRecording) {
+        await Promise.race([
+          this.deps.commands.stopRecording(this.id).catch((error: Error) => {
+            this.deps.log(
+              `[${this.id}] no se pudo detener la grabación antes de transferir: ${error.message}`,
+            );
+          }),
+          new Promise((resolve) => setTimeout(resolve, 1_500)),
+        ]);
+      }
       await this.deps.commands
         .stopTranscription(this.id)
         .catch(() => undefined);

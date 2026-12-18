@@ -15,6 +15,7 @@ import { ReportsService } from '../reports/reports.service';
 import { MissedCallsService } from '../reports/missed-calls.service';
 import { keytermsFor } from './keyterms-for';
 import { audioSummary, type CallQualityLeg } from './audio-summary';
+import { recordingActive, recordingSeconds } from './call-recording';
 
 /** Webhook de Telnyx Call Control (solo los campos que usamos). */
 export interface TelnyxEvent {
@@ -40,6 +41,13 @@ export interface TelnyxEvent {
       };
       /** call.initiated: encabezados SIP (p. ej. Diversion cuando la llamada viene desviada). */
       sip_headers?: { name?: string; value?: string }[];
+      /** call.recording.saved / call.recording.error (las URLs de descarga no se leen ni se registran). */
+      recording_id?: string;
+      recording_started_at?: string;
+      recording_ended_at?: string;
+      channels?: string;
+      reason?: string;
+      error?: string;
     };
   };
 }
@@ -84,6 +92,8 @@ export class CallSessionsService implements OnApplicationShutdown {
   >();
   /** Número desde el que vino desviada la llamada (encabezado Diversion), para el resumen al colgar. */
   private readonly divertedFrom = new Map<string, string>();
+  /** Llamadas que se graban (call id → sucursal), hasta que llega call.recording.saved / error. */
+  private readonly recorded = new Map<string, string>();
 
   get activeCalls(): number {
     return this.sessions.size;
@@ -197,6 +207,19 @@ export class CallSessionsService implements OnApplicationShutdown {
             );
             return;
           }
+          // Grabación temporal: se decide al entrar la llamada (CALL_RECORDING_UNTIL); se apaga sola.
+          const recording = this.config.get<{ until: string; notice: string }>(
+            'callRecording',
+          );
+          const record = recordingActive(recording?.until);
+          if (record) {
+            this.recorded.set(id, location.name);
+            if (this.recorded.size > 500) {
+              const oldest = this.recorded.keys().next();
+              if (!oldest.done) this.recorded.delete(oldest.value);
+            }
+          }
+          const deps = this.sessionDeps(location, payload.from ?? '');
           this.sessions.set(
             id,
             new CallSession(
@@ -206,8 +229,13 @@ export class CallSessionsService implements OnApplicationShutdown {
                 to: payload.to ?? '',
               },
               {
-                ...this.sessionDeps(location, payload.from ?? ''),
+                ...deps,
                 directToManager: callback,
+                recording: record,
+                // Aviso de grabación (CALL_RECORDING_NOTICE): se dice antes del saludo, en la misma frase.
+                ...(record && recording?.notice
+                  ? { greeting: `${recording.notice} ${deps.greeting}` }
+                  : {}),
               },
             ),
           );
@@ -238,7 +266,44 @@ export class CallSessionsService implements OnApplicationShutdown {
           setTimeout(() => void this.hangupClosed(id, 'tiempo'), ms).unref?.();
           return;
         }
+        // Grabación: se pide sin esperar la respuesta (no suma latencia al saludo). Si falla, la llamada sigue.
+        if (this.recorded.has(id) && this.sessions.has(id)) {
+          this.telnyx
+            .startRecording(id)
+            .then(() =>
+              this.logger.log(`${this.tag(id)} grabando (mp3, 2 canales)`),
+            )
+            .catch((error: Error) => {
+              this.recorded.delete(id);
+              this.logger.warn(
+                `${this.tag(id)} no se pudo iniciar la grabación: ${error.message}`,
+              );
+            });
+        }
         this.sessions.get(id)?.onAnswered();
+        return;
+      }
+
+      case 'call.recording.saved': {
+        // Solo datos para encontrarla en Telnyx: nunca la URL de descarga (y no se hace pública).
+        const where = this.recorded.get(id) ?? this.locationOf.get(id);
+        this.recorded.delete(id);
+        const secs = recordingSeconds(
+          payload.recording_started_at,
+          payload.recording_ended_at,
+        );
+        this.logger.log(
+          `${withLocation(`[${id}]`, where)} grabación guardada: recording_id=${payload.recording_id ?? '?'} sucursal=${where ?? '?'} duración=${secs ?? '?'} s canales=${payload.channels ?? '?'}`,
+        );
+        return;
+      }
+
+      case 'call.recording.error': {
+        const where = this.recorded.get(id) ?? this.locationOf.get(id);
+        this.recorded.delete(id);
+        this.logger.warn(
+          `${withLocation(`[${id}]`, where)} error de grabación: ${payload.reason ?? payload.error ?? 'sin detalle'}${payload.recording_id ? ` (recording_id=${payload.recording_id})` : ''}`,
+        );
         return;
       }
 

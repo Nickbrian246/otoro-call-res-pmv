@@ -354,6 +354,13 @@ export const THINKING_LINE: Record<CallLanguage, string> = {
  * Esa frase no se interrumpe y lo que diga el cliente mientras tanto no corta la respuesta que viene:
  * "okay"/"Hello?" se ignoran y lo demás se atiende cuando la respuesta ya salió (ver holdingReply).
  */
+/** Herramientas con las que sí se dice "Still working on it." si tardan: agregar, quitar o guardar el pedido. */
+export const FILLER_TOOLS = new Set([
+  'set_order_item',
+  'remove_order_item',
+  'confirm_order',
+]);
+
 export const THINKING_ACK_MS = (() => {
   const n = Number(process.env.CALL_THINKING_ACK_MS ?? 3000);
   return Number.isFinite(n) && n >= 0 ? n : 3000;
@@ -967,12 +974,28 @@ export class CallSession {
     this.replyStartedAt = Date.now();
     this.firstAudioAt = 0;
     const ackMs = this.deps.thinkingAckMs ?? THINKING_ACK_MS;
-    // "Still working on it." solo mientras se guarda el pedido (confirm_order), si tarda más de ackMs
-    // sin que suene nada (Nick, 18 dic: nada más ahí).
+    // "Still working on it." cuando la IA agrega o guarda el pedido (Nick, 18 dic: "al guardar y al agregar"),
+    // si lleva más de ackMs desde que el cliente terminó sin que suene nada. En preguntas normales no.
+    // El contador arranca aquí: el nombre de la herramienta llega tarde (al final de lo que piensa el modelo),
+    // así que si ya pasaron los ackMs cuando llega, la frase suena de inmediato.
     let thinking: ReturnType<typeof setTimeout> | undefined;
+    let orderTool = false;
+    let due = false;
+    let acked = false;
+    const ack = () => {
+      if (acked) return;
+      acked = true;
+      this.thinkingAck(controller);
+    };
+    if (ackMs > 0)
+      thinking = setTimeout(() => {
+        due = true;
+        if (orderTool) ack();
+      }, ackMs);
     const onTool = (name: string) => {
-      if (name !== 'confirm_order' || ackMs <= 0 || thinking) return;
-      thinking = setTimeout(() => this.thinkingAck(controller), ackMs);
+      if (!FILLER_TOOLS.has(name)) return;
+      orderTool = true;
+      if (due) ack();
     };
     const sentences: string[] = [];
     const chunker = new SentenceChunker((sentence) => sentences.push(sentence));

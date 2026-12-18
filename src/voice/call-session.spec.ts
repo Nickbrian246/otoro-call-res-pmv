@@ -1,6 +1,7 @@
 import type {
   CallLanguage,
   ReplyHandlers,
+  TurnKind,
   ReplyResult,
 } from '../ai/conversation';
 import { decodeClientState } from '../telnyx/client-state';
@@ -1105,7 +1106,7 @@ describe('CallSession: despedida', () => {
       t: string,
       h: ReplyHandlers,
     ) => Promise<{ spoken: string; endCall: boolean; transfer: boolean }>,
-    classify?: (t: string) => Promise<'work' | 'done' | 'none'>,
+    classify?: (t: string) => Promise<TurnKind>,
   ) =>
     new CallSession(
       { callControlId: 'v3:y', from: '+1', to: '+2' },
@@ -1228,7 +1229,11 @@ describe('CallSession: despedida', () => {
   });
 
   it.each([
-    ['work', ['Hi', 'Still working on it.', 'Perfect, anything else?']],
+    ['order', ['Hi', 'Still working on it.', 'Perfect, anything else?']],
+    [
+      'change',
+      ['Hi', 'Got it, let me fix that for you.', 'Perfect, anything else?'],
+    ],
     ['none', ['Hi', 'Perfect, anything else?']],
     [
       'done',

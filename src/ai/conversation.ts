@@ -58,6 +58,17 @@ export function reasoningParams(model: string): { reasoning_effort?: 'none' } {
 /** Modelo del clasificador de "Still working on it." (ver classifyTurn). */
 export const INTENT_MODEL = process.env.CALL_INTENT_MODEL || 'gpt-5.4-nano';
 
+/** Qué pidió el cliente en su turno (clasificador rápido): decide la frase de relleno si la IA tarda. */
+export const TURN_KINDS = [
+  'order',
+  'change',
+  'question',
+  'done',
+  'confirm',
+  'none',
+] as const;
+export type TurnKind = (typeof TURN_KINDS)[number];
+
 export type CallLanguage = 'en' | 'es';
 
 const FAREWELL: Record<CallLanguage, string> = {
@@ -505,10 +516,7 @@ export class Conversation {
    * Modelo chico aparte (INTENT_MODEL, gpt-5.4-nano: 8/8 bien en ~0.6 s; el principal tardaba ~2 s).
    * Cualquier error cuenta como "none".
    */
-  async classifyTurn(
-    userText: string,
-    signal: AbortSignal,
-  ): Promise<'work' | 'done' | 'none'> {
+  async classifyTurn(userText: string, signal: AbortSignal): Promise<TurnKind> {
     const lastSaid = [...this.history]
       .reverse()
       .find((m) => m.role === 'assistant' && typeof m.content === 'string')
@@ -521,10 +529,13 @@ export class Conversation {
             {
               role: 'system',
               content:
-                'A caller is ordering food by phone at a restaurant. Answer with one word. ' +
-                '"done" if the caller says they are done ordering (that\'s it, that\'s all, nothing else). ' +
-                '"work" if the caller orders, adds, removes or changes dishes or drinks, or asks a question about the menu, prices, ingredients or the order. ' +
-                '"none" for anything else: yes, no, okay, thanks, their name, a greeting, small talk.',
+                'A caller is ordering food by phone at a restaurant. Classify what the caller just said with one word:\n' +
+                'order: orders or adds dishes or drinks.\n' +
+                'change: corrects, removes or changes something already ordered, or says the order read back is wrong.\n' +
+                'question: asks about the menu, prices, ingredients, sauces or their order.\n' +
+                "done: says they are done ordering (that's it, that's all, nothing else).\n" +
+                'confirm: says yes, the order read back is correct.\n' +
+                'none: anything else (okay, thanks, their name, a greeting, small talk).',
             },
             {
               role: 'user',
@@ -537,9 +548,7 @@ export class Conversation {
         { signal },
       );
       const out = res.choices[0]?.message?.content?.trim().toLowerCase() ?? '';
-      if (out.startsWith('work')) return 'work';
-      if (out.startsWith('done')) return 'done';
-      return 'none';
+      return TURN_KINDS.find((k) => out.startsWith(k)) ?? 'none';
     } catch {
       return 'none';
     }

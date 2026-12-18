@@ -157,7 +157,8 @@ export function isShortAck(spoken: string): boolean {
 }
 
 /** Muletillas de cuando alguien piensa en voz alta. */
-const FILLER = /^(?:u+h+|u+m+|h?m+|e+h+|a+h+|e+r+|e+m+|e+|a+|o+h+)$/i;
+const FILLER =
+  /^(?:u+h+|u+m+|h?m+|e+h+|a+h+|e+r+|e+m+|e+|a+|o+h+|que|este|like)$/i;
 export function isFiller(text: string): boolean {
   const words = text
     .toLowerCase()
@@ -322,7 +323,7 @@ export function looksUnfinished(text: string): boolean {
     .split(/\s+/)
     .slice(-3)
     .join(' ');
-  return /(?:^|\s)(?:and|with|or|a|an|the|some|of|no|extra|can i get|i want|i'?d like|y|con|sin|de|un|una|uh|um|eh)$/.test(
+  return /(?:^|\s)(?:and|with|or|a|an|the|some|of|no|extra|to|for|also|plus|maybe|can i get|can i have|i want|i need|i'?d like|i would like|give me|let me get|let me have|y|con|sin|de|un|una|que|uh|um|eh)$/.test(
     last,
   );
 }
@@ -511,7 +512,8 @@ export const THINKING_ACK_MS = (() => {
 export const PARTIAL_STALE_MS = 2_000;
 
 /** Espera antes de contestar una frase que quedó a medias (ver looksUnfinished). */
-export const UNFINISHED_WAIT_MS = 2500;
+/** Frase a medias: se le da este tiempo para terminar de pedir (Nick, 18 dic: "que me dé tiempo de pedir"). */
+export const UNFINISHED_WAIT_MS = 4000;
 
 /** Primera frase de la lectura del pedido (ver prompt: "Okay, let's confirm your order:"). */
 export function isReadbackStart(text: string): boolean {
@@ -547,6 +549,8 @@ export class CallSession {
   private burstRestarts = 0;
   /** Modo escucha (cliente hablador): pedazos seguidos y hasta cuándo dura. */
   private rapidStreak = 0;
+  /** Respuesta (por su hora de inicio) en la que ya se contó que el cliente habló encima. */
+  private rapidCountedFor = 0;
   private busyUntil = 0;
   private busyAnnounced = false;
   private lastSpokenAt = 0;
@@ -896,7 +900,13 @@ export class CallSession {
     // El saludo no cuenta: hablar encima del saludo es normal.
     const onTop =
       this.replyStartedAt > 0 && (!!this.current || this.pendingSpeech > 0);
-    this.rapidStreak = onTop ? this.rapidStreak + 1 : 0;
+    // Una vez por respuesta: varios pedazos encima de la misma respuesta (contestar sobre el final de una
+    // pregunta) no cuentan doble (llamada del 18 dic, 5:11: entró al modo escucha con un solo turno).
+    if (!onTop) this.rapidStreak = 0;
+    else if (this.rapidCountedFor !== this.replyStartedAt) {
+      this.rapidCountedFor = this.replyStartedAt;
+      this.rapidStreak++;
+    }
     if (this.rapidStreak >= BUSY_STREAK && now >= this.busyUntil) {
       this.busyUntil = now + BUSY_FOR_MS;
       this.busyAnnounced = false;
@@ -928,9 +938,13 @@ export class CallSession {
         ? Math.max(base, BUSY_QUIET_MS)
         : base;
     // Modo escucha: una sola vez "Okay, one moment." para que sepa que se le oye mientras termina.
+    // Frase a medias: todavía está pidiendo, no se le dice nada (Nick, 18 dic).
     if (
       busy &&
+      !looksUnfinished(pending) &&
       !this.busyAnnounced &&
+      // Si ya sonó una frase de relleno hace poco, no se encima otra.
+      Date.now() - this.lastFillerAt > 3_000 &&
       (!this.current || this.current.signal.aborted) &&
       this.pendingSpeech === 0 &&
       !this.after

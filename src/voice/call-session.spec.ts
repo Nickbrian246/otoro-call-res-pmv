@@ -1096,6 +1096,7 @@ describe('CallSession: despedida', () => {
     reply: (
       t: string,
       h: ReplyHandlers,
+      signal?: AbortSignal,
     ) => Promise<{ spoken: string; endCall: boolean; transfer: boolean }>,
     classify?: (t: string) => Promise<TurnKind>,
   ) =>
@@ -1113,9 +1114,9 @@ describe('CallSession: despedida', () => {
         startConversation: () =>
           Promise.resolve({
             language: 'en' as const,
-            reply: async (t: string, h: ReplyHandlers) => (
+            reply: async (t: string, h: ReplyHandlers, sig?: AbortSignal) => (
               asked.push(t),
-              reply(t, h)
+              reply(t, h, sig)
             ),
             ...(classify ? { classifyTurn: (t: string) => classify(t) } : {}),
           }),
@@ -1449,8 +1450,11 @@ describe('CallSession: despedida', () => {
     try {
       const said: string[] = [];
       const asked: string[] = [];
-      const session = mkSession(said, asked, async (t, h) => {
-        await new Promise((r) => setTimeout(r, 3_000));
+      const session = mkSession(said, asked, async (_t, h, sig) => {
+        await new Promise((r, j) => {
+          setTimeout(r, 3_000);
+          sig?.addEventListener('abort', () => j(new Error('abort')));
+        });
         h.onToken('Got it, anything else?');
         h.onFlush?.();
         return {
@@ -1476,6 +1480,44 @@ describe('CallSession: despedida', () => {
         1,
       );
       expect(asked.at(-1)).toContain('and one chicken hibachi');
+      session.dispose();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('frase a medias ("like maybe"): no contesta ni suena relleno hasta que termina de pedir', async () => {
+    jest.useFakeTimers();
+    try {
+      const said: string[] = [];
+      const asked: string[] = [];
+      const session = mkSession(
+        said,
+        asked,
+        async (_t, h) => {
+          await new Promise((r) => setTimeout(r, 2_500));
+          h.onToken('Perfect, anything else?');
+          h.onFlush?.();
+          return {
+            spoken: 'Perfect, anything else?',
+            endCall: false,
+            transfer: false,
+          };
+        },
+        () => Promise.resolve('order'),
+      );
+      session.onAnswered();
+      await jest.advanceTimersByTimeAsync(10);
+      session.onSpeakEnded();
+      session.onTranscript('Can I get a steak bowl? Like maybe', true);
+      await jest.advanceTimersByTimeAsync(3_500); // pausa larga pensando
+      expect(asked).toEqual([]);
+      expect(said).toEqual(['Hi']);
+      session.onTranscript('a chicken bowl too', true);
+      await jest.advanceTimersByTimeAsync(7_000);
+      expect(asked).toEqual([
+        'Can I get a steak bowl? Like maybe a chicken bowl too',
+      ]);
       session.dispose();
     } finally {
       jest.useRealTimers();

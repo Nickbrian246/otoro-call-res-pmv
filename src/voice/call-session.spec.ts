@@ -1029,7 +1029,7 @@ describe('CallSession: despedida', () => {
     },
   );
 
-  it('"Still working on it." no se corta: un "okay" se ignora y lo demás se atiende después de la respuesta', async () => {
+  it('"Still working on it." no se corta: un "okay" se ignora y lo demás se junta y se vuelve a pensar (una sola respuesta)', async () => {
     jest.useFakeTimers();
     try {
       const said: string[] = [];
@@ -1083,16 +1083,9 @@ describe('CallSession: despedida', () => {
       session.onSpeakEnded();
       session.onSpeakEnded();
       await jest.advanceTimersByTimeAsync(3_000);
-      expect(said).toEqual([
-        'Hi',
-        'Still working on it.',
-        'Perfect, anything else?',
-        'Sure, added.',
-      ]);
-      expect(asked).toEqual([
-        'a spider roll and a steak combo',
-        'and a coke please',
-      ]);
+      expect(said).toEqual(['Hi', 'Still working on it.', 'Sure, added.']);
+      expect(asked).toHaveLength(2);
+      expect(asked[1]).toContain('and a coke please');
       session.dispose();
     } finally {
       jest.useRealTimers();
@@ -1310,6 +1303,75 @@ describe('CallSession: despedida', () => {
         'Perfect, anything else?',
       ]);
       expect(asked).toEqual(['two steak hibachi and a scallops bento']);
+      session.dispose();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('si la IA sigue sin contestar, las frases de relleno cambian cada pocos segundos', async () => {
+    jest.useFakeTimers();
+    try {
+      const said: string[] = [];
+      const session = mkSession(
+        said,
+        [],
+        async (_t, h) => {
+          await new Promise((r) => setTimeout(r, 13_000));
+          h.onToken('Perfect, anything else?');
+          h.onFlush?.();
+          return {
+            spoken: 'Perfect, anything else?',
+            endCall: false,
+            transfer: false,
+          };
+        },
+        () => Promise.resolve('order'),
+      );
+      session.onAnswered();
+      await jest.advanceTimersByTimeAsync(10);
+      session.onSpeakEnded();
+      session.onTranscript('two steak hibachi and a scallops bento', true);
+      for (let i = 0; i < 28; i++) {
+        await jest.advanceTimersByTimeAsync(500);
+        session.onSpeakEnded();
+      }
+      expect(said).toEqual([
+        'Hi',
+        'Still working on it.',
+        "I'm still on it, one moment please.",
+        'Almost there, thanks for your patience.',
+        'Perfect, anything else?',
+      ]);
+      session.dispose();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('un "okay" solo después de "Anything else?" no se contesta', async () => {
+    jest.useFakeTimers();
+    try {
+      const said: string[] = [];
+      const asked: string[] = [];
+      const session = mkSession(said, asked, (_t, h) => {
+        h.onToken('Perfect, anything else?');
+        h.onFlush?.();
+        return Promise.resolve({
+          spoken: 'Perfect, anything else?',
+          endCall: false,
+          transfer: false,
+        });
+      });
+      session.onAnswered();
+      await jest.advanceTimersByTimeAsync(10);
+      session.onSpeakEnded();
+      session.onTranscript('a spider roll', true);
+      await jest.advanceTimersByTimeAsync(500);
+      session.onSpeakEnded();
+      session.onTranscript('Okay.', true);
+      await jest.advanceTimersByTimeAsync(1_000);
+      expect(asked).toEqual(['a spider roll']);
       session.dispose();
     } finally {
       jest.useRealTimers();

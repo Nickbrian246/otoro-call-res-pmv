@@ -377,7 +377,6 @@ export const FILLER_ROTATION: Record<CallLanguage, string[]> = {
     'Unos segunditos más.',
   ],
 };
-/** Silencio entre una frase de relleno y la siguiente: entre 3 y 4 s, al azar (Nick, 18 dic). */
 /** Acuse o disculpa suelta al inicio de una respuesta: sobra si ya sonó una frase de relleno. */
 export const LEAD_ACK =
   /^(sorry about that|sorry|my apologies|got it|of course|okay|ok|sure|no problem|perfect|alright|all right|great|absolutely|entendido|claro|perfecto|disculpe)[.!,]?$/i;
@@ -434,10 +433,33 @@ export const FIRST_LINES: Record<
     ],
   },
 };
+/**
+ * Cliente que habla y habla en pedazos (cada pedazo encima o justo después de nuestra respuesta): dos veces
+ * seguidas y se entra en "modo escucha" un rato. La IA no contesta cada pedazo: espera BUSY_QUIET_MS de
+ * silencio, junta todo y da una sola respuesta. Suena una vez "Okay, one moment." (Nick, 18 dic: ráfagas).
+ */
+export const BUSY_STREAK = 2;
+export const BUSY_QUIET_MS = 1_500;
+export const BUSY_FOR_MS = 15_000;
+const BUSY_LINE: Record<CallLanguage, string> = {
+  en: 'Okay, one moment.',
+  es: 'Muy bien, un momento.',
+};
+const normSentence = (t: string) =>
+  t
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+const splitSentences = (t: string) =>
+  t.split(/(?<=[.!?])\s+/).filter((x) => x.trim());
+/** La misma frase corta que se acaba de decir no se repite dentro de este tiempo. */
+export const NO_REPEAT_MS = 12_000;
 /** Si el cliente habló hace menos de esto, está hablando: la frase de relleno espera (Nick, 18 dic). */
 export const CALLER_TALKING_MS = 1_000;
-export const FILLER_GAP_MIN_MS = 3_000;
-export const FILLER_GAP_MAX_MS = 4_000;
+/** Silencio entre una frase de relleno y la siguiente: 2.5 s (Nick, 18 dic). */
+export const FILLER_GAP_MIN_MS = 2_500;
+export const FILLER_GAP_MAX_MS = 2_500;
 export const FILLER_MAX = 4;
 /** Si el cliente sigue hablando mientras la IA piensa, se junta todo y se vuelve a pensar, hasta estas veces. */
 export const BURST_MAX_RESTARTS = 2;
@@ -476,10 +498,10 @@ export const FILLER_TOOLS = new Set([
   'confirm_order',
 ]);
 
-// 1.7 s del modelo + 0.8 s de espera + ~0.5 s de arranque de la voz ≈ 3 s de silencio reales (Nick, 18 dic).
+// 0.8 s de espera + 1.2 s del modelo = la frase sale a los 2 s de que el cliente se calla (Nick, 18 dic).
 export const THINKING_ACK_MS = (() => {
-  const n = Number(process.env.CALL_THINKING_ACK_MS ?? 1700);
-  return Number.isFinite(n) && n >= 0 ? n : 1700;
+  const n = Number(process.env.CALL_THINKING_ACK_MS ?? 1200);
+  return Number.isFinite(n) && n >= 0 ? n : 1200;
 })();
 
 /**
@@ -523,6 +545,11 @@ export class CallSession {
   private fillerGapMs = FILLER_GAP_MIN_MS;
   /** Veces que se volvió a pensar porque el cliente siguió hablando (ráfagas). */
   private burstRestarts = 0;
+  /** Modo escucha (cliente hablador): pedazos seguidos y hasta cuándo dura. */
+  private rapidStreak = 0;
+  private busyUntil = 0;
+  private busyAnnounced = false;
+  private lastSpokenAt = 0;
   /** Cuántas veces salió la primera frase de cada tipo (para rotarlas). */
   private firstLineUses: Record<string, number> = {};
   /** Cuándo dijo el cliente un "okay"/"great" encima de nuestra voz. */
@@ -864,13 +891,26 @@ export class CallSession {
     // Si el cliente habla mientras la IA responde o cuelga, se cancela eso y se le atiende.
     clearTimeout(this.afterTimer);
     this.after = undefined;
+    const now = Date.now();
+    // Encima de verdad: mientras la IA piensa o habla (contestar justo después es un turno normal).
+    // El saludo no cuenta: hablar encima del saludo es normal.
+    const onTop =
+      this.replyStartedAt > 0 && (!!this.current || this.pendingSpeech > 0);
+    this.rapidStreak = onTop ? this.rapidStreak + 1 : 0;
+    if (this.rapidStreak >= BUSY_STREAK && now >= this.busyUntil) {
+      this.busyUntil = now + BUSY_FOR_MS;
+      this.busyAnnounced = false;
+      this.deps.log(
+        `[${this.id}] modo escucha: el cliente sigue hablando en pedazos, se junta todo antes de contestar`,
+      );
+    }
     if (this.current || this.pendingSpeech > 0) {
       this.interruptNext = true;
       this.interrupted = true;
     }
     this.current?.abort();
     this.heard.push(said);
-    this.lastHeardAt = Date.now();
+    this.lastHeardAt = now;
     this.scheduleReply();
   }
 
@@ -881,9 +921,27 @@ export class CallSession {
     // Frase a medias ("Can I get", "and", "with…"): el cliente casi seguro sigue hablando. Se le da
     // UNFINISHED_WAIT_MS antes de contestar para no hablarle encima; una frase completa se contesta ya.
     const pending = this.heard.join(' ');
+    const busy = Date.now() < this.busyUntil;
     const ms = looksUnfinished(pending)
       ? Math.max(base, UNFINISHED_WAIT_MS)
-      : base;
+      : busy
+        ? Math.max(base, BUSY_QUIET_MS)
+        : base;
+    // Modo escucha: una sola vez "Okay, one moment." para que sepa que se le oye mientras termina.
+    if (
+      busy &&
+      !this.busyAnnounced &&
+      (!this.current || this.current.signal.aborted) &&
+      this.pendingSpeech === 0 &&
+      !this.after
+    ) {
+      this.busyAnnounced = true;
+      const line = BUSY_LINE[this.language];
+      this.deps.log(`[${this.id}] asistente: ${line} (modo escucha)`);
+      void this.speak(line, { backchannel: true, filler: true }).catch(
+        () => undefined,
+      );
+    }
     const fire = () => {
       const text = this.heard.join(' ').replace(/\s+/g, ' ').trim();
       this.heard = [];
@@ -1286,11 +1344,26 @@ export class CallSession {
     const chunker = new SentenceChunker((sentence) => sentences.push(sentence));
     let sent = Promise.resolve();
     let firstSentence = true;
+    const prevSpoken = this.lastSpoken;
     const drain = () => {
       while (sentences.length) {
         const sentence = sentences.shift()!;
         // Ya sonó una frase de relleno ("Got it, let me fix that for you."): si la respuesta empieza con otro
         // acuse o disculpa suelta ("Sorry about that.", "Got it."), se salta para no sonar encimado (Nick, 18 dic).
+        // La misma frase corta que se acaba de decir ("Got it, anything else?"): no se repite (Nick, 18 dic).
+        if (
+          !this.currentIsMark &&
+          Date.now() - this.lastSpokenAt < NO_REPEAT_MS &&
+          sentence.trim().split(/\s+/).length <= 6 &&
+          splitSentences(prevSpoken).some(
+            (p) => normSentence(p) === normSentence(sentence),
+          )
+        ) {
+          this.deps.log(
+            `[${this.id}] no se repite "${sentence.trim()}" (lo acaba de decir)`,
+          );
+          continue;
+        }
         if (firstSentence) {
           firstSentence = false;
           if (this.fillerCount > 0 && LEAD_ACK.test(sentence.trim())) {
@@ -1341,6 +1414,8 @@ export class CallSession {
         `[${this.id}] asistente: ${result.spoken}${controller.signal.aborted ? ' [cortada: el cliente habló antes de oírla]' : ''}`,
       );
       this.lastSpoken = result.spoken;
+      // Solo si de verdad se oyó (una respuesta cortada no cuenta para "no repetir").
+      if (!controller.signal.aborted) this.lastSpokenAt = Date.now();
       this.shortAck = isShortAck(result.spoken);
       if (result.transfer) this.scheduleAfter('transfer', result.spoken);
       else if (result.endCall) this.scheduleAfter('hangup', result.spoken);

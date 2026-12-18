@@ -1105,7 +1105,7 @@ describe('CallSession: despedida', () => {
       t: string,
       h: ReplyHandlers,
     ) => Promise<{ spoken: string; endCall: boolean; transfer: boolean }>,
-    classify?: (t: string) => Promise<'work' | 'none'>,
+    classify?: (t: string) => Promise<'work' | 'done' | 'none'>,
   ) =>
     new CallSession(
       { callControlId: 'v3:y', from: '+1', to: '+2' },
@@ -1230,6 +1230,14 @@ describe('CallSession: despedida', () => {
   it.each([
     ['work', ['Hi', 'Still working on it.', 'Perfect, anything else?']],
     ['none', ['Hi', 'Perfect, anything else?']],
+    [
+      'done',
+      [
+        'Hi',
+        'Perfect, let me read that back for you.',
+        'Perfect, anything else?',
+      ],
+    ],
   ] as const)(
     'clasificador "%s": la frase sale a tiempo aunque la herramienta llegue al final con la respuesta',
     async (kind, expected) => {
@@ -1266,6 +1274,42 @@ describe('CallSession: despedida', () => {
       }
     },
   );
+
+  it('"Are you still there?" mientras trabaja: "Yes, I\'m still here!…" sin cortar la respuesta', async () => {
+    jest.useFakeTimers();
+    try {
+      const said: string[] = [];
+      const asked: string[] = [];
+      const session = mkSession(said, asked, async (_t, h) => {
+        await new Promise((r) => setTimeout(r, 8_000));
+        h.onToken('Perfect, anything else?');
+        h.onFlush?.();
+        return {
+          spoken: 'Perfect, anything else?',
+          endCall: false,
+          transfer: false,
+        };
+      });
+      session.onAnswered();
+      await jest.advanceTimersByTimeAsync(10);
+      session.onSpeakEnded();
+      session.onTranscript('two steak hibachi and a scallops bento', true);
+      await jest.advanceTimersByTimeAsync(4_500);
+      session.onTranscript('Are you still there?', true);
+      await jest.advanceTimersByTimeAsync(100);
+      session.onSpeakEnded();
+      await jest.advanceTimersByTimeAsync(5_000);
+      expect(said).toEqual([
+        'Hi',
+        "Yes, I'm still here! Just one moment, I'm getting that ready for you.",
+        'Perfect, anything else?',
+      ]);
+      expect(asked).toEqual(['two steak hibachi and a scallops bento']);
+      session.dispose();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 
   it('la lectura del pedido no se corta: lo que dice el cliente se atiende al terminar', async () => {
     jest.useFakeTimers();

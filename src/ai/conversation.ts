@@ -508,7 +508,7 @@ export class Conversation {
   async classifyTurn(
     userText: string,
     signal: AbortSignal,
-  ): Promise<'work' | 'none'> {
+  ): Promise<'work' | 'done' | 'none'> {
     const lastSaid = [...this.history]
       .reverse()
       .find((m) => m.role === 'assistant' && typeof m.content === 'string')
@@ -522,7 +522,8 @@ export class Conversation {
               role: 'system',
               content:
                 'A caller is ordering food by phone at a restaurant. Answer with one word. ' +
-                '"work" if the caller orders, adds, removes or changes dishes or drinks, asks a question about the menu, prices, ingredients or the order, or says they are done ordering. ' +
+                '"done" if the caller says they are done ordering (that\'s it, that\'s all, nothing else). ' +
+                '"work" if the caller orders, adds, removes or changes dishes or drinks, or asks a question about the menu, prices, ingredients or the order. ' +
                 '"none" for anything else: yes, no, okay, thanks, their name, a greeting, small talk.',
             },
             {
@@ -536,7 +537,9 @@ export class Conversation {
         { signal },
       );
       const out = res.choices[0]?.message?.content?.trim().toLowerCase() ?? '';
-      return out.startsWith('work') ? 'work' : 'none';
+      if (out.startsWith('work')) return 'work';
+      if (out.startsWith('done')) return 'done';
+      return 'none';
     } catch {
       return 'none';
     }

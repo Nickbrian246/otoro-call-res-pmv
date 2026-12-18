@@ -86,7 +86,7 @@ export interface ConversationLike {
   classifyTurn?(
     userText: string,
     signal: AbortSignal,
-  ): Promise<'work' | 'none'>;
+  ): Promise<'work' | 'done' | 'none'>;
   reply(
     userText: string,
     handlers: ReplyHandlers,
@@ -357,6 +357,16 @@ export const THINKING_LINE: Record<CallLanguage, string> = {
   en: 'Still working on it.',
   es: 'Sigo trabajando en eso.',
 };
+/** El cliente terminó de pedir ("that's it") y la lectura del pedido tarda: avisa lo que viene (Nick, 18 dic). */
+export const DONE_LINE: Record<CallLanguage, string> = {
+  en: 'Perfect, let me read that back for you.',
+  es: 'Perfecto, se lo leo enseguida.',
+};
+/** "Are you still there?" mientras la IA sigue trabajando: amable, sin cortar la respuesta que viene. */
+export const STILL_HERE_LINE: Record<CallLanguage, string> = {
+  en: "Yes, I'm still here! Just one moment, I'm getting that ready for you.",
+  es: 'Sí, aquí sigo. Un momento, ya casi lo tengo.',
+};
 
 /**
  * Si el modelo tarda en contestar (p. ej. al agregar varios platillos, ~4.5 s), a los THINKING_ACK_MS se
@@ -426,6 +436,8 @@ export class CallSession {
    * Lo que diga (que no sea "okay"/"Hello?") se guarda y se atiende después.
    */
   private holdingReply = false;
+  /** Ya se contestó "Yes, I'm still here!" en este turno (una vez por turno). */
+  private stillHereFor?: AbortController;
   private heldTranscripts: string[] = [];
   /**
    * La IA está leyendo el pedido ("Okay, let's confirm your order: … Does that sound right?"). Nick (17 dic):
@@ -599,6 +611,7 @@ export class CallSession {
     if (this.holdingReply) {
       // "Still working on it." ya sonó: no se corta ni la frase ni la respuesta que viene.
       if (!isFinal) return;
+      if (isHello(said) && this.stillHere(said)) return;
       if (isHello(said) || isBackchannel(said) || isStrayWord(said)) {
         this.deps.log(
           `[${this.id}] cliente (mientras sigue trabajando, se ignora): ${said}`,
@@ -860,8 +873,10 @@ export class CallSession {
       this.scheduleReply();
       return skip('ya viene la respuesta a lo anterior');
     }
-    if (this.current && !this.currentIsMark)
+    if (this.current && !this.currentIsMark) {
+      if (this.stillHere(said)) return;
       return skip('ya se le está contestando');
+    }
     if (this.pendingSpeech > 0) return skip('está sonando nuestra voz');
     const now = Date.now();
     if (this.lastAudioAt && now - this.lastAudioAt < HELLO_GRACE_MS)
@@ -1014,10 +1029,14 @@ export class CallSession {
     // Si el modelo ya mandó su respuesta ("Perfect, anything else?"), la frase sobra aunque la herramienta
     // llegue en el mismo momento (prueba del 18 dic: sonó después de la respuesta).
     let gotText = false;
+    let doneTurn = false;
     const ack = () => {
-      if (acked || gotText) return;
+      if (acked || gotText || this.stillHereFor === controller) return;
       acked = true;
-      this.thinkingAck(controller);
+      this.thinkingAck(
+        controller,
+        (doneTurn ? DONE_LINE : THINKING_LINE)[this.language],
+      );
     };
     if (ackMs > 0)
       thinking = setTimeout(() => {
@@ -1039,7 +1058,8 @@ export class CallSession {
           this.deps.log(
             `[${this.id}] clasificador: ${kind} en ${Date.now() - t0} ms`,
           );
-          if (kind === 'work') onTool('set_order_item');
+          if (kind === 'done') doneTurn = true;
+          if (kind !== 'none') onTool('set_order_item');
         })
         .catch(() => undefined);
     }
@@ -1122,7 +1142,42 @@ export class CallSession {
   }
 
   /** El modelo sigue pensando y no ha sonado nada: "Got it." (ver THINKING_ACK_MS). */
-  private thinkingAck(controller: AbortController): void {
+  /**
+   * "Are you still there?" mientras la IA sigue trabajando y no está sonando nada: "Yes, I'm still here! Just
+   * one moment…" sin cortar la respuesta que viene (Nick, 18 dic). Una vez por turno. true si la dijo.
+   */
+  private stillHere(said: string): boolean {
+    const controller = this.current;
+    if (
+      !controller ||
+      this.currentIsMark ||
+      controller.signal.aborted ||
+      this.firstAudioAt ||
+      this.pendingSpeech > 0 ||
+      this.stillHereFor === controller ||
+      this.after ||
+      this.transferring
+    )
+      return false;
+    this.stillHereFor = controller;
+    const line = STILL_HERE_LINE[this.language];
+    this.deps.log(`[${this.id}] cliente (mientras sigue trabajando): ${said}`);
+    this.deps.log(`[${this.id}] asistente: ${line} (frase fija)`);
+    if (!this.holdingReply) {
+      this.holdingReply = true;
+      this.heldTranscripts = [];
+    }
+    this.lastAudioAt = Date.now();
+    void this.speak(line, { backchannel: true, filler: true }).catch(
+      () => undefined,
+    );
+    return true;
+  }
+
+  private thinkingAck(
+    controller: AbortController,
+    line = THINKING_LINE[this.language],
+  ): void {
     if (
       this.ended ||
       this.after ||
@@ -1133,7 +1188,6 @@ export class CallSession {
       this.pendingSpeech > 0
     )
       return;
-    const line = THINKING_LINE[this.language];
     this.deps.log(
       `[${this.id}] el modelo lleva ${Date.now() - this.replyStartedAt} ms: "${line}" mientras contesta`,
     );

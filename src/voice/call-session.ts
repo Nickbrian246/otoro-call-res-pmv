@@ -410,6 +410,9 @@ export const FILLER_ROTATION: Record<CallLanguage, string[]> = {
   ],
 };
 /** Silencio entre una frase de relleno y la siguiente: entre 3 y 4 s, al azar (Nick, 18 dic). */
+/** Acuse o disculpa suelta al inicio de una respuesta: sobra si ya sonó una frase de relleno. */
+export const LEAD_ACK =
+  /^(sorry about that|sorry|my apologies|got it|of course|okay|ok|sure|no problem|perfect|alright|all right|great|absolutely|entendido|claro|perfecto|disculpe)[.!,]?$/i;
 export const FILLER_GAP_MIN_MS = 3_000;
 export const FILLER_GAP_MAX_MS = 4_000;
 export const FILLER_MAX = 4;
@@ -806,9 +809,10 @@ export class CallSession {
     // Fix 1: "okay"/"yeah" solo justo después de "Anything else?": va a seguir pidiendo. No se contesta
     // (la IA repetía "Anything else?" y las respuestas se desfasaban, prueba del 18 dic). Si se queda
     // callado, el silencio vuelve a preguntar.
+    // También mientras todavía suena el "Anything else?" (prueba del 18 dic: el "okay" llegó encima).
     if (
       !this.current &&
-      this.pendingSpeech === 0 &&
+      this.pendingSpeech <= 1 &&
       !this.heard.length &&
       !this.after &&
       isBackchannel(said) &&
@@ -818,7 +822,7 @@ export class CallSession {
         `[${this.id}] cliente (tras "Anything else?", se espera a que siga): ${said}`,
       );
       this.lastHeardAt = Date.now();
-      this.armSilence();
+      if (this.pendingSpeech === 0) this.armSilence();
       return;
     }
     // Ya se despidió: un "thanks", "cool", "bye" no reabre la llamada (en la prueba del 16 dic la IA
@@ -1175,6 +1179,11 @@ export class CallSession {
     // llegue en el mismo momento (prueba del 18 dic: sonó después de la respuesta).
     let gotText = false;
     let kind: TurnKind = 'order';
+    // Preguntando el nombre: "No, it's not" no es una corrección del pedido. Ahí solo suena la de confirmar.
+    const askingName =
+      /is this under|name for the order|what name|nombre/i.test(
+        this.lastSpoken,
+      );
     const lineFor = (): string => {
       if (kind === 'confirm')
         return CONFIRM_LINES[
@@ -1233,6 +1242,7 @@ export class CallSession {
             `[${this.id}] clasificador: ${k} en ${Date.now() - t0} ms`,
           );
           if (k === 'none') return;
+          if (askingName && k !== 'confirm') return;
           kind = k;
           onTool('set_order_item');
         })
@@ -1241,9 +1251,21 @@ export class CallSession {
     const sentences: string[] = [];
     const chunker = new SentenceChunker((sentence) => sentences.push(sentence));
     let sent = Promise.resolve();
+    let firstSentence = true;
     const drain = () => {
       while (sentences.length) {
         const sentence = sentences.shift()!;
+        // Ya sonó una frase de relleno ("Got it, let me fix that for you."): si la respuesta empieza con otro
+        // acuse o disculpa suelta ("Sorry about that.", "Got it."), se salta para no sonar encimado (Nick, 18 dic).
+        if (firstSentence) {
+          firstSentence = false;
+          if (this.fillerCount > 0 && LEAD_ACK.test(sentence.trim())) {
+            this.deps.log(
+              `[${this.id}] se salta "${sentence.trim()}" (ya sonó la frase de relleno)`,
+            );
+            continue;
+          }
+        }
         sent = sent.then(async () => {
           // Una pregunta no se le hace al cliente mientras habla: se espera a que lleve
           // QUESTION_WAIT_MS callado. Si vuelve a hablar, la respuesta se cancela (ver onTranscript).

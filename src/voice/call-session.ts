@@ -982,8 +982,11 @@ export class CallSession {
     let orderTool = false;
     let due = false;
     let acked = false;
+    // Si el modelo ya mandó su respuesta ("Perfect, anything else?"), la frase sobra aunque la herramienta
+    // llegue en el mismo momento (prueba del 18 dic: sonó después de la respuesta).
+    let gotText = false;
     const ack = () => {
-      if (acked) return;
+      if (acked || gotText) return;
       acked = true;
       this.thinkingAck(controller);
     };
@@ -1016,6 +1019,7 @@ export class CallSession {
         text,
         {
           onToken: (token) => {
+            if (token.trim()) gotText = true;
             chunker.push(token);
             drain();
           },

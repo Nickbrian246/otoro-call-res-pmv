@@ -338,6 +338,8 @@ export interface ReplyHandlers {
   onLanguage: (language: CallLanguage) => void;
   /** El modelo terminó su texto y empezó a llamar tools: decir ya lo que lleva, sin esperar. */
   onFlush?: () => void;
+  /** Empieza a correr un tool (p. ej. confirm_order: se está guardando el pedido). */
+  onTool?: (name: string) => void;
 }
 
 export interface ReplyResult {
@@ -495,7 +497,7 @@ export class Conversation {
 
   async reply(
     userText: string,
-    { onToken, onLanguage, onFlush }: ReplyHandlers,
+    { onToken, onLanguage, onFlush, onTool }: ReplyHandlers,
     signal: AbortSignal,
   ): Promise<ReplyResult> {
     // "[pause]" y "[silence]" los manda el sistema, no el cliente: no cuentan como turno ni como un "sí".
@@ -701,6 +703,7 @@ export class Conversation {
       const versionBefore = this.orderKey();
       for (const call of toolCalls) {
         if (call.type !== 'function') continue;
+        onTool?.(call.function.name);
         const result = await this.runTool(
           call.function.name,
           call.function.arguments,

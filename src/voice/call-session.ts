@@ -368,6 +368,11 @@ export const PARTIAL_STALE_MS = 2_000;
 /** Espera antes de contestar una frase que quedó a medias (ver looksUnfinished). */
 export const UNFINISHED_WAIT_MS = 2500;
 
+/** Primera frase de la lectura del pedido (ver prompt: "Okay, let's confirm your order:"). */
+export function isReadbackStart(text: string): boolean {
+  return /let'?s confirm your order|vamos a confirmar su pedido/i.test(text);
+}
+
 export class CallSession {
   private conversation?: ConversationLike;
   private language: CallLanguage = 'en';
@@ -402,6 +407,14 @@ export class CallSession {
    */
   private holdingReply = false;
   private heldTranscripts: string[] = [];
+  /**
+   * La IA está leyendo el pedido ("Okay, let's confirm your order: … Does that sound right?"). Nick (17 dic):
+   * la lectura no se interrumpe; se dice completa y lo que diga el cliente se atiende al terminar
+   * (si dice que no es correcto se corrige; si es correcto se sigue con el nombre).
+   */
+  private readingBack = false;
+  private heldDuringReadback: string[] = [];
+  private readbackGuard?: ReturnType<typeof setTimeout>;
   private after?: 'hangup' | 'transfer';
   private afterTimer?: NodeJS.Timeout;
   private transferring = false;
@@ -534,6 +547,25 @@ export class CallSession {
         this.onTranscript(text, true);
         this.promotedPartial = text;
       }, PARTIAL_STALE_MS);
+    }
+    if (this.readingBack) {
+      if (!isFinal) return; // no se corta la lectura del pedido
+      // "okay"/"uh-huh" a media lectura es acompañar; en la última frase ("Does that sound right?") un
+      // "yes" puede ser la respuesta (el fin de voz llega tarde): esa se guarda.
+      if (
+        isHello(said) ||
+        (this.pendingSpeech > 1 && (isBackchannel(said) || isStrayWord(said)))
+      ) {
+        this.deps.log(
+          `[${this.id}] cliente (durante la lectura del pedido, se ignora): ${said}`,
+        );
+        return;
+      }
+      this.deps.log(
+        `[${this.id}] cliente (durante la lectura del pedido, se atiende al terminar): ${said}`,
+      );
+      this.heldDuringReadback.push(said);
+      return;
     }
     if (this.holdingReply) {
       // "Still working on it." ya sonó: no se corta ni la frase ni la respuesta que viene.
@@ -683,9 +715,22 @@ export class CallSession {
       !!item && (item.filler || item.text === KEEPALIVE_LINE[this.language]);
     const done = item?.text;
     if (done && !filler) this.spokenHeard.push(done);
+    if (this.readingBack && this.pendingSpeech === 0) this.endReadback();
     if (this.pendingSpeech === 0 && this.after) this.afterGrace();
     // El "Mm-hm." de relleno no reinicia la espera de silencio (si no, nunca se colgaría a una línea muda).
     else if (this.pendingSpeech === 0 && !filler) this.armSilence();
+  }
+
+  /** Terminó de sonar la lectura del pedido: lo que dijo el cliente mientras tanto se atiende ahora. */
+  private endReadback(): void {
+    this.readingBack = false;
+    clearTimeout(this.readbackGuard);
+    const held = this.heldDuringReadback.splice(0);
+    if (!held.length || this.ended) return;
+    clearTimeout(this.silenceTimer);
+    this.heard.push(...held);
+    this.lastHeardAt = Date.now();
+    this.scheduleReply();
   }
 
   /**
@@ -853,6 +898,7 @@ export class CallSession {
     clearTimeout(this.silenceTimer);
     clearTimeout(this.replyTimer);
     clearTimeout(this.afterTimer);
+    clearTimeout(this.readbackGuard);
     clearTimeout(this.partialTimer);
     clearInterval(this.keepAliveTimer);
     this.current?.abort();
@@ -921,10 +967,13 @@ export class CallSession {
     this.replyStartedAt = Date.now();
     this.firstAudioAt = 0;
     const ackMs = this.deps.thinkingAckMs ?? THINKING_ACK_MS;
-    const thinking =
-      ackMs > 0 && !this.currentIsMark
-        ? setTimeout(() => this.thinkingAck(controller), ackMs)
-        : undefined;
+    // "Still working on it." solo mientras se guarda el pedido (confirm_order), si tarda más de ackMs
+    // sin que suene nada (Nick, 18 dic: nada más ahí).
+    let thinking: ReturnType<typeof setTimeout> | undefined;
+    const onTool = (name: string) => {
+      if (name !== 'confirm_order' || ackMs <= 0 || thinking) return;
+      thinking = setTimeout(() => this.thinkingAck(controller), ackMs);
+    };
     const sentences: string[] = [];
     const chunker = new SentenceChunker((sentence) => sentences.push(sentence));
     let sent = Promise.resolve();
@@ -951,6 +1000,7 @@ export class CallSession {
             chunker.end();
             drain();
           },
+          onTool,
           onLanguage: (language) => {
             // Lo que ya se dijo va en el idioma anterior; lo que sigue, en el nuevo.
             chunker.end();
@@ -1041,6 +1091,15 @@ export class CallSession {
         `[${this.id}] latencia: espera ${heard} ms + modelo ${this.firstAudioAt - this.replyStartedAt} ms hasta mandar la voz`,
       );
     }
+    if (!opts.backchannel && !opts.filler && isReadbackStart(text)) {
+      this.readingBack = true;
+      this.heldDuringReadback = [];
+      // Tope por si nunca llega el fin de voz de Telnyx: a los 30 s se vuelve a escuchar normal.
+      clearTimeout(this.readbackGuard);
+      this.readbackGuard = setTimeout(() => {
+        if (this.readingBack) this.endReadback();
+      }, 30_000);
+    }
     const voice = this.deps.voice[this.language];
     // Un "Mm-hm." de relleno no corta nada ni gasta el corte pendiente de la respuesta que viene.
     const stop = !opts.backchannel && this.interruptNext ? 'all' : undefined;
@@ -1059,6 +1118,8 @@ export class CallSession {
     } catch (error) {
       this.speakSentAt.pop();
       this.pendingSpeech = Math.max(0, this.pendingSpeech - 1);
+      // Si la voz falla, la lectura no puede dejar al cliente sin que se le atienda.
+      if (this.readingBack && this.pendingSpeech === 0) this.endReadback();
       throw error;
     }
   }

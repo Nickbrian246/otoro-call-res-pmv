@@ -1,3 +1,4 @@
+import { parseSuppressionConfig } from './suppression-config';
 import type { ReplyHandlers, ReplyResult } from '../ai/conversation';
 import { Conversation } from '../ai/conversation';
 import type { CallCommands } from '../telnyx/call-commands';
@@ -382,5 +383,16 @@ describe('No cuelga a media despedida (prueba del 19 dic, 01:35)', () => {
       800 + bye.split(/\s+/).length * 380 - 50,
     );
     session.dispose();
+  });
+});
+
+describe('NOISE_SUPPRESSION_CONFIG', () => {
+  it('se lee como JSON; vacío o inválido queda sin ajustes', () => {
+    expect(
+      parseSuppressionConfig('{"family":"quail","enhancement_level":0.5}'),
+    ).toEqual({ family: 'quail', enhancement_level: 0.5 });
+    expect(parseSuppressionConfig('')).toBeUndefined();
+    expect(parseSuppressionConfig('no json')).toBeUndefined();
+    expect(parseSuppressionConfig('[1]')).toBeUndefined();
   });
 });

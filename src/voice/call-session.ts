@@ -99,6 +99,8 @@ export interface CallSessionDeps {
   greeting: string;
   /** Motor de supresión de ruido para el audio del cliente (Krisp…); sin valor, no se activa. */
   noiseSuppression?: string;
+  /** Ajustes del motor (NOISE_SUPPRESSION_CONFIG, JSON): p. ej. {"family":"quail","enhancement_level":0.5}. */
+  noiseSuppressionConfig?: Record<string, unknown>;
   /** Esta llamada se está grabando: se detiene la grabación antes de transferir al gerente. */
   recording?: boolean;
   voice: Record<CallLanguage, VoiceLanguageConfig>;
@@ -824,10 +826,10 @@ export class CallSession {
       const engine = this.deps.noiseSuppression;
       if (engine && this.deps.commands.startSuppression)
         void this.deps.commands
-          .startSuppression(this.id, engine)
+          .startSuppression(this.id, engine, this.deps.noiseSuppressionConfig)
           .then(() =>
             this.deps.log(
-              `[${this.id}] supresión de ruido activada (${engine})`,
+              `[${this.id}] supresión de ruido activada (${engine}${this.deps.noiseSuppressionConfig ? ` ${JSON.stringify(this.deps.noiseSuppressionConfig)}` : ''})`,
             ),
           )
           .catch((e: Error) =>

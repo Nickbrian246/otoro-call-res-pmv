@@ -1,3 +1,4 @@
+import { parseSuppressionConfig } from './suppression-config';
 import { Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AiService } from '../ai/ai.service';
@@ -415,6 +416,9 @@ export class CallSessionsService implements OnApplicationShutdown {
       startConversation: (call) => this.ai.startConversation(call, location),
       greeting: this.ai.greeting(location),
       guardSpeechEnd: true,
+      noiseSuppressionConfig: parseSuppressionConfig(
+        process.env.NOISE_SUPPRESSION_CONFIG,
+      ),
       // NOISE_SUPPRESSION_ENGINE=off la apaga; sin variable se usa Krisp (Nick, 18 dic).
       noiseSuppression:
         (process.env.NOISE_SUPPRESSION_ENGINE ?? 'Krisp').trim() === 'off'

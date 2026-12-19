@@ -9,6 +9,7 @@ import { MenuModule } from '../menu/menu.module';
 import { OrdersModule } from '../orders/orders.module';
 import { VoiceController } from './voice.controller';
 import { RealtimeGateway } from './realtime/realtime.gateway';
+import { VadGateway } from './vad.gateway';
 import { ReportsModule } from '../reports/reports.module';
 
 @Module({
@@ -21,6 +22,6 @@ import { ReportsModule } from '../reports/reports.module';
     ReportsModule,
   ],
   controllers: [VoiceController, DevOrdersController],
-  providers: [CallSessionsService, DevChatServer, RealtimeGateway],
+  providers: [CallSessionsService, DevChatServer, RealtimeGateway, VadGateway],
 })
 export class VoiceModule {}

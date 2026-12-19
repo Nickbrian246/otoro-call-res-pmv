@@ -131,6 +131,7 @@ describe('CallSessionsService: grabación temporal', () => {
         recentMissed: () => Promise.resolve(false),
         noteLine: () => undefined,
       } as never,
+      { available: false, end: () => undefined } as never,
     );
     const send = (event_type: string, extra: object = {}) =>
       service.handle({

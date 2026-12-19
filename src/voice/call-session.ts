@@ -293,6 +293,8 @@ export const OPENER_GO_AHEAD: Record<CallLanguage, string> = {
   en: 'Sure, go ahead.',
   es: 'Claro, adelante.',
 };
+/** Tope de espera por voz continua (audio): ruido constante no puede dejar muda a la IA. */
+export const VOICE_HOLD_MAX_MS = 12_000;
 /** Preguntas: la frase de relleno solo si el modelo tarda más de esto (las preguntas salen rápido). */
 export const QUESTION_ACK_MS = 1_200;
 /** La misma pregunta dentro de este tiempo no se repite entera: se pide que lo repita (SAY_AGAIN). */
@@ -800,6 +802,9 @@ export class CallSession {
   private openerAnswered = false;
   /** Apertura que no se contestó porque el cliente siguió hablando: va al principio del siguiente turno. */
   private openerCarry = '';
+  /** Detección de voz por audio (vad.ts): el cliente está vocalizando ahora (aunque Deepgram no lo transcriba). */
+  private callerTalking = false;
+  private talkingSince = 0;
 
   constructor(
     readonly call: CallInfo,
@@ -848,6 +853,45 @@ export class CallSession {
       await this.startListening();
       this.startKeepAlive();
     });
+  }
+
+  /**
+   * Audio del cliente (vad.ts): true mientras vocaliza (llega cada ~200 ms), false cuando se calla. Mientras
+   * habla, nada contesta: ni la apertura, ni el relleno, ni la respuesta (Nick, 19 dic: "mientras siga
+   * recibiendo audio de mi voz, no debería detonar una respuesta").
+   */
+  onCallerVoice(talking: boolean): void {
+    if (this.ended) return;
+    const now = Date.now();
+    this.lastVoiceAt = now;
+    if (talking) {
+      clearTimeout(this.silenceTimer);
+      if (!this.callerTalking) {
+        this.callerTalking = true;
+        this.talkingSince = now;
+      }
+      return;
+    }
+    if (!this.callerTalking) return;
+    this.callerTalking = false;
+    if (this.heard.length) this.scheduleReply();
+  }
+
+  /**
+   * ¿Hay que esperar porque el cliente está vocalizando? No mientras suena nuestra voz (en altavoz su teléfono
+   * la regresa como eco y parecería que habla), y con tope (ruido continuo no puede dejar muda a la IA).
+   */
+  private voiceHolding(): boolean {
+    return (
+      this.callerTalking &&
+      this.pendingSpeech === 0 &&
+      Date.now() - this.talkingSince < VOICE_HOLD_MAX_MS
+    );
+  }
+
+  private async untilCallerQuiet(signal?: AbortSignal): Promise<void> {
+    while (this.voiceHolding() && !this.ended && !signal?.aborted)
+      await new Promise((r) => setTimeout(r, 100));
   }
 
   /** call.transcription: el cliente terminó de decir algo. */
@@ -1189,6 +1233,11 @@ export class CallSession {
       );
     }
     const fire = () => {
+      // Sigue vocalizando (audio): se espera a que se calle antes de contestar.
+      if (this.voiceHolding()) {
+        this.replyTimer = setTimeout(fire, 150);
+        return;
+      }
       const text = this.heard.join(' ').replace(/\s+/g, ' ').trim();
       this.heard = [];
       if (
@@ -1687,6 +1736,7 @@ export class CallSession {
           // Una pregunta no se le hace al cliente mientras habla: se espera a que lleve
           // QUESTION_WAIT_MS callado. Si vuelve a hablar, la respuesta se cancela (ver onTranscript).
           if (isQuestion(line)) await this.quietFor(QUESTION_WAIT_MS);
+          await this.untilCallerQuiet(controller.signal);
           if (controller.signal.aborted) return undefined;
           // La misma pregunta que se acaba de hacer ("Did you mean the Shrimp Bowl or the Steak Bowl?" →
           // "Was that the Shrimp Bowl or the Steak Bowl?" 3 s después): en vez de repetirla entera, se espera
@@ -1808,7 +1858,7 @@ export class CallSession {
     try {
       while (!controller.signal.aborted && !this.ended) {
         const left = this.lastVoiceAt + OPENER_QUIET_MS - Date.now();
-        if (left <= 0) break;
+        if (left <= 0 && !this.voiceHolding()) break;
         await new Promise((r) => setTimeout(r, Math.min(left, 200)));
       }
       if (controller.signal.aborted || this.ended) {
@@ -1881,6 +1931,7 @@ export class CallSession {
       return false;
     // El cliente está hablando: no se le habla encima (Nick, 18 dic).
     if (Date.now() - this.lastVoiceAt < CALLER_TALKING_MS) return false;
+    if (this.voiceHolding()) return false;
     this.deps.log(
       `[${this.id}] el modelo lleva ${Date.now() - this.replyStartedAt} ms: "${line}" mientras contesta`,
     );

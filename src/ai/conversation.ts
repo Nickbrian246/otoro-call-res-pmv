@@ -455,6 +455,33 @@ export class Conversation {
     return this.confirmed;
   }
 
+  /** Nombres del menú para reconocer el platillo en la frase de relleno (ver CallSession). */
+  menuNames: string[] = [];
+
+  /**
+   * Un solo platillo del menú dicho tal cual ("can I get a Steak Bowl" → "Steak Bowl"). Si nombra varios o
+   * ninguno completo, undefined: la frase de relleno no se arriesga a repetir algo que no pidió.
+   */
+  matchItem(text: string): string | undefined {
+    const norm = (t: string) =>
+      ` ${t
+        .toLowerCase()
+        .replace(/&/g, ' and ')
+        .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()} `;
+    const said = norm(text);
+    const hits = this.menuNames.filter((name) => {
+      const n = norm(name);
+      return n.trim().length >= 4 && said.includes(n);
+    });
+    // "Chicken" y "Chicken Teriyaki Bowl": cuenta el más largo; los contenidos en él no son otro platillo.
+    const longest = hits.filter(
+      (h) => !hits.some((o) => o !== h && norm(o).includes(norm(h))),
+    );
+    return longest.length === 1 ? longest[0] : undefined;
+  }
+
   get hasItems(): boolean {
     return !this.draft.isEmpty;
   }

@@ -1,0 +1,135 @@
+import type { ReplyHandlers, ReplyResult } from '../ai/conversation';
+import { Conversation } from '../ai/conversation';
+import type { CallCommands } from '../telnyx/call-commands';
+import {
+  CallSession,
+  ConversationLike,
+  FILLER_GAP_MIN_MS,
+  TELNYX_SPEAK_LAG_MS,
+  THINKING_ACK_MS,
+} from './call-session';
+
+const matchItem = Conversation.prototype.matchItem;
+const match = (names: string[], text: string): string | undefined =>
+  matchItem.call({ menuNames: names }, text);
+
+describe('Conversation.matchItem (platillo dicho tal cual)', () => {
+  const menu = [
+    'Steak Bowl',
+    'Chicken',
+    'Chicken Teriyaki Bowl',
+    'Steak & Shrimp Combo',
+    'Spring Rolls',
+  ];
+  it('reconoce un platillo nombrado completo', () => {
+    expect(match(menu, 'Yeah, can I get a steak bowl?')).toBe('Steak Bowl');
+    expect(match(menu, 'one steak and shrimp combo please')).toBe(
+      'Steak & Shrimp Combo',
+    );
+  });
+  it('el nombre más largo gana sobre uno contenido en él', () => {
+    expect(match(menu, 'a chicken teriyaki bowl with steamed rice')).toBe(
+      'Chicken Teriyaki Bowl',
+    );
+  });
+  it('varios platillos, o ninguno completo: no se arriesga', () => {
+    expect(match(menu, 'a steak bowl and spring rolls')).toBeUndefined();
+    expect(match(menu, 'let me do a steak and shrimp')).toBeUndefined();
+    expect(match(menu, 'I want to place an order')).toBeUndefined();
+  });
+});
+
+describe('Tiempos del relleno (descuentan lo que tarda Telnyx)', () => {
+  it('la primera frase se manda para oírse a los 2 s y la siguiente a los 2.5 s', () => {
+    expect(TELNYX_SPEAK_LAG_MS).toBe(800);
+    expect(THINKING_ACK_MS + TELNYX_SPEAK_LAG_MS).toBe(1200);
+    expect(FILLER_GAP_MIN_MS + TELNYX_SPEAK_LAG_MS).toBe(2500);
+  });
+});
+
+describe('Relleno con contexto', () => {
+  beforeEach(() => jest.useFakeTimers({ now: 0 }));
+  afterEach(() => jest.useRealTimers());
+
+  function run(matchItem?: string) {
+    const said: [number, string][] = [];
+    // eslint-disable-next-line prefer-const -- se asigna abajo; speak lo usa después
+    let session!: CallSession;
+    const commands: CallCommands = {
+      answer: () => Promise.resolve(),
+      speak: (_id, text) => {
+        said.push([Date.now(), text]);
+        setTimeout(() => session.onSpeakEnded(), 500);
+        return Promise.resolve();
+      },
+      startTranscription: () => Promise.resolve(),
+      stopTranscription: () => Promise.resolve(),
+      transfer: () => Promise.resolve(),
+      hangup: () => Promise.resolve(),
+    };
+    const conversation: ConversationLike = {
+      language: 'en',
+      matchItem: () => matchItem,
+      // Sin clasificador: con un platillo reconocido la frase sale igual a tiempo.
+      reply(_t: string, h: ReplyHandlers, signal: AbortSignal) {
+        return new Promise<ReplyResult>((resolve, reject) => {
+          const t = setTimeout(() => {
+            h.onTool?.('set_order_item');
+            h.onToken('Perfect, anything else?');
+            resolve({
+              spoken: 'Perfect, anything else?',
+              endCall: false,
+              transfer: false,
+            });
+          }, 3000);
+          signal.addEventListener('abort', () => {
+            clearTimeout(t);
+            reject(new Error('aborted'));
+          });
+        });
+      },
+    };
+    const voice = { sttLanguage: 'en', ttsLanguage: 'en-US', ttsVoice: 'v' };
+    session = new CallSession(
+      { callControlId: 'v3:c', from: '+1', to: '+2' },
+      {
+        commands,
+        startConversation: () => Promise.resolve(conversation),
+        greeting: 'Hi',
+        voice: { en: voice, es: voice },
+        stt: { engine: 'Deepgram', model: 'deepgram/nova-3' },
+        silenceMs: 0,
+        pauseMs: 0,
+        // Igual que producción (CALL_REPLY_DELAY_MS=800).
+        replyDelayMs: 800,
+        hangupGraceMs: 0,
+        transferTarget: () => Promise.resolve(null),
+        log: () => undefined,
+        error: () => undefined,
+      },
+    );
+    return { session, said };
+  }
+
+  it('repite el platillo reconocido; se manda 1.2 s después de que el cliente termina (se oye a los ~2 s)', async () => {
+    const { session, said } = run('Steak Bowl');
+    session.onAnswered();
+    await jest.advanceTimersByTimeAsync(600);
+    const t0 = Date.now();
+    session.onTranscript('Can I get a steak bowl?', true);
+    await jest.advanceTimersByTimeAsync(5000);
+    const filler = said.find(([, t]) => /writing that down/.test(t));
+    expect(filler?.[1]).toBe('Steak Bowl, writing that down.');
+    expect(filler![0] - t0).toBeGreaterThanOrEqual(1100);
+    expect(filler![0] - t0).toBeLessThanOrEqual(1300);
+  });
+
+  it('sin platillo reconocido no adivina (espera al clasificador / herramienta)', async () => {
+    const { session, said } = run(undefined);
+    session.onAnswered();
+    await jest.advanceTimersByTimeAsync(600);
+    session.onTranscript('let me do a steak and shrimp', true);
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(said.some(([, t]) => /Steak.*writing/.test(t))).toBe(false);
+  });
+});

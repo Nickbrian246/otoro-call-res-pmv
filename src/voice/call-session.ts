@@ -448,9 +448,31 @@ export function looksUnfinished(text: string): boolean {
     .split(/\s+/)
     .slice(-3)
     .join(' ');
-  return /(?:^|\s)(?:and|with|or|a|an|the|some|of|no|extra|to|for|also|plus|maybe|can i get|can i have|i want|i need|i'?d like|i would like|give me|let me get|let me have|y|con|sin|de|un|una|que|uh|um|eh)$/.test(
-    last,
-  );
+  if (
+    /(?:^|\s)(?:and|with|or|a|an|the|some|of|no|extra|to|for|also|plus|maybe|can i get|can i have|i want|i need|i'?d like|i would like|give me|let me get|let me have|y|con|sin|de|un|una|que|uh|um|eh)$/.test(
+      last,
+    )
+  )
+    return true;
+  const clean = t
+    .replace(/[.?!]+$/, '')
+    .replace(/[^a-z'\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  // "Yes, I wanna order…": anuncia que va a pedir, todavía no pide (prueba del 19 dic, 01:52).
+  if (
+    /(?:wanna|want to|gonna|going to|like to|let me|can i|could i|may i|i'?ll|i will)\s+(?:order|get|have|do)$/.test(
+      clean,
+    )
+  )
+    return true;
+  // "…the chicken and steak.": solo proteínas, falta de qué platillo (combo, dinner, bowl…). Se espera.
+  const proteins =
+    /(?:chicken|steak|shrimp|salmon|filet|scallops?|tofu|veggie)\s+(?:and|&)\s+(?:the\s+)?(?:chicken|steak|shrimp|salmon|filet|scallops?|tofu|veggie)$/;
+  const dish =
+    /\b(?:combo|dinner|bowl|special|plate|hibachi|bento|roll|rolls|rice|noodles?|teriyaki|wings|side|sides|lunch|kids|appetizer)\b/;
+  if (proteins.test(clean) && !dish.test(clean)) return true;
+  return false;
 }
 
 /**

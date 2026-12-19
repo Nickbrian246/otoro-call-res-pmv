@@ -6,6 +6,7 @@ import {
   ConversationLike,
   FILLER_GAP_MIN_MS,
   isOpenerTail,
+  looksUnfinished,
   sameQuestion,
   LEAD_ACK_ANYTHING,
   TELNYX_SPEAK_LAG_MS,
@@ -382,5 +383,26 @@ describe('No cuelga a media despedida (prueba del 19 dic, 01:35)', () => {
       800 + bye.split(/\s+/).length * 380 - 50,
     );
     session.dispose();
+  });
+});
+
+describe('Prueba 2 en vivo (19 dic, 01:52): respetar pausas al pedir', () => {
+  it('looksUnfinished: anuncia que va a pedir, o solo proteínas sin platillo', () => {
+    for (const t of [
+      'Yes. I wanna order',
+      'I would like to order',
+      'Let me get',
+      'the chicken and steak.',
+      'Can I get the shrimp and chicken',
+    ])
+      expect([t, looksUnfinished(t)]).toEqual([t, true]);
+    for (const t of [
+      'the chicken and steak hibachi combo.',
+      'Can I get a steak bowl?',
+      'I would like to place an order for pickup.',
+      'Chicken teriyaki bowl and spring rolls.',
+      'Steak.',
+    ])
+      expect([t, looksUnfinished(t)]).toEqual([t, false]);
   });
 });

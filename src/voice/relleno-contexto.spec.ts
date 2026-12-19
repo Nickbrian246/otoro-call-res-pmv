@@ -6,6 +6,7 @@ import {
   ConversationLike,
   FILLER_GAP_MIN_MS,
   isOpenerTail,
+  sameQuestion,
   LEAD_ACK_ANYTHING,
   TELNYX_SPEAK_LAG_MS,
   THINKING_ACK_MS,
@@ -148,5 +149,23 @@ describe('Prueba en vivo del 19 dic, 00:03', () => {
   it('LEAD_ACK_ANYTHING quita el acuse y deja la pregunta', () => {
     const r = 'Perfect, anything else?'.replace(LEAD_ACK_ANYTHING, '');
     expect(r.charAt(0).toUpperCase() + r.slice(1)).toBe('Anything else?');
+  });
+});
+
+describe('Prueba en vivo del 19 dic, 00:18 (pregunta doble)', () => {
+  it('sameQuestion: misma aclaración con otras palabras', () => {
+    expect(
+      sameQuestion(
+        'Did you mean the Shrimp Bowl or the Steak Bowl?',
+        'Was that the Shrimp Bowl or the Steak Bowl?',
+      ),
+    ).toBe(true);
+    expect(
+      sameQuestion(
+        'Did you mean the Shrimp Bowl or the Steak Bowl?',
+        'How would you like your steak cooked?',
+      ),
+    ).toBe(false);
+    expect(sameQuestion(undefined, 'Anything else?')).toBe(false);
   });
 });

@@ -162,3 +162,76 @@ describe('isMenuQuestion', () => {
       expect([t, isMenuQuestion(t)]).toEqual([t, false]);
   });
 });
+
+describe('Voz sin transcripción (prueba 19 dic 02:47)', () => {
+  beforeEach(() => jest.useFakeTimers({ now: 0 }));
+  afterEach(() => jest.useRealTimers());
+  it('habló y Deepgram no mandó nada: pide que lo repita; si llega texto, no', async () => {
+    const said: string[] = [];
+    const ref: { s?: CallSession } = {};
+    const voice = { sttLanguage: 'en', ttsLanguage: 'en-US', ttsVoice: 'v' };
+    const mk = () =>
+      new CallSession(
+        { callControlId: 'v3:u', from: '+1', to: '+2' },
+        {
+          commands: {
+            answer: () => Promise.resolve(),
+            speak: (_id, text) => {
+              said.push(text);
+              setTimeout(() => ref.s?.onSpeakEnded(), 500);
+              return Promise.resolve();
+            },
+            startTranscription: () => Promise.resolve(),
+            stopTranscription: () => Promise.resolve(),
+            transfer: () => Promise.resolve(),
+            hangup: () => Promise.resolve(),
+          },
+          startConversation: () =>
+            Promise.resolve({
+              language: 'en' as const,
+              reply: (_t: string, h: ReplyHandlers) => {
+                h.onToken('Okay.');
+                return Promise.resolve<ReplyResult>({
+                  spoken: 'Okay.',
+                  endCall: false,
+                  transfer: false,
+                });
+              },
+            }),
+          greeting: 'Hi',
+          voice: { en: voice, es: voice },
+          stt: { engine: 'Deepgram', model: 'nova-3' },
+          silenceMs: 0,
+          pauseMs: 0,
+          replyDelayMs: 0,
+          hangupGraceMs: 0,
+          transferTarget: () => Promise.resolve(null),
+          log: () => undefined,
+          error: () => undefined,
+        },
+      );
+    const s1 = mk();
+    ref.s = s1;
+    s1.onAnswered();
+    await jest.advanceTimersByTimeAsync(1000);
+    s1.onCallerVoice(true);
+    await jest.advanceTimersByTimeAsync(1200);
+    s1.onCallerVoice(false);
+    await jest.advanceTimersByTimeAsync(3000);
+    expect(said).toEqual(['Hi', 'Sorry, could you repeat that?']);
+    s1.dispose();
+
+    said.length = 0;
+    const s2 = mk();
+    ref.s = s2;
+    s2.onAnswered();
+    await jest.advanceTimersByTimeAsync(1000);
+    s2.onCallerVoice(true);
+    await jest.advanceTimersByTimeAsync(1200);
+    s2.onCallerVoice(false);
+    s2.onTranscript('medium please', true);
+    await jest.advanceTimersByTimeAsync(3000);
+    expect(said).toEqual(['Hi', 'Okay.']);
+    s2.dispose();
+  });
+});

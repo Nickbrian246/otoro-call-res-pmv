@@ -311,6 +311,9 @@ export function isMenuQuestion(text: string): boolean {
     )
   );
 }
+/** Voz sin transcripción: si habló al menos esto y en UNHEARD_WAIT_MS no llegó texto, se pide que lo repita. */
+export const UNHEARD_MIN_VOICE_MS = 600;
+export const UNHEARD_WAIT_MS = 2_500;
 /** Tope de espera por voz continua (audio): ruido constante no puede dejar muda a la IA. */
 export const VOICE_HOLD_MAX_MS = 12_000;
 /** Preguntas: la frase de relleno solo si el modelo tarda más de esto (las preguntas salen rápido). */
@@ -823,6 +826,10 @@ export class CallSession {
   /** Detección de voz por audio (vad.ts): el cliente está vocalizando ahora (aunque Deepgram no lo transcriba). */
   private callerTalking = false;
   private talkingSince = 0;
+  private voiceNoiseLogged = false;
+  private unheardTimer?: ReturnType<typeof setTimeout>;
+  /** Última transcripción (parcial o final) del cliente. */
+  private lastTranscriptAt = 0;
 
   constructor(
     readonly call: CallInfo,
@@ -881,22 +888,78 @@ export class CallSession {
   onCallerVoice(talking: boolean): void {
     if (this.ended) return;
     const now = Date.now();
-    this.lastVoiceAt = now;
     if (talking) {
-      clearTimeout(this.silenceTimer);
       if (!this.callerTalking) {
         this.callerTalking = true;
         this.talkingSince = now;
+        clearTimeout(this.unheardTimer);
       }
+      // Voz continua por más del tope: es ruido, no el cliente. Ya no detiene el silencio ni aplaza nada
+      // (prueba del 19 dic, 02:47: ~20 s callada porque la "voz" nunca terminaba).
+      if (now - this.talkingSince >= VOICE_HOLD_MAX_MS) {
+        if (!this.voiceNoiseLogged) {
+          this.voiceNoiseLogged = true;
+          this.deps.log(
+            `[${this.id}] voz continua más de ${VOICE_HOLD_MAX_MS / 1000} s: se toma como ruido`,
+          );
+          if (
+            !this.current &&
+            this.pendingSpeech === 0 &&
+            !this.after &&
+            !this.heard.length
+          )
+            this.armSilence();
+        }
+        return;
+      }
+      this.lastVoiceAt = now;
+      clearTimeout(this.silenceTimer);
       return;
     }
     if (!this.callerTalking) return;
     this.callerTalking = false;
-    if (this.heard.length) this.scheduleReply();
+    this.voiceNoiseLogged = false;
+    const spoke = now - this.talkingSince;
+    this.lastVoiceAt = now;
+    this.deps.log(
+      `[${this.id}] voz del cliente: ${(spoke / 1000).toFixed(1)} s`,
+    );
+    if (this.heard.length) return this.scheduleReply();
     // Se calló y no hay nada pendiente: vuelve a contar el silencio (la voz lo había detenido), para que la IA
     // pregunte si sigue ahí en vez de quedarse muda.
-    else if (!this.current && this.pendingSpeech === 0 && !this.after)
+    if (!this.current && this.pendingSpeech === 0 && !this.after)
       this.armSilence();
+    // Habló (más de medio segundo) y no llegó ninguna transcripción: no se le entendió. En vez de quedarse
+    // callada esperando, se le pide que lo repita (prueba del 19 dic, 02:47: contestó y la IA no dijo nada).
+    const started = this.talkingSince;
+    if (spoke >= UNHEARD_MIN_VOICE_MS) {
+      clearTimeout(this.unheardTimer);
+      this.unheardTimer = setTimeout(() => {
+        if (
+          this.ended ||
+          this.after ||
+          this.transferring ||
+          this.current ||
+          this.pendingSpeech > 0 ||
+          this.heard.length ||
+          this.callerTalking ||
+          this.lastTranscriptAt >= started ||
+          this.conversation?.orderConfirmed
+        )
+          return;
+        const line = SAY_AGAIN[this.language];
+        this.deps.log(
+          `[${this.id}] habló ${(spoke / 1000).toFixed(1)} s y no llegó transcripción: "${line}"`,
+        );
+        this.enqueue(async () => {
+          if (this.ended || this.after || this.current || this.heard.length)
+            return;
+          this.conversation?.noteAside?.('(inaudible)', line);
+          this.lastSpoken = line;
+          await this.speak(line);
+        });
+      }, UNHEARD_WAIT_MS);
+    }
   }
 
   /**
@@ -920,6 +983,8 @@ export class CallSession {
   onTranscript(text: string, isFinal: boolean): void {
     const said = text.trim();
     if (!said || this.ended || this.transferring) return;
+    this.lastTranscriptAt = Date.now();
+    clearTimeout(this.unheardTimer);
     // Siguió hablando después del "Hi.": no se contesta el saludo, se le deja pedir.
     if (this.helloWait && !isHello(said) && !isFiller(said)) {
       clearTimeout(this.helloWait);
@@ -1500,6 +1565,7 @@ export class CallSession {
     clearTimeout(this.helloWait);
     this.ended = true;
     clearTimeout(this.silenceTimer);
+    clearTimeout(this.unheardTimer);
     clearTimeout(this.replyTimer);
     clearTimeout(this.afterTimer);
     clearTimeout(this.readbackGuard);

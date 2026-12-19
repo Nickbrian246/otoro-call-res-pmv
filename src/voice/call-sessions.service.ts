@@ -414,6 +414,11 @@ export class CallSessionsService implements OnApplicationShutdown {
       commands: this.telnyx,
       startConversation: (call) => this.ai.startConversation(call, location),
       greeting: this.ai.greeting(location),
+      // NOISE_SUPPRESSION_ENGINE=off la apaga; sin variable se usa Krisp (Nick, 18 dic).
+      noiseSuppression:
+        (process.env.NOISE_SUPPRESSION_ENGINE ?? 'Krisp').trim() === 'off'
+          ? undefined
+          : (process.env.NOISE_SUPPRESSION_ENGINE ?? 'Krisp').trim(),
       voice: {
         en: this.config.getOrThrow<VoiceLanguageConfig>('voice.en'),
         es: this.config.getOrThrow<VoiceLanguageConfig>('voice.es'),

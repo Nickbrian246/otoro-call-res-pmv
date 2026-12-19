@@ -95,6 +95,8 @@ export interface CallSessionDeps {
     call: Omit<CallContext, 'locationId'>,
   ) => Promise<ConversationLike>;
   greeting: string;
+  /** Motor de supresión de ruido para el audio del cliente (Krisp…); sin valor, no se activa. */
+  noiseSuppression?: string;
   /** Esta llamada se está grabando: se detiene la grabación antes de transferir al gerente. */
   recording?: boolean;
   voice: Record<CallLanguage, VoiceLanguageConfig>;
@@ -233,6 +235,70 @@ export function isHello(text: string): boolean {
     if (!t) break;
   }
   return matched && !t;
+}
+
+/**
+ * Apertura sin pedido: "Can I place an order?", "I have an order for pickup", "To go order.", "Can you take my
+ * order?", "Takeout." Solo palabras de apertura, nada del menú. La contesta la "IA chica" (frase fija, sin el
+ * modelo grande): en las llamadas del 18 dic cada apertura disparaba al modelo, el cliente la repetía encima y
+ * llegaban ráfagas de "What can I get started for you?" hasta que pedía un humano (Nick, 18 dic).
+ */
+const OPENER_WORDS = new Set(
+  (
+    'yes yeah yep hi hello hey um uh oh ok okay so well good evening afternoon morning there ' +
+    "can could may i we you i'd id i'm im we'd i'll would like to want wanna need needs gonna going " +
+    'trying calling just quick quickly place make do put in get have got start take a an the my me ' +
+    "for this is it's its order orders ordering pickup pick up go togo to-go takeout take-out out " +
+    'carry carryout carry-out phone please ' +
+    // español
+    'si sí hola buenas tardes noches dias días quiero quisiera puedo podría hacer un una pedido orden ' +
+    'ordenar para llevar recoger levantar'
+  ).split(' '),
+);
+const OPENER_KEY =
+  /\b(order|orders|ordering|pickup|pick up|to go|togo|to-go|takeout|take out|take-out|carry ?out|carry-out|pedido|orden|ordenar|para llevar)\b/;
+const NOT_OPENER_QUESTION =
+  /^(do|does|are|is|what|how|when|where|why|which|y'?all|you all)\b/;
+export function isOpener(text: string): boolean {
+  const t = text
+    .toLowerCase()
+    .replace(/[’]/g, "'")
+    .replace(/[¿¡?!.,;:"]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!t || !OPENER_KEY.test(t)) return false;
+  const words = t.split(' ');
+  while (
+    words.length &&
+    /^(yes|yeah|hi|hello|hey|um|uh|oh|ok|okay|so|well|si|sí|hola)$/.test(
+      words[0],
+    )
+  )
+    words.shift();
+  if (NOT_OPENER_QUESTION.test(words.join(' '))) return false;
+  return (
+    words.length > 0 &&
+    words.length <= 14 &&
+    words.every((w) => OPENER_WORDS.has(w))
+  );
+}
+/** Lo que contesta la IA chica a la apertura: corto, una sola vez, y se le deja pedir. */
+export const OPENER_GO_AHEAD: Record<CallLanguage, string> = {
+  en: 'Sure, go ahead.',
+  es: 'Claro, adelante.',
+};
+/** Antes de contestar la apertura, el cliente debe llevar esto callado ("Yes, I wanna order… the chicken…"). */
+export const OPENER_QUIET_MS = 900;
+/**
+ * Saludo: lo que entra mientras suena (y poco después) de 1-2 palabras sin ser apertura ni "Hello?" es casi
+ * siempre ruido de fondo mal transcrito ("We", "I'm…", "It's virus.", "Texas State."): no se contesta
+ * (auditoría del 18 dic: la IA le contestaba al ruido y el cliente ya no entendía nada).
+ */
+export const GREETING_TAIL_MS = 2_500;
+export function isGreetingNoise(text: string): boolean {
+  const t = text.trim();
+  if (!t || isHello(t) || isOpener(t)) return false;
+  return t.split(/\s+/).length <= 2;
 }
 
 /** Última pregunta de lo que dijo la IA ("…anything else?"), para repetirla tras un "Hello?". */
@@ -635,6 +701,16 @@ export class CallSession {
   private stalePartial = '';
   /** Parcial que ya se tomó como final: si después llega su final, no se repite. */
   private promotedPartial = '';
+  /** Suena el saludo (hasta su fin de voz) y, tras él, GREETING_TAIL_MS: lo corto de ahí es ruido. */
+  private greetingPlaying = false;
+  private greetingTailUntil = 0;
+  /** La frase que el cliente está diciendo empezó (su primer parcial) mientras sonaba el saludo. */
+  private utteranceOpen = false;
+  private utteranceFromGreeting = false;
+  /** La IA chica ya contestó una apertura ("Sure, go ahead."): las siguientes no se contestan. */
+  private openerAnswered = false;
+  /** Apertura que no se contestó porque el cliente siguió hablando: va al principio del siguiente turno. */
+  private openerCarry = '';
 
   constructor(
     readonly call: CallInfo,
@@ -656,12 +732,29 @@ export class CallSession {
         transferAvailable,
       });
       this.conversation.warmUp?.();
+      // Ruido de fondo del cliente (auditoría del 18 dic): se limpia antes de que llegue a Deepgram. Si falla, la
+      // llamada sigue igual.
+      const engine = this.deps.noiseSuppression;
+      if (engine && this.deps.commands.startSuppression)
+        void this.deps.commands
+          .startSuppression(this.id, engine)
+          .then(() =>
+            this.deps.log(
+              `[${this.id}] supresión de ruido activada (${engine})`,
+            ),
+          )
+          .catch((e: Error) =>
+            this.deps.error(
+              `[${this.id}] supresión de ruido no se activó: ${e.message}`,
+            ),
+          );
       if (this.deps.directToManager && transferAvailable) {
         // Si el gerente no contesta, onTransferFailed se disculpa y la IA sigue con la llamada.
         await this.speak(CALLBACK_GREETING);
         this.scheduleAfter('transfer', CALLBACK_GREETING);
         return;
       }
+      this.greetingPlaying = true;
       await this.speak(this.deps.greeting);
       await this.startListening();
       this.startKeepAlive();
@@ -706,6 +799,23 @@ export class CallSession {
     if (isFiller(said)) {
       clearTimeout(this.silenceTimer);
       if (this.heard.length) this.scheduleReply();
+      return;
+    }
+    // Ruido de fondo durante el saludo ("We", "It's virus."): ni corta ni se contesta. Deepgram entrega el final
+    // hasta 1-2 s después de que acaba el saludo, así que también cuenta la frase que EMPEZÓ mientras sonaba.
+    if (!this.utteranceOpen) {
+      this.utteranceOpen = true;
+      this.utteranceFromGreeting = this.greetingPlaying;
+    }
+    const fromGreeting =
+      this.greetingPlaying ||
+      (this.utteranceFromGreeting && Date.now() < this.greetingTailUntil);
+    if (isFinal) this.utteranceOpen = false;
+    if (fromGreeting && !this.heard.length && isGreetingNoise(said)) {
+      if (isFinal)
+        this.deps.log(
+          `[${this.id}] cliente (ruido durante el saludo, se ignora): ${said}`,
+        );
       return;
     }
     // El cliente está hablando: se reinicia la espera de silencio.
@@ -1020,6 +1130,10 @@ export class CallSession {
 
   /** call.speak.ended */
   onSpeakEnded(): void {
+    if (this.greetingPlaying && this.pendingSpeech <= 1) {
+      this.greetingPlaying = false;
+      this.greetingTailUntil = Date.now() + GREETING_TAIL_MS;
+    }
     const sent = this.speakSentAt.shift();
     if (sent && this.speakStartedAt >= sent)
       this.deps.log(
@@ -1290,6 +1404,11 @@ export class CallSession {
       this.interrupted = false;
     }
     this.spokenHeard = [];
+    if (this.openerCarry) {
+      text = `${this.openerCarry} ${text}`;
+      this.openerCarry = '';
+    }
+    if (this.isOpenerTurn(text)) return this.answerOpener(text);
     const controller = (this.current = new AbortController());
     this.currentIsMark = text === SILENCE_MARK || text === PAUSE_MARK;
     this.replyStartedAt = Date.now();
@@ -1492,6 +1611,61 @@ export class CallSession {
         this.current = undefined;
         this.currentIsMark = false;
       }
+    }
+  }
+
+  /**
+   * IA chica: apertura sin pedido ("Can I place an order for pickup?"). La primera se contesta con una frase
+   * fija corta cuando el cliente se calla; las siguientes no se contestan (se le deja pedir). El modelo grande
+   * no se llama hasta que pide algo del menú o pregunta algo. true si ya se atendió el turno.
+   */
+  private isOpenerTurn(text: string): boolean {
+    const conv = this.conversation;
+    return (
+      !!conv &&
+      text !== SILENCE_MARK &&
+      text !== PAUSE_MARK &&
+      !conv.hasItems &&
+      (!conv.closingStep || conv.closingStep === 'ordering') &&
+      !this.after &&
+      isOpener(text)
+    );
+  }
+
+  private async answerOpener(text: string): Promise<void> {
+    const conv = this.conversation!;
+    if (this.openerAnswered) {
+      this.deps.log(
+        `[${this.id}] cliente (otra apertura, no se contesta: se le deja pedir): ${text}`,
+      );
+      this.armSilence();
+      return;
+    }
+    const controller = (this.current = new AbortController());
+    try {
+      while (!controller.signal.aborted && !this.ended) {
+        const left = this.lastVoiceAt + OPENER_QUIET_MS - Date.now();
+        if (left <= 0) break;
+        await new Promise((r) => setTimeout(r, Math.min(left, 200)));
+      }
+      if (controller.signal.aborted || this.ended) {
+        // Siguió hablando ("I wanna order… the chicken and steak"): la apertura va junto con lo que siga.
+        this.deps.log(
+          `[${this.id}] siguió hablando tras la apertura: se junta con lo que sigue`,
+        );
+        this.openerCarry = text;
+        return;
+      }
+      this.openerAnswered = true;
+      const line = OPENER_GO_AHEAD[this.language];
+      this.deps.log(`[${this.id}] asistente: ${line} (IA chica, apertura)`);
+      conv.noteAside?.(text, line);
+      this.lastSpoken = line;
+      this.lastSpokenAt = Date.now();
+      await this.speak(line);
+      return;
+    } finally {
+      if (this.current === controller) this.current = undefined;
     }
   }
 

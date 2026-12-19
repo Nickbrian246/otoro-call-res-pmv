@@ -293,6 +293,24 @@ export const OPENER_GO_AHEAD: Record<CallLanguage, string> = {
   en: 'Sure, go ahead.',
   es: 'Claro, adelante.',
 };
+/**
+ * Pregunta sobre el menú, no pedido: "Does it come with noodles?", "Is the salmon fresh?", "What comes with the
+ * combo?". "Can I get…?" sí es pedido (prueba del 19 dic: el relleno dijo "Noodles, writing that down.").
+ */
+export function isMenuQuestion(text: string): boolean {
+  const t = text
+    .trim()
+    .toLowerCase()
+    .replace(/^(?:and|so|oh|okay|ok|um|uh|yeah|yes|also|hi|hello)[,.\s]+/g, '');
+  return (
+    /^(?:do|does|did|is|are|was|were|what|which|how|when|where|why|who|y'?all)\b/.test(
+      t,
+    ) ||
+    /\b(?:come with|comes with|came with|have any|is there|are there|how much|what kind|what's in)\b/.test(
+      t,
+    )
+  );
+}
 /** Tope de espera por voz continua (audio): ruido constante no puede dejar muda a la IA. */
 export const VOICE_HOLD_MAX_MS = 12_000;
 /** Preguntas: la frase de relleno solo si el modelo tarda más de esto (las preguntas salen rápido). */
@@ -875,6 +893,10 @@ export class CallSession {
     if (!this.callerTalking) return;
     this.callerTalking = false;
     if (this.heard.length) this.scheduleReply();
+    // Se calló y no hay nada pendiente: vuelve a contar el silencio (la voz lo había detenido), para que la IA
+    // pregunte si sigue ahí en vez de quedarse muda.
+    else if (!this.current && this.pendingSpeech === 0 && !this.after)
+      this.armSilence();
   }
 
   /**
@@ -1581,9 +1603,11 @@ export class CallSession {
     let gotText = false;
     let kind: TurnKind = 'order';
     // Platillo del menú dicho tal cual (sin esperar al clasificador): la frase de relleno lo repite.
-    const heardItem = this.currentIsMark
-      ? undefined
-      : this.conversation.matchItem?.(text);
+    // Una pregunta ("Does it come with noodles?") no se repite como pedido ("Noodles, writing that down.").
+    const heardItem =
+      this.currentIsMark || isMenuQuestion(text)
+        ? undefined
+        : this.conversation.matchItem?.(text);
     // Preguntando el nombre: "No, it's not" no es una corrección del pedido. Ahí solo suena la de confirmar.
     // Paso del cierre ANTES de que el modelo procese este turno (si no, un "yes" ya lo movería de paso).
     const step = this.conversation.closingStep;

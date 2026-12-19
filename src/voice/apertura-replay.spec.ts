@@ -15,6 +15,17 @@ const MENU =
 
 export const CALLS: Call[] = [
   {
+    name: 'Prueba en vivo Tuscaloosa 19 dic 00:03 (cola "Please.")',
+    greetingEnds: 4.0,
+    events: [
+      [9.0, 'Hi.'],
+      [10.0, 'I would', true],
+      [13.1, 'I would like to place an order for pickup.'],
+      [14.3, 'Please.'],
+      [20.3, 'Can I get a steak bowl too?'],
+    ],
+  },
+  {
     name: 'Leeds 6:35 pm (+12057891501)',
     greetingEnds: 3.5,
     events: [

@@ -5,6 +5,8 @@ import {
   CallSession,
   ConversationLike,
   FILLER_GAP_MIN_MS,
+  isOpenerTail,
+  LEAD_ACK_ANYTHING,
   TELNYX_SPEAK_LAG_MS,
   THINKING_ACK_MS,
 } from './call-session';
@@ -133,5 +135,18 @@ describe('Relleno con contexto', () => {
     session.onTranscript('let me do a steak and shrimp', true);
     await jest.advanceTimersByTimeAsync(5000);
     expect(said.some(([, t]) => /Steak.*writing/.test(t))).toBe(false);
+  });
+});
+
+describe('Prueba en vivo del 19 dic, 00:03', () => {
+  it('isOpenerTail: cortesías sueltas sí, pedidos no', () => {
+    for (const t of ['Please.', 'Thank you.', 'Okay, thanks', 'Yes please'])
+      expect([t, isOpenerTail(t)]).toEqual([t, true]);
+    for (const t of ['Can I get a steak bowl?', 'Sushi.', 'Yes, a combo'])
+      expect([t, isOpenerTail(t)]).toEqual([t, false]);
+  });
+  it('LEAD_ACK_ANYTHING quita el acuse y deja la pregunta', () => {
+    const r = 'Perfect, anything else?'.replace(LEAD_ACK_ANYTHING, '');
+    expect(r.charAt(0).toUpperCase() + r.slice(1)).toBe('Anything else?');
   });
 });

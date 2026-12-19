@@ -289,6 +289,18 @@ export const OPENER_GO_AHEAD: Record<CallLanguage, string> = {
   en: 'Sure, go ahead.',
   es: 'Claro, adelante.',
 };
+/** Lo que sigue a la apertura dentro de este tiempo y es solo cortesía ("Please.", "Thank you.") no se contesta. */
+export const OPENER_TAIL_MS = 6_000;
+export function isOpenerTail(text: string): boolean {
+  const t = text
+    .toLowerCase()
+    .replace(/[^\p{L}\s']/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return /^(please|thank you|thanks|thank you so much|okay|ok|yes|yeah|yep|sure|alright|all right|great|cool|por favor|gracias|s[ií]|bueno)( please| thanks| thank you)?$/u.test(
+    t,
+  );
+}
 /** Antes de contestar la apertura, el cliente debe llevar esto callado ("Yes, I wanna order… the chicken…"). */
 export const OPENER_QUIET_MS = 900;
 /**
@@ -450,6 +462,9 @@ export const FILLER_ROTATION: Record<CallLanguage, string[]> = {
     'Unos segunditos más.',
   ],
 };
+/** "Perfect, anything else?": el acuse sobra si ya sonó el relleno; queda la pregunta (con mayúscula). */
+export const LEAD_ACK_ANYTHING =
+  /^(?:perfect|great|wonderful|of course|absolutely|got it|okay|ok|sure|alright|perfecto|muy bien|claro)[,!.]?\s+(?=\S)/i;
 /** Acuse o disculpa suelta al inicio de una respuesta: sobra si ya sonó una frase de relleno. */
 export const LEAD_ACK =
   /^(sorry about that|sorry|my apologies|got it|of course|okay|ok|sure|no problem|perfect|alright|all right|great|absolutely|entendido|claro|perfecto|disculpe)[.!,]?$/i;
@@ -1423,6 +1438,20 @@ export class CallSession {
       this.openerCarry = '';
     }
     if (this.isOpenerTurn(text)) return this.answerOpener(text);
+    // Cola de la apertura ya contestada ("…for pickup." → "Sure, go ahead." → "Please."): no se le contesta
+    // otra vez (prueba del 19 dic, 00:03: el "Please." fue al modelo y sonó un segundo "What can I get…").
+    if (
+      this.openerAnswered &&
+      !this.conversation.hasItems &&
+      Date.now() - this.lastSpokenAt < OPENER_TAIL_MS &&
+      isOpenerTail(text)
+    ) {
+      this.deps.log(
+        `[${this.id}] cliente (cola de la apertura, no se contesta): ${text}`,
+      );
+      this.armSilence();
+      return;
+    }
     const controller = (this.current = new AbortController());
     this.currentIsMark = text === SILENCE_MARK || text === PAUSE_MARK;
     this.replyStartedAt = Date.now();
@@ -1557,6 +1586,16 @@ export class CallSession {
         }
         if (firstSentence) {
           firstSentence = false;
+          // Ya sonó el relleno ("Steak Bowl, writing that down."): "Perfect, anything else?" se queda en
+          // "Anything else?" para no sonar a dos respuestas seguidas (prueba del 19 dic, 00:03).
+          if (
+            this.fillerCount > 0 &&
+            asksAnythingElse(line) &&
+            LEAD_ACK_ANYTHING.test(line.trim())
+          ) {
+            const rest = line.trim().replace(LEAD_ACK_ANYTHING, '');
+            line = rest.charAt(0).toUpperCase() + rest.slice(1);
+          }
           if (this.fillerCount > 0 && LEAD_ACK.test(line.trim())) {
             this.deps.log(
               `[${this.id}] se salta "${line.trim()}" (ya sonó la frase de relleno)`,

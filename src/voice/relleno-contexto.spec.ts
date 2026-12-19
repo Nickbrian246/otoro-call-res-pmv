@@ -296,7 +296,7 @@ describe('Relleno y respuesta nunca encimados (Nick, 19 dic)', () => {
     return { session, sent };
   }
 
-  it('la IA grande contesta antes de que suene el relleno: el relleno se cancela (stop)', async () => {
+  it('el relleno ya mandado nunca se corta: la respuesta va después, sin stop', async () => {
     const { session, sent } = setupCall(1500, 1000);
     session.onAnswered();
     await jest.advanceTimersByTimeAsync(3000);
@@ -304,7 +304,7 @@ describe('Relleno y respuesta nunca encimados (Nick, 19 dic)', () => {
     await jest.advanceTimersByTimeAsync(4000);
     const reply = sent.find((x) => /anything else/i.test(x.text));
     expect(sent.some((x) => /writing that down/.test(x.text))).toBe(true);
-    expect(reply?.stop).toBe('all');
+    expect(reply?.stop).toBeUndefined();
     session.dispose();
   });
 
@@ -317,6 +317,70 @@ describe('Relleno y respuesta nunca encimados (Nick, 19 dic)', () => {
     const reply = sent.find((x) => /anything else/i.test(x.text));
     expect(reply).toBeDefined();
     expect(reply?.stop).toBeUndefined();
+    session.dispose();
+  });
+});
+
+describe('No cuelga a media despedida (prueba del 19 dic, 01:35)', () => {
+  beforeEach(() => jest.useFakeTimers({ now: 0 }));
+  afterEach(() => jest.useRealTimers());
+  it('aunque llegue un fin de voz de más, espera a que termine de sonar la despedida', async () => {
+    let hungAt = 0;
+    const ref: { s?: CallSession } = {};
+    const voice = { sttLanguage: 'en', ttsLanguage: 'en-US', ttsVoice: 'v' };
+    const bye =
+      'Thank you, Nick! It will be ready in about 10 to 15 minutes. Have a great day!';
+    const session = new CallSession(
+      { callControlId: 'v3:h', from: '+1', to: '+2' },
+      {
+        commands: {
+          answer: () => Promise.resolve(),
+          speak: () => Promise.resolve(),
+          startTranscription: () => Promise.resolve(),
+          stopTranscription: () => Promise.resolve(),
+          transfer: () => Promise.resolve(),
+          hangup: () => ((hungAt = Date.now()), Promise.resolve()),
+        },
+        startConversation: () =>
+          Promise.resolve({
+            language: 'en' as const,
+            orderConfirmed: true,
+            reply: (_t: string, h: ReplyHandlers) => {
+              h.onToken(bye);
+              return Promise.resolve({
+                spoken: bye,
+                endCall: true,
+                transfer: false,
+              });
+            },
+          }),
+        greeting: 'Hi',
+        voice: { en: voice, es: voice },
+        stt: { engine: 'Deepgram', model: 'nova-3' },
+        silenceMs: 0,
+        pauseMs: 0,
+        replyDelayMs: 0,
+        hangupGraceMs: 0,
+        guardSpeechEnd: true,
+        transferTarget: () => Promise.resolve(null),
+        log: () => undefined,
+        error: () => undefined,
+      },
+    );
+    ref.s = session;
+    session.onAnswered();
+    await jest.advanceTimersByTimeAsync(100);
+    session.onSpeakEnded(); // saludo
+    // (con orderConfirmed la sesión ya no atiende al cliente: se simula la despedida directo)
+    const s = session as unknown as { respond(t: string): Promise<void> };
+    const t0 = Date.now();
+    await s.respond('Yes it is');
+    // Llegan fines de voz de más enseguida (relleno cortado): el conteo se adelanta.
+    for (let i = 0; i < 4; i++) session.onSpeakEnded();
+    await jest.advanceTimersByTimeAsync(10_000);
+    expect(hungAt - t0).toBeGreaterThanOrEqual(
+      800 + bye.split(/\s+/).length * 380 - 50,
+    );
     session.dispose();
   });
 });

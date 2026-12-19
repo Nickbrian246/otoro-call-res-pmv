@@ -240,3 +240,83 @@ describe('Misma pregunta seguida: "Sorry, could you repeat that?"', () => {
     session.dispose();
   });
 });
+
+describe('Relleno y respuesta nunca encimados (Nick, 19 dic)', () => {
+  beforeEach(() => jest.useFakeTimers({ now: 0 }));
+  afterEach(() => jest.useRealTimers());
+  function setupCall(modelMs: number, speakLagMs: number) {
+    const sent: { text: string; stop?: string }[] = [];
+    const ref: { s?: CallSession } = {};
+    const voice = { sttLanguage: 'en', ttsLanguage: 'en-US', ttsVoice: 'v' };
+    const session = new CallSession(
+      { callControlId: 'v3:p', from: '+1', to: '+2' },
+      {
+        commands: {
+          answer: () => Promise.resolve(),
+          speak: (_id, text, o) => {
+            sent.push({ text, stop: o.stop });
+            setTimeout(() => ref.s?.onSpeakStarted(), speakLagMs);
+            setTimeout(() => ref.s?.onSpeakEnded(), speakLagMs + 1200);
+            return Promise.resolve();
+          },
+          startTranscription: () => Promise.resolve(),
+          stopTranscription: () => Promise.resolve(),
+          transfer: () => Promise.resolve(),
+          hangup: () => Promise.resolve(),
+        },
+        startConversation: () =>
+          Promise.resolve({
+            language: 'en' as const,
+            matchItem: () => 'Steak Bowl',
+            reply: (_t: string, h: ReplyHandlers) =>
+              new Promise<ReplyResult>((resolve) =>
+                setTimeout(() => {
+                  h.onToken('Perfect, anything else?');
+                  resolve({
+                    spoken: 'Perfect, anything else?',
+                    endCall: false,
+                    transfer: false,
+                  });
+                }, modelMs),
+              ),
+          }),
+        greeting: 'Hi',
+        voice: { en: voice, es: voice },
+        stt: { engine: 'Deepgram', model: 'nova-3' },
+        silenceMs: 0,
+        pauseMs: 0,
+        replyDelayMs: 0,
+        hangupGraceMs: 0,
+        transferTarget: () => Promise.resolve(null),
+        log: () => undefined,
+        error: () => undefined,
+      },
+    );
+    ref.s = session;
+    return { session, sent };
+  }
+
+  it('la IA grande contesta antes de que suene el relleno: el relleno se cancela (stop)', async () => {
+    const { session, sent } = setupCall(1500, 1000);
+    session.onAnswered();
+    await jest.advanceTimersByTimeAsync(3000);
+    session.onTranscript('can I get a steak bowl', true);
+    await jest.advanceTimersByTimeAsync(4000);
+    const reply = sent.find((x) => /anything else/i.test(x.text));
+    expect(sent.some((x) => /writing that down/.test(x.text))).toBe(true);
+    expect(reply?.stop).toBe('all');
+    session.dispose();
+  });
+
+  it('el relleno ya está sonando: la respuesta espera en cola, sin cortarlo', async () => {
+    const { session, sent } = setupCall(2500, 300);
+    session.onAnswered();
+    await jest.advanceTimersByTimeAsync(3000);
+    session.onTranscript('can I get a steak bowl', true);
+    await jest.advanceTimersByTimeAsync(5000);
+    const reply = sent.find((x) => /anything else/i.test(x.text));
+    expect(reply).toBeDefined();
+    expect(reply?.stop).toBeUndefined();
+    session.dispose();
+  });
+});

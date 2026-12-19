@@ -603,6 +603,11 @@ export const CALLER_TALKING_MS = 1_000;
  * dic). Los tiempos de abajo ya lo descuentan, para que el cliente la OIGA a la hora pedida.
  */
 export const TELNYX_SPEAK_LAG_MS = 800;
+/**
+ * El relleno se cancela si la IA grande contesta antes de que empiece a sonar, pero solo dentro de este tiempo
+ * desde que se mandó: más tarde podría estar empezando a sonar y se cortaría a media palabra.
+ */
+export const FILLER_CANCEL_WINDOW_MS = 800;
 /** Silencio entre una frase de relleno y la siguiente: se oye a los 2.5 s (Nick, 18 dic). */
 export const FILLER_GAP_MIN_MS = 2_500 - TELNYX_SPEAK_LAG_MS;
 export const FILLER_GAP_MAX_MS = 2_500 - TELNYX_SPEAK_LAG_MS;
@@ -1909,8 +1914,25 @@ export class CallSession {
       }, 30_000);
     }
     const voice = this.deps.voice[this.language];
+    // La IA grande va a hablar y la frase de relleno se mandó pero todavía no empieza a sonar: se cancela el
+    // relleno (la grande tiene prioridad). Si el relleno ya está sonando, termina y la grande sigue después
+    // (Telnyx las encola): nunca suenan encimadas ni se cortan (Nick, 19 dic).
+    const fillerWaiting =
+      !opts.backchannel &&
+      !opts.filler &&
+      this.speaking.length === 1 &&
+      this.speaking[0].filler &&
+      this.speakStartedAt < (this.speakSentAt[0] ?? 0) &&
+      Date.now() - (this.speakSentAt[0] ?? 0) < FILLER_CANCEL_WINDOW_MS;
+    if (fillerWaiting)
+      this.deps.log(
+        `[${this.id}] relleno cancelado ("${this.speaking[0].text}"): contesta la IA grande`,
+      );
     // Un "Mm-hm." de relleno no corta nada ni gasta el corte pendiente de la respuesta que viene.
-    const stop = !opts.backchannel && this.interruptNext ? 'all' : undefined;
+    const stop =
+      !opts.backchannel && (this.interruptNext || fillerWaiting)
+        ? 'all'
+        : undefined;
     if (!opts.backchannel) this.interruptNext = false;
     // Con stop=all Telnyx descarta la cola: solo queda pendiente este speak.
     this.pendingSpeech = stop ? 1 : this.pendingSpeech + 1;

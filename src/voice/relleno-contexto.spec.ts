@@ -9,9 +9,11 @@ import {
   THINKING_ACK_MS,
 } from './call-session';
 
-const matchItem = Conversation.prototype.matchItem;
-const match = (names: string[], text: string): string | undefined =>
-  matchItem.call({ menuNames: names }, text);
+const match = (names: string[], text: string): string | undefined => {
+  const conv = Object.create(Conversation.prototype) as Conversation;
+  conv.menuNames = names;
+  return conv.matchItem(text);
+};
 
 describe('Conversation.matchItem (platillo dicho tal cual)', () => {
   const menu = [

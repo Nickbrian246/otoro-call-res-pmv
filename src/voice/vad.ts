@@ -42,9 +42,13 @@ export function frameRms(samples: Int16Array): number {
   return Math.sqrt(sum / Math.max(1, samples.length));
 }
 
+/** Ventana para medir el ruido de fondo: el 10 % más bajo de los últimos 3 s (las pausas entre sílabas). */
+export const VAD_NOISE_WINDOW_FRAMES = 150;
+
 export class CallerVad {
   private buf: number[] = [];
   private noise = 200;
+  private recent: number[] = [];
   private loud = 0;
   private active = false;
   private quietMs = 0;
@@ -70,14 +74,16 @@ export class CallerVad {
   frame(rms: number): void {
     const threshold = Math.max(VAD_MIN_RMS, this.noise * VAD_NOISE_FACTOR);
     const voiced = rms > threshold;
-    // Ruido de fondo: baja rápido y sube despacio. Sin voz se aprende normal; con "voz", muy despacio (~20 s):
-    // así un ruido constante (TV, ventilador) termina contando como fondo, y una frase de unos segundos no.
-    if (!voiced && !this.active)
-      this.noise =
-        rms < this.noise
-          ? rms * 0.3 + this.noise * 0.7
-          : rms * 0.02 + this.noise * 0.98;
-    else if (rms > this.noise) this.noise += (rms - this.noise) * 0.001;
+    // Ruido de fondo = el 10 % más bajo de los últimos 3 s, siempre (con o sin voz). Al hablar hay huecos entre
+    // sílabas, así que el fondo no sube; un ruido parejo (TV, ventilador, la línea sin Krisp) sí se vuelve fondo
+    // en ~3 s. Antes el fondo casi no se aprendía con "voz" y un ruido de la línea dejaba a la IA callada
+    // (prueba del 19 dic, 02:31: 20 s de silencio).
+    this.recent.push(rms);
+    if (this.recent.length > VAD_NOISE_WINDOW_FRAMES) this.recent.shift();
+    if (this.recent.length >= 25) {
+      const sorted = [...this.recent].sort((a, b) => a - b);
+      this.noise = Math.max(50, sorted[Math.floor(sorted.length * 0.1)]);
+    }
     if (voiced) {
       this.loud++;
       this.quietMs = 0;

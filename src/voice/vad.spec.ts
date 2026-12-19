@@ -1,5 +1,5 @@
 import type { ReplyHandlers, ReplyResult } from '../ai/conversation';
-import { CallSession } from './call-session';
+import { CallSession, isMenuQuestion } from './call-session';
 import { CallerVad, VAD_HANGOVER_MS, VAD_MIN_RMS, vadFor } from './vad';
 
 describe('CallerVad (energía del audio cada 20 ms)', () => {
@@ -123,5 +123,42 @@ describe('CallSession con detección de voz: no contesta mientras el cliente voc
     expect(asked).toEqual(['the chicken and steak hibachi combo']);
     expect(said.map(([, t]) => t)).toEqual(['Hi', 'Perfect, anything else?']);
     session.dispose();
+  });
+});
+
+describe('Prueba en vivo 19 dic 02:31: ruido de la línea no deja a la IA callada', () => {
+  it('un ruido parejo por encima del mínimo se vuelve fondo en ~3-4 s', () => {
+    const vad = new CallerVad(() => undefined);
+    for (let i = 0; i < 20; i++) vad.frame(100);
+    for (let i = 0; i < 200; i++) vad.frame(500); // 4 s de ruido de línea
+    expect(vad.talking).toBe(false);
+  });
+  it('hablar 3 s con huecos entre sílabas sigue contando como voz', () => {
+    const vad = new CallerVad(() => undefined);
+    for (let i = 0; i < 50; i++) vad.frame(120);
+    let ok = true;
+    for (let i = 0; i < 150; i++) {
+      vad.frame(i % 6 === 0 ? 150 : 2500);
+      if (i > 5 && !vad.talking) ok = false;
+    }
+    expect(ok).toBe(true);
+  });
+});
+
+describe('isMenuQuestion', () => {
+  it('preguntas del menú sí; pedidos no', () => {
+    for (const t of [
+      'Does it come with noodles?',
+      'And does the combo come with noodles?',
+      'What comes with the bento?',
+      'Is the salmon fresh?',
+    ])
+      expect([t, isMenuQuestion(t)]).toEqual([t, true]);
+    for (const t of [
+      'Can I get noodles?',
+      'Let me get a steak bowl.',
+      'Noodles, please.',
+    ])
+      expect([t, isMenuQuestion(t)]).toEqual([t, false]);
   });
 });

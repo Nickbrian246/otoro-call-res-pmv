@@ -169,3 +169,74 @@ describe('Prueba en vivo del 19 dic, 00:18 (pregunta doble)', () => {
     expect(sameQuestion(undefined, 'Anything else?')).toBe(false);
   });
 });
+
+describe('Misma pregunta seguida: "Sorry, could you repeat that?"', () => {
+  beforeEach(() => jest.useFakeTimers({ now: 0 }));
+  afterEach(() => jest.useRealTimers());
+  it('la segunda vez no repite la pregunta entera; espera 1 s de silencio y pide que lo repita', async () => {
+    const said: [number, string][] = [];
+    const answers = [
+      'Did you mean the Shrimp Bowl or the Steak Bowl?',
+      'Was that the Shrimp Bowl or the Steak Bowl?',
+    ];
+    const ref: { s?: CallSession } = {};
+    const voice = { sttLanguage: 'en', ttsLanguage: 'en-US', ttsVoice: 'v' };
+    const session = new CallSession(
+      { callControlId: 'v3:q', from: '+1', to: '+2' },
+      {
+        commands: {
+          answer: () => Promise.resolve(),
+          speak: (_id, text) => {
+            said.push([Date.now(), text]);
+            setTimeout(() => ref.s?.onSpeakEnded(), 800);
+            return Promise.resolve();
+          },
+          startTranscription: () => Promise.resolve(),
+          stopTranscription: () => Promise.resolve(),
+          transfer: () => Promise.resolve(),
+          hangup: () => Promise.resolve(),
+        },
+        startConversation: () =>
+          Promise.resolve({
+            language: 'en' as const,
+            reply: (_t: string, h: ReplyHandlers) => {
+              const a = answers.shift() ?? 'Okay.';
+              h.onToken(a);
+              return Promise.resolve({
+                spoken: a,
+                endCall: false,
+                transfer: false,
+              });
+            },
+          }),
+        greeting: 'Hi',
+        voice: { en: voice, es: voice },
+        stt: { engine: 'Deepgram', model: 'nova-3' },
+        silenceMs: 0,
+        pauseMs: 0,
+        replyDelayMs: 0,
+        hangupGraceMs: 0,
+        thinkingAckMs: 0,
+        transferTarget: () => Promise.resolve(null),
+        log: () => undefined,
+        error: () => undefined,
+      },
+    );
+    ref.s = session;
+    session.onAnswered();
+    await jest.advanceTimersByTimeAsync(1000);
+    session.onTranscript('can I get a strip bowl', true);
+    await jest.advanceTimersByTimeAsync(3000);
+    const t = Date.now();
+    session.onTranscript('and that is all', true);
+    await jest.advanceTimersByTimeAsync(4000);
+    const texts = said.map(([, x]) => x);
+    expect(texts).toEqual([
+      'Hi',
+      'Did you mean the Shrimp Bowl or the Steak Bowl?',
+      'Sorry, could you repeat that?',
+    ]);
+    expect(said[2][0] - t).toBeGreaterThanOrEqual(1000);
+    session.dispose();
+  });
+});

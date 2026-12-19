@@ -291,8 +291,17 @@ export const OPENER_GO_AHEAD: Record<CallLanguage, string> = {
 };
 /** Preguntas: la frase de relleno solo si el modelo tarda más de esto (las preguntas salen rápido). */
 export const QUESTION_ACK_MS = 1_200;
-/** La misma pregunta no se vuelve a hacer dentro de este tiempo (se espera la respuesta). */
+/** La misma pregunta dentro de este tiempo no se repite entera: se pide que lo repita (SAY_AGAIN). */
 export const REPEAT_QUESTION_MS = 8_000;
+/**
+ * Antes de "Sorry, could you repeat that?" el cliente debe llevar esto callado: si sigue hablando se le deja
+ * terminar (cada palabra reinicia la espera, y si habla de nuevo la respuesta se cancela y se vuelve a pensar).
+ */
+export const REPEAT_QUESTION_QUIET_MS = 1_000;
+export const SAY_AGAIN: Record<CallLanguage, string> = {
+  en: 'Sorry, could you repeat that?',
+  es: 'Perdón, ¿me lo puede repetir?',
+};
 const QUESTION_STOPWORDS = new Set(
   'did you mean was that the and for would like can get any are was were sorry just okay this that what which one'.split(
     ' ',
@@ -1603,7 +1612,7 @@ export class CallSession {
     let sent = Promise.resolve();
     let firstSentence = true;
     const prevSpoken = this.lastSpoken;
-    let skippedRepeat = false;
+    let shortened = '';
     // Los turnos de silencio ("Are you still there?") sí se repiten a propósito.
     const isMark = this.currentIsMark;
     const drain = () => {
@@ -1653,19 +1662,22 @@ export class CallSession {
           if (isQuestion(line)) await this.quietFor(QUESTION_WAIT_MS);
           if (controller.signal.aborted) return undefined;
           // La misma pregunta que se acaba de hacer ("Did you mean the Shrimp Bowl or the Steak Bowl?" →
-          // "Was that the Shrimp Bowl or the Steak Bowl?" 3 s después): no se repite, se espera su respuesta
-          // (prueba del 19 dic, 00:18: el cliente contestó encima y sonó dos veces seguidas).
+          // "Was that the Shrimp Bowl or the Steak Bowl?" 3 s después): en vez de repetirla entera, se espera
+          // 1 s de silencio y se pide que lo repita corto (Nick, 19 dic, prueba de las 00:18).
           if (
             !isMark &&
             isQuestion(line) &&
             Date.now() - this.lastSpokenAt < REPEAT_QUESTION_MS &&
             sameQuestion(lastQuestionOf(prevSpoken), line)
           ) {
+            await this.quietFor(REPEAT_QUESTION_QUIET_MS);
+            if (controller.signal.aborted) return undefined;
+            const short = SAY_AGAIN[this.language];
             this.deps.log(
-              `[${this.id}] no se repite la misma pregunta tan pronto: "${line.trim()}"`,
+              `[${this.id}] misma pregunta tan pronto ("${line.trim()}"): "${short}"`,
             );
-            skippedRepeat = true;
-            return undefined;
+            shortened = short;
+            return this.speak(short);
           }
           return this.speak(line);
         });
@@ -1703,11 +1715,10 @@ export class CallSession {
       this.deps.log(
         `[${this.id}] asistente: ${result.spoken}${controller.signal.aborted ? ' [cortada: el cliente habló antes de oírla]' : ''}`,
       );
-      this.lastSpoken = skippedRepeat ? prevSpoken : result.spoken;
-      if (skippedRepeat) this.armSilence();
+      // Si se dijo "Sorry, could you repeat that?" en lugar de la pregunta repetida, eso es lo que oyó.
+      this.lastSpoken = shortened || result.spoken;
       // Solo si de verdad se oyó (una respuesta cortada no cuenta para "no repetir").
-      if (!controller.signal.aborted && !skippedRepeat)
-        this.lastSpokenAt = Date.now();
+      if (!controller.signal.aborted) this.lastSpokenAt = Date.now();
       this.shortAck = isShortAck(result.spoken);
       if (result.transfer) this.scheduleAfter('transfer', result.spoken);
       else if (result.endCall) this.scheduleAfter('hangup', result.spoken);

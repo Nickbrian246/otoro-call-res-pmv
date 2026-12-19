@@ -46,6 +46,22 @@ export class TelnyxClient implements CallCommands {
    * Contesta y manda el audio de la llamada por WebSocket a [streamUrl], en ambos sentidos
    * (G.711 µ-law a 8 kHz, el mismo formato que acepta OpenAI Realtime: sin conversiones).
    */
+  /**
+   * Contesta y manda una COPIA del audio del cliente (solo entrada) por WebSocket a [streamUrl], para detectar
+   * si está hablando (ver voice/vad.ts). No es bidireccional: la voz de la IA sigue saliendo por speak.
+   */
+  answerWithListenStream(
+    callControlId: string,
+    streamUrl: string,
+    clientState?: string,
+  ) {
+    return this.command(callControlId, 'answer', {
+      ...(clientState ? { client_state: clientState } : {}),
+      stream_url: streamUrl,
+      stream_track: 'inbound_track',
+    });
+  }
+
   answerWithStream(
     callControlId: string,
     streamUrl: string,
@@ -98,10 +114,19 @@ export class TelnyxClient implements CallCommands {
    * Supresión de ruido solo en el audio que entra del cliente (no la voz de la IA). Se cobra por pierna por
    * minuto: Krisp ~$0.005/min. https://developers.telnyx.com/api-reference/call-commands/noise-suppression-start
    */
-  startSuppression(callControlId: string, engine: string) {
+  startSuppression(
+    callControlId: string,
+    engine: string,
+    config?: Record<string, unknown>,
+  ) {
     return this.command(callControlId, 'suppression_start', {
       direction: 'inbound',
       noise_suppression_engine: engine,
+      // Krisp: model, suppression_level (0-100). AiCoustics: family (quail/sparrow), size, enhancement_level
+      // (0-1), voice_gain. DeepFilterNet: attenuation_limit (0-100), mode.
+      ...(config && Object.keys(config).length
+        ? { noise_suppression_engine_config: config }
+        : {}),
     });
   }
 

@@ -1,3 +1,6 @@
+import { VadGateway } from './vad.gateway';
+import { vadFor } from './vad';
+import { parseSuppressionConfig } from './suppression-config';
 import { Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AiService } from '../ai/ai.service';
@@ -80,6 +83,7 @@ export class CallSessionsService implements OnApplicationShutdown {
     private readonly realtime: RealtimeGateway,
     private readonly reports: ReportsService,
     private readonly missed: MissedCallsService,
+    private readonly vad: VadGateway,
   ) {}
 
   /** Llamadas fuera de horario: solo se les dice este mensaje y se cuelga. */
@@ -240,6 +244,26 @@ export class CallSessionsService implements OnApplicationShutdown {
             ),
           );
         }
+        // Detección de voz por audio (CALL_VAD / CALL_VAD_CALLERS): se contesta con una copia del audio del
+        // cliente para saber si sigue vocalizando (vad.ts). Si no, como siempre.
+        if (
+          this.sessions.has(id) &&
+          this.vad.available &&
+          vadFor(payload.from ?? '')
+        ) {
+          const url = this.vad.register(id, (talking) =>
+            this.sessions.get(id)?.onCallerVoice(talking),
+          );
+          this.logger.log(
+            `${this.tag(id)} detección de voz por audio activada`,
+          );
+          await this.telnyx.answerWithListenStream(
+            id,
+            url,
+            encodeClientState({ otoro: 'ai' } satisfies AnsweredState),
+          );
+          return;
+        }
         await this.telnyx.answer(
           id,
           encodeClientState({ otoro: 'ai' } satisfies AnsweredState),
@@ -339,6 +363,7 @@ export class CallSessionsService implements OnApplicationShutdown {
       case 'call.hangup':
         this.closedCalls.delete(id);
         this.realtime.end(id);
+        this.vad.end(id);
         if (!transferLeg?.transferOf) this.reports.callEnded(id);
         if (transferLeg?.transferOf) {
           // Colgó la pierna del gerente: si nunca se conectó, la sesión retoma la llamada.
@@ -415,6 +440,9 @@ export class CallSessionsService implements OnApplicationShutdown {
       startConversation: (call) => this.ai.startConversation(call, location),
       greeting: this.ai.greeting(location),
       guardSpeechEnd: true,
+      noiseSuppressionConfig: parseSuppressionConfig(
+        process.env.NOISE_SUPPRESSION_CONFIG,
+      ),
       // NOISE_SUPPRESSION_ENGINE=off la apaga; sin variable se usa Krisp (Nick, 18 dic).
       noiseSuppression:
         (process.env.NOISE_SUPPRESSION_ENGINE ?? 'Krisp').trim() === 'off'

@@ -336,8 +336,12 @@ export function isOpenerTail(text: string): boolean {
     t,
   );
 }
-/** Antes de contestar la apertura, el cliente debe llevar esto callado ("Yes, I wanna order… the chicken…"). */
-export const OPENER_QUIET_MS = 900;
+/**
+ * Antes de contestar la apertura, el cliente debe llevar esto callado ("Yes, I wanna order… the chicken…"). La
+ * transcripción del que sigue hablando llega ~1 s tarde: con 0.9 s el "Sure, go ahead." le caía encima a quien
+ * siguió pidiendo sin pausa (prueba del 19 dic, 00:33). Si habla en ese tiempo, la IA chica no entra.
+ */
+export const OPENER_QUIET_MS = 2_000;
 /**
  * Saludo: lo que entra mientras suena (y poco después) de 1-2 palabras sin ser apertura ni "Hello?" es casi
  * siempre ruido de fondo mal transcrito ("We", "I'm…", "It's virus.", "Texas State."): no se contesta
@@ -490,11 +494,15 @@ export const FILLER_ROTATION: Record<CallLanguage, string[]> = {
     "I'm still on it, one moment please.",
     'Almost there, thanks for your patience.',
     'Just a few more seconds.',
+    'Thanks for waiting, nearly done.',
+    'Hang tight, almost ready.',
   ],
   es: [
     'Sigo en eso, un momento por favor.',
     'Ya casi, gracias por su paciencia.',
     'Unos segunditos más.',
+    'Gracias por esperar, ya casi termino.',
+    'Un momentito más, ya casi está.',
   ],
 };
 /** "Perfect, anything else?": el acuse sobra si ya sonó el relleno; queda la pregunta (con mayúscula). */
@@ -598,7 +606,9 @@ export const TELNYX_SPEAK_LAG_MS = 800;
 /** Silencio entre una frase de relleno y la siguiente: se oye a los 2.5 s (Nick, 18 dic). */
 export const FILLER_GAP_MIN_MS = 2_500 - TELNYX_SPEAK_LAG_MS;
 export const FILLER_GAP_MAX_MS = 2_500 - TELNYX_SPEAK_LAG_MS;
-export const FILLER_MAX = 4;
+// Relleno en bucle cada 2.5 s hasta que conteste el modelo grande (Nick, 19 dic); el tope es solo de seguridad
+// (~30 s), por si el modelo nunca contesta.
+export const FILLER_MAX = 12;
 /** Si el cliente sigue hablando mientras la IA piensa, se junta todo y se vuelve a pensar, hasta estas veces. */
 export const BURST_MAX_RESTARTS = 2;
 /** "great", "okay", "thanks" dichos encima del total no son un sí (prueba del 18 dic). */
@@ -1713,7 +1723,7 @@ export class CallSession {
       // una parte). Se anota como interrumpida para que el historial quede con lo que de verdad oyó.
       if (controller.signal.aborted) this.interrupted = true;
       this.deps.log(
-        `[${this.id}] asistente: ${result.spoken}${controller.signal.aborted ? ' [cortada: el cliente habló antes de oírla]' : ''}`,
+        `[${this.id}] asistente: ${shortened ? `${shortened} (en vez de: ${result.spoken})` : result.spoken}${controller.signal.aborted ? ' [cortada: el cliente habló antes de oírla]' : ''}`,
       );
       // Si se dijo "Sorry, could you repeat that?" en lugar de la pregunta repetida, eso es lo que oyó.
       this.lastSpoken = shortened || result.spoken;

@@ -311,8 +311,9 @@ export function isMenuQuestion(text: string): boolean {
     )
   );
 }
-/** Tope de espera por voz continua (audio): ruido constante no puede dejar muda a la IA. */
-export const VOICE_HOLD_MAX_MS = 12_000;
+/** Tope de espera por voz continua (audio): ruido constante o línea mala no pueden dejar muda a la IA.
+ * 4 s (antes 12): prueba del 19 dic 03:05 con mala señal, esperó 8.3 s para contestar. */
+export const VOICE_HOLD_MAX_MS = 4_000;
 /** Preguntas: la frase de relleno solo si el modelo tarda más de esto (las preguntas salen rápido). */
 export const QUESTION_ACK_MS = 1_200;
 /** La misma pregunta dentro de este tiempo no se repite entera: se pide que lo repita (SAY_AGAIN). */

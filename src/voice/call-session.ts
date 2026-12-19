@@ -79,6 +79,8 @@ export interface ConversationLike {
   warmUp?(): void;
   /** Paso del cierre del pedido (Conversation.closingStep): decide la frase de relleno al confirmar. */
   readonly closingStep?: 'ordering' | 'readback' | 'name' | 'done';
+  /** Nombre del platillo si lo que dijo el cliente lo nombra tal cual (uno solo); si no, undefined. */
+  matchItem?(text: string): string | undefined;
   /** ¿Lo que dijo el cliente pone a trabajar a la IA (pedido o pregunta)? Para "Still working on it.". */
   classifyTurn?(userText: string, signal: AbortSignal): Promise<TurnKind>;
   reply(
@@ -455,20 +457,25 @@ export const LEAD_ACK =
  * Primera frase de cada turno según el tipo: va rotando durante la llamada para no repetir la misma
  * turno tras turno (Nick, 18 dic). La primera de cada lista es la de siempre.
  */
+/** Relleno al pedir un platillo reconocido: lo repite (Nick, 18 dic: "algo que lea el contexto"). */
+export const ECHO_ITEM_LINE: Record<CallLanguage, (item: string) => string> = {
+  en: (item) => `${item}, writing that down.`,
+  es: (item) => `${item}, lo anoto.`,
+};
 export const FIRST_LINES: Record<
   'order' | 'change' | 'question' | 'done',
   Record<CallLanguage, string[]>
 > = {
   order: {
     en: [
-      'Still working on it.',
-      'Got it, one moment.',
-      'On it, just a second.',
+      'Writing that down.',
+      'Got it, adding that now.',
+      'Okay, putting that in.',
     ],
     es: [
-      'Sigo trabajando en eso.',
-      'Entendido, un momento.',
-      'Ya voy, un segundito.',
+      'Lo estoy anotando.',
+      'Entendido, ya lo agrego.',
+      'Muy bien, lo apunto.',
     ],
   },
   change: {
@@ -533,9 +540,14 @@ const ANYTHING_ELSE_AGAIN: Record<CallLanguage, string> = {
 export const NO_REPEAT_MS = 12_000;
 /** Si el cliente habló hace menos de esto, está hablando: la frase de relleno espera (Nick, 18 dic). */
 export const CALLER_TALKING_MS = 1_000;
-/** Silencio entre una frase de relleno y la siguiente: 2.5 s (Nick, 18 dic). */
-export const FILLER_GAP_MIN_MS = 2_500;
-export const FILLER_GAP_MAX_MS = 2_500;
+/**
+ * Lo que tarda Telnyx en empezar a sonar una frase corta de relleno desde que se manda (~0.8 s medido el 18
+ * dic). Los tiempos de abajo ya lo descuentan, para que el cliente la OIGA a la hora pedida.
+ */
+export const TELNYX_SPEAK_LAG_MS = 800;
+/** Silencio entre una frase de relleno y la siguiente: se oye a los 2.5 s (Nick, 18 dic). */
+export const FILLER_GAP_MIN_MS = 2_500 - TELNYX_SPEAK_LAG_MS;
+export const FILLER_GAP_MAX_MS = 2_500 - TELNYX_SPEAK_LAG_MS;
 export const FILLER_MAX = 4;
 /** Si el cliente sigue hablando mientras la IA piensa, se junta todo y se vuelve a pensar, hasta estas veces. */
 export const BURST_MAX_RESTARTS = 2;
@@ -590,10 +602,12 @@ export const FILLER_TOOLS = new Set([
   'confirm_order',
 ]);
 
-// 0.8 s de espera + 1.2 s del modelo = la frase sale a los 2 s de que el cliente se calla (Nick, 18 dic).
+// La primera frase de relleno se OYE a los 2 s (Nick, 18 dic): 1.2 s del modelo menos lo que tarda Telnyx en
+// empezar a sonarla (TELNYX_SPEAK_LAG_MS). Antes se mandaba a 1.2 s y se oía a ~2.5 s.
 export const THINKING_ACK_MS = (() => {
-  const n = Number(process.env.CALL_THINKING_ACK_MS ?? 1200);
-  return Number.isFinite(n) && n >= 0 ? n : 1200;
+  const def = 1200 - TELNYX_SPEAK_LAG_MS;
+  const n = Number(process.env.CALL_THINKING_ACK_MS ?? def);
+  return Number.isFinite(n) && n >= 0 ? n : def;
 })();
 
 /**
@@ -1426,6 +1440,10 @@ export class CallSession {
     // llegue en el mismo momento (prueba del 18 dic: sonó después de la respuesta).
     let gotText = false;
     let kind: TurnKind = 'order';
+    // Platillo del menú dicho tal cual (sin esperar al clasificador): la frase de relleno lo repite.
+    const heardItem = this.currentIsMark
+      ? undefined
+      : this.conversation.matchItem?.(text);
     // Preguntando el nombre: "No, it's not" no es una corrección del pedido. Ahí solo suena la de confirmar.
     // Paso del cierre ANTES de que el modelo procese este turno (si no, un "yes" ya lo movería de paso).
     const step = this.conversation.closingStep;
@@ -1437,6 +1455,10 @@ export class CallSession {
       // Dijo que sí a la lectura: falta el nombre (nunca suena a despedida).
       if (kind === 'confirm') return CONFIRM_LINES.name[this.language];
       const k = kind === 'none' ? 'order' : kind;
+      // Pidió un platillo que se reconoce tal cual en el menú: se repite ("Steak Bowl, writing that down."),
+      // para que se note que se le escuchó. Si no se reconoce con certeza, una frase de anotar.
+      if (k === 'order' && heardItem)
+        return ECHO_ITEM_LINE[this.language](heardItem);
       const list = FIRST_LINES[k][this.language];
       const used = this.firstLineUses[k] ?? 0;
       return list[used % list.length];
@@ -1477,6 +1499,8 @@ export class CallSession {
       const rot = FILLER_ROTATION[this.language];
       this.thinkingAck(controller, rot[(this.fillerCount - 1) % rot.length]);
     }, 500);
+    // Ya se sabe que pidió algo del menú: no se espera al clasificador (~0.7 s) para la frase de relleno.
+    if (heardItem) orderTool = true;
     if (ackMs > 0)
       thinking = setTimeout(() => {
         due = true;

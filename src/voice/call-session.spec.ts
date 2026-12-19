@@ -1041,7 +1041,7 @@ describe('CallSession: despedida', () => {
   });
 
   it.each([
-    [4_000, ['Hi', 'Still working on it.', 'Perfect, anything else?']],
+    [4_000, ['Hi', 'Writing that down.', 'Perfect, anything else?']],
     [500, ['Hi', 'Perfect, anything else?']],
   ])(
     'si guardar el pedido tarda %i ms, dice "Still working on it." a los 2 s solo cuando tarda',
@@ -1156,7 +1156,7 @@ describe('CallSession: despedida', () => {
       session.onSpeakEnded();
       session.onSpeakEnded();
       await jest.advanceTimersByTimeAsync(3_000);
-      expect(said).toEqual(['Hi', 'Still working on it.', 'Sure, added.']);
+      expect(said).toEqual(['Hi', 'Writing that down.', 'Sure, added.']);
       expect(asked).toHaveLength(2);
       expect(asked[1]).toContain('and a coke please');
       session.dispose();
@@ -1341,12 +1341,12 @@ describe('CallSession: despedida', () => {
       session.onSpeakEnded();
       session.onTranscript('two chicken hibachi and a steak hibachi', true);
       await jest.advanceTimersByTimeAsync(5_500);
-      expect(said).toEqual(['Hi', 'Still working on it.']);
+      expect(said).toEqual(['Hi', 'Writing that down.']);
       session.onSpeakEnded();
       await jest.advanceTimersByTimeAsync(2_000);
       expect(said).toEqual([
         'Hi',
-        'Still working on it.',
+        'Writing that down.',
         'Perfect, anything else?',
       ]);
       session.dispose();
@@ -1383,7 +1383,7 @@ describe('CallSession: despedida', () => {
   });
 
   it.each([
-    ['order', ['Hi', 'Still working on it.', 'Perfect, anything else?']],
+    ['order', ['Hi', 'Writing that down.', 'Perfect, anything else?']],
     [
       'change',
       ['Hi', 'Got it, let me fix that for you.', 'Perfect, anything else?'],
@@ -1492,7 +1492,7 @@ describe('CallSession: despedida', () => {
       }
       expect(said).toEqual([
         'Hi',
-        'Still working on it.',
+        'Writing that down.',
         "I'm still on it, one moment please.",
         'Almost there, thanks for your patience.',
         'Just a few more seconds.',
@@ -1564,7 +1564,7 @@ describe('CallSession: despedida', () => {
       expect(said).toEqual(['Hi']);
       // parcial tomado como final a los 2 s → se vuelve a pensar; la frase sale 3 s después (ackMs del helper)
       await jest.advanceTimersByTimeAsync(6_000);
-      expect(said).toEqual(['Hi', 'Still working on it.']);
+      expect(said).toEqual(['Hi', 'Writing that down.']);
       session.dispose();
     } finally {
       jest.useRealTimers();
@@ -1601,7 +1601,7 @@ describe('CallSession: despedida', () => {
           (t) =>
             t !== 'Anything else?' && t !== 'Would you like anything else?',
         ),
-      ).toEqual(['Hi', 'Still working on it.', 'Got it, one moment.']);
+      ).toEqual(['Hi', 'Writing that down.', 'Got it, adding that now.']);
       session.dispose();
     } finally {
       jest.useRealTimers();

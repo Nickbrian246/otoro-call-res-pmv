@@ -102,7 +102,7 @@ export class AiService {
               );
               return null;
             });
-    return new Conversation(
+    const conversation = new Conversation(
       this.openai,
       this.model,
       buildSystemPrompt(
@@ -126,5 +126,7 @@ export class AiService {
       },
       this.greeting(location),
     );
+    conversation.menuNames = items.map((i) => i.displayName);
+    return conversation;
   }
 }

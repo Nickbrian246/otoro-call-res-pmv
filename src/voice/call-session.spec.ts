@@ -1041,7 +1041,7 @@ describe('CallSession: despedida', () => {
   });
 
   it.each([
-    [4_000, ['Hi', 'Writing that down.', 'Perfect, anything else?']],
+    [4_000, ['Hi', 'Writing that down.', 'Anything else?']],
     [500, ['Hi', 'Perfect, anything else?']],
   ])(
     'si guardar el pedido tarda %i ms, dice "Still working on it." a los 2 s solo cuando tarda',
@@ -1344,11 +1344,7 @@ describe('CallSession: despedida', () => {
       expect(said).toEqual(['Hi', 'Writing that down.']);
       session.onSpeakEnded();
       await jest.advanceTimersByTimeAsync(2_000);
-      expect(said).toEqual([
-        'Hi',
-        'Writing that down.',
-        'Perfect, anything else?',
-      ]);
+      expect(said).toEqual(['Hi', 'Writing that down.', 'Anything else?']);
       session.dispose();
     } finally {
       jest.useRealTimers();
@@ -1383,13 +1379,10 @@ describe('CallSession: despedida', () => {
   });
 
   it.each([
-    ['order', ['Hi', 'Writing that down.', 'Perfect, anything else?']],
-    [
-      'change',
-      ['Hi', 'Got it, let me fix that for you.', 'Perfect, anything else?'],
-    ],
+    ['order', ['Hi', 'Writing that down.', 'Anything else?']],
+    ['change', ['Hi', 'Got it, let me fix that for you.', 'Anything else?']],
     ['none', ['Hi', 'Perfect, anything else?']],
-    ['done', ['Hi', 'Alright, just a second.', 'Perfect, anything else?']],
+    ['done', ['Hi', 'Alright, just a second.', 'Anything else?']],
   ] as const)(
     'clasificador "%s": la frase sale a tiempo aunque la herramienta llegue al final con la respuesta',
     async (kind, expected) => {
@@ -1496,7 +1489,7 @@ describe('CallSession: despedida', () => {
         "I'm still on it, one moment please.",
         'Almost there, thanks for your patience.',
         'Just a few more seconds.',
-        'Perfect, anything else?',
+        'Anything else?',
       ]);
       session.dispose();
     } finally {

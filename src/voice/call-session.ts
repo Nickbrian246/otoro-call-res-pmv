@@ -95,6 +95,8 @@ export interface CallSessionDeps {
     call: Omit<CallContext, 'locationId'>,
   ) => Promise<ConversationLike>;
   greeting: string;
+  /** Motor de supresión de ruido para el audio del cliente (Krisp…); sin valor, no se activa. */
+  noiseSuppression?: string;
   /** Esta llamada se está grabando: se detiene la grabación antes de transferir al gerente. */
   recording?: boolean;
   voice: Record<CallLanguage, VoiceLanguageConfig>;
@@ -730,6 +732,22 @@ export class CallSession {
         transferAvailable,
       });
       this.conversation.warmUp?.();
+      // Ruido de fondo del cliente (auditoría del 18 dic): se limpia antes de que llegue a Deepgram. Si falla, la
+      // llamada sigue igual.
+      const engine = this.deps.noiseSuppression;
+      if (engine && this.deps.commands.startSuppression)
+        void this.deps.commands
+          .startSuppression(this.id, engine)
+          .then(() =>
+            this.deps.log(
+              `[${this.id}] supresión de ruido activada (${engine})`,
+            ),
+          )
+          .catch((e: Error) =>
+            this.deps.error(
+              `[${this.id}] supresión de ruido no se activó: ${e.message}`,
+            ),
+          );
       if (this.deps.directToManager && transferAvailable) {
         // Si el gerente no contesta, onTransferFailed se disculpa y la IA sigue con la llamada.
         await this.speak(CALLBACK_GREETING);

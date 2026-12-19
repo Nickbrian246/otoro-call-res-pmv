@@ -559,6 +559,37 @@ describe('CallSession: el cliente habla mientras suena "One moment…" (transfer
   });
 });
 
+describe('CallSession: supresión de ruido', () => {
+  it('al contestar activa la supresión de ruido del cliente con el motor configurado', async () => {
+    const started: [string, string][] = [];
+    const { session, calls } = setup([]);
+    const s = session as unknown as {
+      deps: { noiseSuppression?: string; commands: CallCommands };
+    };
+    s.deps.noiseSuppression = 'Krisp';
+    s.deps.commands.startSuppression = (id, engine) => (
+      started.push([id, engine]),
+      Promise.resolve()
+    );
+    session.onAnswered();
+    await session.idle();
+    expect(started).toEqual([['v3:abc', 'Krisp']]);
+    expect(calls.some(([n]) => n === 'speak')).toBe(true);
+  });
+
+  it('si falla la supresión de ruido, la llamada sigue (saluda y escucha)', async () => {
+    const { session, names } = setup([]);
+    const s = session as unknown as {
+      deps: { noiseSuppression?: string; commands: CallCommands };
+    };
+    s.deps.noiseSuppression = 'Krisp';
+    s.deps.commands.startSuppression = () => Promise.reject(new Error('422'));
+    session.onAnswered();
+    await session.idle();
+    expect(names()).toEqual(['speak', 'startTranscription']);
+  });
+});
+
 describe('isQuestion', () => {
   it('una pregunta de verdad espera; "anything else?" no', () => {
     expect(isQuestion('Which roll did you want?')).toBe(true);

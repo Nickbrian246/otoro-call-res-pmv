@@ -94,6 +94,17 @@ export class TelnyxClient implements CallCommands {
     });
   }
 
+  /**
+   * Supresión de ruido solo en el audio que entra del cliente (no la voz de la IA). Se cobra por pierna por
+   * minuto: Krisp ~$0.005/min. https://developers.telnyx.com/api-reference/call-commands/noise-suppression-start
+   */
+  startSuppression(callControlId: string, engine: string) {
+    return this.command(callControlId, 'suppression_start', {
+      direction: 'inbound',
+      noise_suppression_engine: engine,
+    });
+  }
+
   stopTranscription(callControlId: string) {
     return this.command(callControlId, 'transcription_stop', {});
   }

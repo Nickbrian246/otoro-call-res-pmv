@@ -114,6 +114,8 @@ export interface CallSessionDeps {
    * varios "finales" ("Can I get," … "a steak and shrimp"): se juntan hasta que de verdad se calle.
    */
   replyDelayMs?: number;
+  /** Colgar no antes de la hora estimada en que termina la despedida (producción: true). */
+  guardSpeechEnd?: boolean;
   /** Ver THINKING_ACK_MS (las pruebas lo prenden). */
   thinkingAckMs?: number;
   /** Silencio del cliente (ms) tras el que la IA hace una última pregunta ("Anything else?"). 0 = nunca. */
@@ -607,7 +609,13 @@ export const TELNYX_SPEAK_LAG_MS = 800;
  * El relleno se cancela si la IA grande contesta antes de que empiece a sonar, pero solo dentro de este tiempo
  * desde que se mandó: más tarde podría estar empezando a sonar y se cortaría a media palabra.
  */
-export const FILLER_CANCEL_WINDOW_MS = 800;
+// Desactivado (0): el aviso de Telnyx de que ya empezó a sonar llega tarde, así que la cancelación cortaba el
+// relleno a media palabra y su fin de voz extra hacía colgar antes de terminar la despedida (prueba del 19 dic,
+// 01:35). Ahora un relleno ya mandado siempre termina y la respuesta va después, en cola: nunca se enciman ni
+// se cortan. (Si la respuesta llega antes de mandarlo, el relleno no se manda.)
+export const FILLER_CANCEL_WINDOW_MS = 0;
+/** Lo que tarda en decirse una palabra (voz de Telnyx, ~2.6 palabras/s): para estimar cuándo termina una frase. */
+export const MS_PER_SPOKEN_WORD = 380;
 /** Silencio entre una frase de relleno y la siguiente: se oye a los 2.5 s (Nick, 18 dic). */
 export const FILLER_GAP_MIN_MS = 2_500 - TELNYX_SPEAK_LAG_MS;
 export const FILLER_GAP_MAX_MS = 2_500 - TELNYX_SPEAK_LAG_MS;
@@ -1195,6 +1203,8 @@ export class CallSession {
 
   /** Cuándo se mandó cada speak que todavía no termina de sonar (para medir la demora de Telnyx). */
   private speakSentAt: number[] = [];
+  /** Cuándo debería terminar de sonar lo último que se mandó (estimado): colgar nunca antes de esto. */
+  private estSpeechEndAt = 0;
   private speakStartedAt = 0;
 
   /** call.speak.started: cuánto tardó Telnyx en empezar a sonar la frase desde que se mandó. */
@@ -1937,6 +1947,15 @@ export class CallSession {
     // Con stop=all Telnyx descarta la cola: solo queda pendiente este speak.
     this.pendingSpeech = stop ? 1 : this.pendingSpeech + 1;
     const entry = { text, filler: !!opts.filler };
+    {
+      const now = Date.now();
+      const words = text.trim().split(/\s+/).length;
+      this.estSpeechEndAt =
+        (stop
+          ? now + TELNYX_SPEAK_LAG_MS
+          : Math.max(this.estSpeechEndAt, now + TELNYX_SPEAK_LAG_MS)) +
+        words * MS_PER_SPOKEN_WORD;
+    }
     this.speaking = stop ? [entry] : [...this.speaking, entry];
     this.speakSentAt = stop ? [Date.now()] : [...this.speakSentAt, Date.now()];
     try {
@@ -2011,8 +2030,14 @@ export class CallSession {
     const grace = this.conversation?.orderConfirmed
       ? 0
       : (this.deps.hangupGraceMs ?? HANGUP_GRACE_MS);
-    if (this.after !== 'hangup' || grace <= 0) return this.runAfter();
-    this.afterTimer = setTimeout(() => this.runAfter(), grace);
+    // Colgar: nunca antes de que termine de sonar la despedida, aunque el conteo de fines de voz se adelante
+    // (prueba del 19 dic, 01:35: colgó a media frase).
+    const wait =
+      this.after === 'hangup' && this.deps.guardSpeechEnd
+        ? Math.max(grace, this.estSpeechEndAt - Date.now())
+        : grace;
+    if (wait <= 0) return this.runAfter();
+    this.afterTimer = setTimeout(() => this.runAfter(), wait);
   }
 
   private runAfter(): void {

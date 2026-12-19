@@ -1489,6 +1489,7 @@ describe('CallSession: despedida', () => {
         "I'm still on it, one moment please.",
         'Almost there, thanks for your patience.',
         'Just a few more seconds.',
+        'Thanks for waiting, nearly done.',
         'Anything else?',
       ]);
       session.dispose();

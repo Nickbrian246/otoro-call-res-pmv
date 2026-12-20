@@ -1036,6 +1036,9 @@ export class CallSession {
       this.heldDuringReadback.push(said);
       return;
     }
+    // Red de seguridad: candado puesto sin ninguna respuesta en camino que lo vaya a quitar.
+    if (this.holdingReply && !this.current)
+      this.releaseHeld('sin respuesta en camino');
     if (this.holdingReply) {
       // El cliente empezó a hablar mientras suena la frase de relleno: lo que venga después la corta (stop
       // "all") y no suena otra mientras habla (Nick, 18 dic: "se debe cancelar si el usuario está hablando").
@@ -1769,6 +1772,10 @@ export class CallSession {
           if (
             !isMark &&
             isQuestion(line) &&
+            // Solo preguntas de opción ("¿el Shrimp Bowl o el Steak Bowl?"). Una pregunta del pedido (término,
+            // nombre) se dice tal cual: "Sorry, could you repeat that?" ahí costó dos pedidos (Hoover, 19 dic,
+            // 2:10 y 4:45 pm: el cliente ya lo había dicho y colgó).
+            /\bor\b|\bo\b/i.test(line) &&
             Date.now() - this.lastSpokenAt < REPEAT_QUESTION_MS &&
             sameQuestion(lastQuestionOf(prevSpoken), line)
           ) {
@@ -1903,8 +1910,30 @@ export class CallSession {
       await this.speak(line);
       return;
     } finally {
-      if (this.current === controller) this.current = undefined;
+      if (this.current === controller) {
+        this.current = undefined;
+        this.releaseHeld('terminó la apertura');
+      }
     }
+  }
+
+  /**
+   * Suelta lo que se guardó "para atender después" cuando ya no hay respuesta en camino que lo atienda
+   * (Hoover, 19 dic, 4:45 pm: un "Hello?" durante la apertura dejó el candado puesto y el cliente pidió
+   * 100 s sin respuesta).
+   */
+  private releaseHeld(why: string): void {
+    if (!this.holdingReply) return;
+    this.holdingReply = false;
+    this.stillHereFor = undefined;
+    const held = this.heldTranscripts.splice(0);
+    if (!held.length || this.ended) return;
+    this.deps.log(
+      `[${this.id}] se suelta lo guardado (${why}): ${held.join(' ')}`,
+    );
+    this.heard.push(...held);
+    this.lastHeardAt = Date.now();
+    this.scheduleReply();
   }
 
   /** El modelo sigue pensando y no ha sonado nada: "Got it." (ver THINKING_ACK_MS). */

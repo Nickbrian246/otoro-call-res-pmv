@@ -248,3 +248,34 @@ describe('Repetición de llamadas reales (apertura con IA chica)', () => {
       process.stdout.write(report.join('\n') + '\n');
   });
 });
+
+describe('Hoover 19 dic 4:45 pm: "Hello?" durante la apertura no deja el candado puesto', () => {
+  beforeEach(() => jest.useFakeTimers({ now: 0 }));
+  afterEach(() => jest.useRealTimers());
+
+  it('lo que pide después de "Sure, go ahead." se contesta en segundos, no 100 s después', async () => {
+    const r = await replay({
+      name: 'Hoover 4:45 pm (+12055685069)',
+      greetingEnds: 3.3,
+      events: [
+        [15.0, "I'd like to place a order for pickup."],
+        [16.7, 'Hello?'],
+        [28.4, "I'd like", true],
+        [30.2, 'a chicken and shrimp combo with fried rice.'],
+        [48.1, 'A steak and shrimp combo with fried rice.'],
+        [60.2, 'And a chicken and shrimp combo with white rice.'],
+        [72.9, "And that's it."],
+      ],
+    });
+    const firstOrder = r.timeline.find(
+      (l) => /modelo grande/.test(l) && /chicken and shrimp combo/i.test(l),
+    );
+    expect(firstOrder).toBeDefined();
+    expect(parseFloat(firstOrder!)).toBeLessThan(36);
+    // Cada cosa que pidió llegó al modelo grande antes de que dijera "that's it".
+    const steak = r.timeline.find(
+      (l) => /modelo grande/.test(l) && /steak and shrimp/i.test(l),
+    );
+    expect(steak && parseFloat(steak)).toBeLessThan(55);
+  });
+});

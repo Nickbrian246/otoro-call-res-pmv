@@ -242,6 +242,78 @@ describe('Misma pregunta seguida: "Sorry, could you repeat that?"', () => {
   });
 });
 
+describe('Misma pregunta del pedido (Hoover 19 dic, 4:45 pm): se dice tal cual', () => {
+  beforeEach(() => jest.useFakeTimers({ now: 0 }));
+  afterEach(() => jest.useRealTimers());
+  it('el término del steak otra vez no se cambia por "Sorry, could you repeat that?"', async () => {
+    const said: [number, string][] = [];
+    const answers = [
+      'How would you like the steak cooked?',
+      'Sorry, I have your order. How would you like the steak cooked?',
+    ];
+    const ref: { s?: CallSession } = {};
+    const voice = { sttLanguage: 'en', ttsLanguage: 'en-US', ttsVoice: 'v' };
+    const session = new CallSession(
+      { callControlId: 'v3:q', from: '+1', to: '+2' },
+      {
+        commands: {
+          answer: () => Promise.resolve(),
+          speak: (_id, text) => {
+            said.push([Date.now(), text]);
+            setTimeout(() => ref.s?.onSpeakEnded(), 800);
+            return Promise.resolve();
+          },
+          startTranscription: () => Promise.resolve(),
+          stopTranscription: () => Promise.resolve(),
+          transfer: () => Promise.resolve(),
+          hangup: () => Promise.resolve(),
+        },
+        startConversation: () =>
+          Promise.resolve({
+            language: 'en' as const,
+            reply: (_t: string, h: ReplyHandlers) => {
+              const a = answers.shift() ?? 'Okay.';
+              h.onToken(a);
+              return Promise.resolve({
+                spoken: a,
+                endCall: false,
+                transfer: false,
+              });
+            },
+          }),
+        greeting: 'Hi',
+        voice: { en: voice, es: voice },
+        stt: { engine: 'Deepgram', model: 'nova-3' },
+        silenceMs: 0,
+        pauseMs: 0,
+        replyDelayMs: 0,
+        hangupGraceMs: 0,
+        thinkingAckMs: 0,
+        transferTarget: () => Promise.resolve(null),
+        log: () => undefined,
+        error: () => undefined,
+      },
+    );
+    ref.s = session;
+    session.onAnswered();
+    await jest.advanceTimersByTimeAsync(1000);
+    session.onTranscript('a steak and shrimp combo', true);
+    await jest.advanceTimersByTimeAsync(3000);
+    const t = Date.now();
+    session.onTranscript('I already gave you', true);
+    await jest.advanceTimersByTimeAsync(4000);
+    const texts = said.map(([, x]) => x);
+    expect(texts).toEqual([
+      'Hi',
+      'How would you like the steak cooked?',
+      'Sorry, I have your order.',
+      'How would you like the steak cooked?',
+    ]);
+    void t;
+    session.dispose();
+  });
+});
+
 describe('Relleno y respuesta nunca encimados (Nick, 19 dic)', () => {
   beforeEach(() => jest.useFakeTimers({ now: 0 }));
   afterEach(() => jest.useRealTimers());

@@ -117,15 +117,19 @@ describe('Relleno con contexto', () => {
     return { session, said };
   }
 
-  it('repite el platillo reconocido; se manda 1.2 s después de que el cliente termina (se oye a los ~2 s)', async () => {
+  it('no repite el platillo (Homewood 19 dic 3:41); se manda 1.2 s después de que el cliente termina (se oye a los ~2 s)', async () => {
     const { session, said } = run('Steak Bowl');
     session.onAnswered();
     await jest.advanceTimersByTimeAsync(600);
     const t0 = Date.now();
     session.onTranscript('Can I get a steak bowl?', true);
     await jest.advanceTimersByTimeAsync(5000);
-    const filler = said.find(([, t]) => /writing that down/.test(t));
-    expect(filler?.[1]).toBe('Steak Bowl, writing that down.');
+    const filler = said.find(([, t]) => /writing that down/i.test(t));
+    expect(filler?.[1]).toBe('Writing that down.');
+    // Nunca el nombre del platillo en el relleno.
+    expect(
+      said.some(([, t]) => /steak bowl/i.test(t) && /writing/i.test(t)),
+    ).toBe(false);
     expect(filler![0] - t0).toBeGreaterThanOrEqual(1100);
     expect(filler![0] - t0).toBeLessThanOrEqual(1300);
   });
@@ -376,7 +380,7 @@ describe('Relleno y respuesta nunca encimados (Nick, 19 dic)', () => {
     session.onTranscript('can I get a steak bowl', true);
     await jest.advanceTimersByTimeAsync(4000);
     const reply = sent.find((x) => /anything else/i.test(x.text));
-    expect(sent.some((x) => /writing that down/.test(x.text))).toBe(true);
+    expect(sent.some((x) => /writing that down/i.test(x.text))).toBe(true);
     expect(reply?.stop).toBeUndefined();
     session.dispose();
   });

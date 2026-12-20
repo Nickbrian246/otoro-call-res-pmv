@@ -540,11 +540,6 @@ export const LEAD_ACK =
  * Primera frase de cada turno según el tipo: va rotando durante la llamada para no repetir la misma
  * turno tras turno (Nick, 18 dic). La primera de cada lista es la de siempre.
  */
-/** Relleno al pedir un platillo reconocido: lo repite (Nick, 18 dic: "algo que lea el contexto"). */
-export const ECHO_ITEM_LINE: Record<CallLanguage, (item: string) => string> = {
-  en: (item) => `${item}, writing that down.`,
-  es: (item) => `${item}, lo anoto.`,
-};
 export const FIRST_LINES: Record<
   'order' | 'change' | 'question' | 'done',
   Record<CallLanguage, string[]>
@@ -1623,10 +1618,9 @@ export class CallSession {
       // Dijo que sí a la lectura: falta el nombre (nunca suena a despedida).
       if (kind === 'confirm') return CONFIRM_LINES.name[this.language];
       const k = kind === 'none' ? 'order' : kind;
-      // Pidió un platillo que se reconoce tal cual en el menú: se repite ("Steak Bowl, writing that down."),
-      // para que se note que se le escuchó. Si no se reconoce con certeza, una frase de anotar.
-      if (k === 'order' && heardItem)
-        return ECHO_ITEM_LINE[this.language](heardItem);
+      // El relleno nunca repite el platillo: decía uno solo de varios ("Hibachi Salmon, writing that down."
+      // tras "steak special and salmon special") y el cliente creyó que faltaba el otro y lo volvió a pedir
+      // (Homewood, 19 dic, 3:41 pm: quedaron dos steaks y canceló). La IA grande dice "Anything else?".
       const list = FIRST_LINES[k][this.language];
       const used = this.firstLineUses[k] ?? 0;
       return list[used % list.length];

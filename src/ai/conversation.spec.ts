@@ -101,7 +101,7 @@ function setup(
           JSON.parse(message.content) as { ok: boolean; error?: string },
       );
   };
-  return { say, submit, languages, toolResults, conversation };
+  return { say, submit, languages, toolResults, conversation, create };
 }
 
 describe('Conversation', () => {
@@ -1197,5 +1197,53 @@ describe('keepConfirmedName', () => {
     ['Ana', '', 'Ana', 'Ana'],
   ])('%s (preguntó %s, dijo "%s") → %s', (name, asked, said, expected) => {
     expect(keepConfirmedName(name, asked, said)).toBe(expected);
+  });
+});
+
+describe('Conversation: confirm_order rechazado sin bucle (Harrison, Homewood 19 dic)', () => {
+  it('al segundo rechazo igual ya no hay herramientas: el modelo le habla al cliente', async () => {
+    const { say, create } = setup([
+      {
+        tools: [
+          [
+            'set_order_item',
+            { line_number: 0, item_id: 1, quantity: 1, notes: '' },
+          ],
+        ],
+      },
+      { say: 'Perfect, anything else?' },
+      // Sin lectura ni sí: confirm_order se rechaza por lo mismo dos veces.
+      { tools: [['confirm_order', { customer_name: 'Harrison' }]] },
+      { tools: [['confirm_order', { customer_name: 'Harrison' }]] },
+      { say: 'Does that sound right?' },
+    ]);
+    await say('a california roll');
+    const r = await say('Harrison');
+    expect(r.heard).toBe('Does that sound right?');
+    const last = create.mock.calls.at(-1) as unknown as [
+      { tool_choice?: string },
+    ];
+    expect(last[0].tool_choice).toBe('none');
+  });
+
+  it('si se acaban las vueltas sin decir nada, nunca se queda callada', async () => {
+    const loop = Array.from({ length: 8 }, () => ({
+      tools: [['get_order', {}]] as [string, Record<string, unknown>][],
+    }));
+    const { say } = setup([
+      {
+        tools: [
+          [
+            'set_order_item',
+            { line_number: 0, item_id: 1, quantity: 1, notes: '' },
+          ],
+        ],
+      },
+      { say: 'Perfect, anything else?' },
+      ...loop,
+    ]);
+    await say('a california roll');
+    const r = await say('hmm');
+    expect(r.heard.trim().length).toBeGreaterThan(0);
   });
 });

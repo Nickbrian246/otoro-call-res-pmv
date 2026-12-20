@@ -465,6 +465,17 @@ export function isClosingAck(text: string): boolean {
 export function looksUnfinished(text: string): boolean {
   const t = text.trim().toLowerCase();
   if (!t) return false;
+  // Un "No." solo es una respuesta completa, no un "no vegetables…" a medias: contestaba 4 s tarde
+  // (Homewood, 19 dic, 3:41 pm: tras cada "No." la IA tardó 5-6 s y el cliente canceló).
+  if (
+    /^(?:no|nope|nah|no no|oh no|no sir|no ma'?am|no thanks?|no thank you)$/.test(
+      t
+        .replace(/[.?!,]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim(),
+    )
+  )
+    return false;
   if (/[,\-–—]$/.test(t)) return true;
   const last = t
     .replace(/[.?!]+$/, '')

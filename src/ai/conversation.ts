@@ -1234,7 +1234,7 @@ export class Conversation {
     }
     if (!this.reviewed) {
       throw new Error(
-        'The order changed since it was last read back. Using the order in the call state, tell the caller what changed and the new total, ask "Does that sound right?", and confirm only after they say yes.',
+        'The order changed since it was last read back. Using the order in the call state, say the whole order again in short (each dish with its quantity) and the new total before tax, ask "Does that sound right?", and confirm only after they say yes.',
       );
     }
 
@@ -1419,7 +1419,7 @@ export class Conversation {
       next = `Keep taking items. When the caller is done, first ask once how the meat is cooked for: ${missingDoneness(this.draft.snapshot().lines).join(', ')}. Then read the order back.`;
     else if (!readBack && this.everReadBack)
       next =
-        'The order changed after the read-back. Keep taking items; when the caller is done, tell them only what changed and the new total before tax, and ask "Does that sound right?".';
+        'The order changed after the read-back. Keep taking items; when the caller is done, say the whole order again in short (each dish with its quantity), then the new total before tax, and ask "Does that sound right?".';
     else if (!readBack)
       next =
         'If the caller already said they are done, read the order back now (no "anything else?"). Otherwise keep taking items, and when they are done (or ask to hear the order), read it back once and ask "Does that sound right?".';

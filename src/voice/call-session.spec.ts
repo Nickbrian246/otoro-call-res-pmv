@@ -717,6 +717,12 @@ describe('muletillas y frases a medias', () => {
     expect(looksUnfinished('can I get')).toBe(true);
     expect(looksUnfinished('Sesame chicken.')).toBe(false);
   });
+  it('un "No." solo es respuesta completa; "no" a media frase sigue a medias (Homewood 19 dic 3:41)', () => {
+    for (const t of ['No.', 'no', 'Nope.', 'No, thank you.', 'No. No.'])
+      expect([t, looksUnfinished(t)]).toEqual([t, false]);
+    for (const t of ['with no', 'Can I get it with no', 'extra rice and no'])
+      expect([t, looksUnfinished(t)]).toEqual([t, true]);
+  });
 });
 
 describe('CallSession: nadie contesta', () => {

@@ -71,6 +71,20 @@ export type TurnKind = (typeof TURN_KINDS)[number];
 
 export type CallLanguage = 'en' | 'es';
 
+/** El modelo gastó todas sus vueltas sin decir nada: nunca se queda callado (Harrison, Homewood 19 dic). */
+const STUCK_LINE: Record<CallLanguage, { confirm: string; other: string }> = {
+  en: {
+    confirm: 'Sorry about that. Does everything sound right with your order?',
+    other: 'Sorry, could you say that again?',
+  },
+  es: {
+    confirm: 'Disculpe. ¿Está todo correcto con su pedido?',
+    other: 'Disculpe, ¿me lo puede repetir?',
+  },
+};
+/** Misma herramienta rechazada por lo mismo estas veces en un turno: ya no se reintenta, se le habla al cliente. */
+const SAME_REJECT_LIMIT = 2;
+
 const FAREWELL: Record<CallLanguage, string> = {
   en: 'Thank you for calling. Have a great day!',
   es: 'Muchas gracias por llamar. ¡Que tenga un excelente día!',
@@ -669,6 +683,8 @@ export class Conversation {
     const confirmedBefore = this.confirmed;
     let endCall = false;
     let transfer = false;
+    const rejects = new Map<string, number>();
+    let toolsOff = false;
 
     for (
       let round = 0;
@@ -706,6 +722,7 @@ export class Conversation {
               { role: 'system' as const, content: this.stateNote() },
             ],
             tools: ORDER_TOOLS,
+            ...(toolsOff ? { tool_choice: 'none' as const } : {}),
             max_completion_tokens: MAX_REPLY_TOKENS,
             ...(reasoningParams(this.model) as object),
             stream: true,
@@ -835,6 +852,18 @@ export class Conversation {
         ) {
           allQuick = false;
         }
+        const failed = result as { ok?: boolean; error?: string };
+        if (failed.ok === false) {
+          const key = `${call.function.name}|${failed.error ?? ''}`;
+          const n = (rejects.get(key) ?? 0) + 1;
+          rejects.set(key, n);
+          if (n >= SAME_REJECT_LIMIT && !toolsOff) {
+            toolsOff = true;
+            this.logger.warn(
+              `${this.tag} ${call.function.name} rechazado ${n} veces por lo mismo: se le habla al cliente`,
+            );
+          }
+        }
       }
       // Un precio o total dicho junto con un cambio al pedido sería el de antes del cambio: no se dice.
       // El modelo vuelve a contestar con el total que ya calculó el servidor.
@@ -859,6 +888,20 @@ export class Conversation {
         if (this.orderKey() === versionBefore) this.noteReadBack(spoken);
         return { spoken, endCall: endCall || this.confirmed, transfer };
       }
+    }
+
+    // Se acabaron las vueltas sin decir nada (o sin poder usar herramientas): una frase corta, nunca silencio.
+    if (!spoken.trim() && !endCall && !transfer && !this.confirmed) {
+      const stuck = STUCK_LINE[this.language];
+      const line =
+        this.closingStep === 'readback' || this.closingStep === 'name'
+          ? stuck.confirm
+          : stuck.other;
+      this.logger.warn(`${this.tag} sin respuesta del modelo: "${line}"`);
+      onToken(line);
+      spoken = line;
+      this.history.push({ role: 'assistant', content: line });
+      this.noteReadBack(line);
     }
 
     // Recién confirmado: la despedida la dice el servidor (con número de pedido) y se cuelga al terminar.
@@ -1185,8 +1228,13 @@ export class Conversation {
           return { ok: false, error: `Unknown tool: ${name}` };
       }
     } catch (error) {
-      // El mensaje vuelve al modelo para que se corrija o le explique al cliente.
-      return { ok: false, error: (error as Error).message };
+      // El mensaje vuelve al modelo para que se corrija o le explique al cliente. Se registra el motivo
+      // (Harrison, Homewood 19 dic: confirm_order se rechazó 7 veces y no se sabía por qué).
+      const message = (error as Error).message;
+      this.logger.warn(
+        `${this.tag} ${name} rechazado: ${message.slice(0, 200)}`,
+      );
+      return { ok: false, error: message };
     }
   }
 

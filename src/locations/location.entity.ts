@@ -8,6 +8,7 @@ import {
 } from 'typeorm';
 import type { TicketSettings } from '../orders/ticket-settings';
 import type { Hours } from './hours';
+import type { Shortage } from './shortages';
 
 /**
  * Sucursal. Cada una tiene su menú, sus números de teléfono (la llamada entra por uno de ellos y así se sabe de
@@ -82,6 +83,10 @@ export class Location {
   /** Horario por día (ver hours.ts), lo pone el gerente en Staff Manager. null = sin horario. */
   @Column({ type: 'jsonb', nullable: true })
   hours: Hours | null;
+
+  /** Avisos temporales: lo que falta y hasta qué hora (ver shortages.ts). null = ninguno. */
+  @Column({ type: 'jsonb', nullable: true })
+  shortages: Shortage[] | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;

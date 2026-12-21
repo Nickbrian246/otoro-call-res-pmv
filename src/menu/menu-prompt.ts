@@ -1,3 +1,4 @@
+import { shortageFor, type Shortage } from '../locations/shortages';
 import { promptDetails } from './prompt-details';
 import {
   DEFAULT_CATEGORY_NAMES,
@@ -22,6 +23,7 @@ const DEFAULT_SECTIONS = MENU_CATEGORIES.map((slug) => ({
 export function formatMenuForPrompt(
   items: MenuItem[],
   categories: Pick<MenuCategory, 'slug' | 'name' | 'rules' | 'active'>[] = [],
+  shortages: Shortage[] | null = null,
 ): string {
   const sections = categories.length ? [...categories] : [...DEFAULT_SECTIONS];
   // Platillos con una categoría que no existe (no debería pasar): al final, para no perderlos.
@@ -37,17 +39,19 @@ export function formatMenuForPrompt(
       (item) => item.categoryName === category.slug,
     );
     if (inCategory.length === 0) continue;
-    const lines = inCategory.map((item) =>
-      [
+    const lines = inCategory.map((item) => {
+      const out = isSoldOut(item) ? undefined : shortageFor(shortages, item.id);
+      return [
         `- [id ${item.id}] ${item.displayName}: $${item.price.toFixed(2)}`,
         item.description && `ingredients: ${item.description}`,
         item.details && `details: ${promptDetails(item.details)}`,
         category.slug === 'sushi' && `sauces: ${item.extras ?? 'none'}`,
         isSoldOut(item) && 'SOLD OUT today',
+        out && `OUT RIGHT NOW: no ${out.what}`,
       ]
         .filter(Boolean)
-        .join(' | '),
-    );
+        .join(' | ');
+    });
     const rules = category.rules?.trim();
     out.push(
       `## ${category.name}\n${rules ? `Rules for this section: ${rules.replace(/\s*\n\s*/g, ' ')}\n` : ''}${lines.join('\n')}`,

@@ -7,6 +7,8 @@ import { OrderDraft } from '../orders/order-draft';
 import { CustomersService } from '../customers/customers.service';
 import { OrdersService } from '../orders/orders.service';
 import type { Location } from '../locations/location.entity';
+import { tzOf } from '../locations/hours';
+import { shortageLines } from '../locations/shortages';
 import { CallContext, Conversation } from './conversation';
 
 /** Tope de palabras para Deepgram (nova-3 acepta hasta 100). */
@@ -107,14 +109,15 @@ export class AiService {
       this.model,
       buildSystemPrompt(
         spokenRestaurantName(this.brand, location.name),
-        formatMenuForPrompt(items, categories),
+        formatMenuForPrompt(items, categories, location.shortages),
         this.pickupWaitFor(location),
         location.houseRules ?? '',
         location.address ?? '',
         location.nameHints ?? '',
         location.discounts ?? '',
+        shortageLines(location.shortages, tzOf(location.hours)),
       ),
-      new OrderDraft(items),
+      new OrderDraft(items, location.shortages, tzOf(location.hours)),
       this.orders,
       {
         ...call,

@@ -1,4 +1,10 @@
+import {
+  shortageFor,
+  shortageLines,
+  type Shortage,
+} from '../locations/shortages';
 import { isSoldOut, MenuItem } from '../menu/menu.entities';
+import { RESTAURANT_TZ } from './pickup-time';
 
 /**
  * Nombre del platillo en el pedido y el ticket. Los combos se llaman igual que otros platillos
@@ -60,7 +66,11 @@ export class OrderDraft {
   private nextLine = 1;
   private readonly orderAllergies: string[] = [];
 
-  constructor(menuItems: MenuItem[]) {
+  constructor(
+    menuItems: MenuItem[],
+    private readonly shortages: Shortage[] | null = null,
+    private readonly tz = RESTAURANT_TZ,
+  ) {
     this.menu = new Map(menuItems.map((item) => [item.id, item]));
   }
 
@@ -79,6 +89,13 @@ export class OrderDraft {
     if (isSoldOut(item)) {
       throw new Error(
         `${item.displayName} is sold out today. Tell the caller we're out of it today and suggest the closest item.`,
+      );
+    }
+    // Con la hora de este momento: si el aviso vence a media llamada, el platillo ya se puede anotar.
+    const missing = shortageFor(this.shortages, item.id);
+    if (missing) {
+      throw new Error(
+        `${item.displayName} can't be ordered right now: we're out of ${shortageLines([missing], this.tz)[0]}. It was NOT added. Kindly tell the caller and when it's back, and offer another dish.`,
       );
     }
     if (

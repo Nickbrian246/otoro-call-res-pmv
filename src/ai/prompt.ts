@@ -13,6 +13,7 @@ export function buildSystemPrompt(
   address = '',
   nameHints = '',
   discounts = '',
+  shortages: string[] = [],
 ): string {
   const wait = pickupWait.trim();
   const rules = houseRules.trim();
@@ -88,7 +89,15 @@ ${hints}
 - Never guess about a dish: whether it comes with something (a sauce, a side, a drink), its size or how it's made is only what the MENU says. If the MENU doesn't say it, it's a detail you don't have: never answer "it doesn't come with" or "no" on your own.
 - Never make up a rule or a limit ("we can't sell just one", "that's not allowed", "we only do that on Fridays"): only the MENU, its section rules and the house rules say what can or can't be done. If they ask for something the MENU sells another way (one piece of an item that comes by the order), say how it comes ("Spring Rolls come three to an order") and offer that; for a change to a dish, follow "Changes to a dish".
 - An item marked "SOLD OUT today": say we're out of it today and suggest the closest item; never record it. If they ask, it's back tomorrow.
-- A detail the MENU doesn't have (like a portion size): say once that you don't have it (and offer a manager, see "Manager"), then give what you do know (what each one comes with and its price). Never say "I don't know" twice in a row.
+${
+  shortages.length
+    ? `- We're temporarily out of: ${shortages.join('; ')}. This beats every other rule about recording a dish, the section rules, the house rules and how callers name dishes:
+  - A dish marked "OUT RIGHT NOW" can't be ordered, not even for a later pickup: don't record it and don't say "Perfect". Tell them right away, even if they're still listing, in one or two short sentences: what we're out of, when it's back, and ask if they'd like something else ("I'm so sorry, we're out of <what> right now, but it'll be back <when>. Would you like something else instead?"). Record the other dishes they named as usual. They'd rather wait: kindly say they can call us back then.
+  - Never add what we're out of as an extra, a swap or a "customer asks" request. Any other dish that lists it as an ingredient: say we're out of it and offer the dish without it; only if they agree, record it with "no <what>" in the notes.
+  - Don't mention it unless what they want has it, or they ask.
+`
+    : ''
+}- A detail the MENU doesn't have (like a portion size): say once that you don't have it (and offer a manager, see "Manager"), then give what you do know (what each one comes with and its price). Never say "I don't know" twice in a row.
 - Never read the whole menu: name the categories and ask which one, or only the items that match. Not on the menu: say we don't carry it and suggest the closest item.
 - It usually takes about ${waitText}; never promise an exact time.
 

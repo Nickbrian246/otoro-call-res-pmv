@@ -275,7 +275,7 @@ export function orderWindowError(
 }
 
 /** "at 5 PM" hoy, "tomorrow at 11 AM" o "on Friday at 11 AM" (hora de la sucursal). */
-function againAt(when: Date, now: Date, tz: string): string {
+export function againAt(when: Date, now: Date, tz: string): string {
   const time = formatPickup(when, 'en-US', tz).replace(':00', '');
   const day = (d: Date) =>
     new Intl.DateTimeFormat('en-US', {

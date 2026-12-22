@@ -260,7 +260,7 @@ describe('CallSession', () => {
     const state = decodeClientState<{ transferOf: string }>(
       (transfer[2] as { targetLegClientState: string }).targetLegClientState,
     );
-    expect(state).toEqual({ transferOf: 'v3:abc' });
+    expect(state).toEqual({ transferOf: 'v3:abc', attempt: 1 });
     expect(names()).toContain('stopTranscription');
 
     // Mientras se transfiere, lo que se oiga no lo contesta la IA.
@@ -526,6 +526,34 @@ describe('CallSession: el cliente habla mientras suena "One moment…" (transfer
     await t.session.idle();
     await t.session.idle(); // la transferencia fallida encola su frase al correr
     expect(t.names()).not.toContain('transfer');
+    expect(t.spoken().at(-1)).toMatch(/very busy.*call you back/);
+  });
+
+  it('lo que diga el cliente justo al empezar la transferencia no pide otra (Leeds, 21 dic.)', async () => {
+    const t = setup([transferStep, transferStep]);
+    await askForManager(t);
+    t.session.onSpeakEnded(); // termina "One moment…": arranca la transferencia
+    t.session.onTranscript('Hello?', true); // antes de que salga el comando
+    await t.session.idle();
+    await new Promise((r) => setTimeout(r, 30));
+    await t.session.idle();
+    expect(t.received).toEqual(['let me talk to a manager']);
+    expect(t.names().filter((n) => n === 'transfer')).toHaveLength(1);
+  });
+
+  it('el colgado de la pierna de otro intento no cuenta como "no contestó"', async () => {
+    const t = setup([transferStep]);
+    await askForManager(t);
+    t.session.onSpeakEnded();
+    await t.session.idle();
+    const speaks = t.spoken().length;
+    t.session.onTransferFailed('no contestó (originator_cancel)', 7);
+    await t.session.idle();
+    expect(t.spoken()).toHaveLength(speaks); // no dijo "very busy"
+    expect(t.names()).not.toContain('hangup');
+    // La pierna del intento actual sí cuenta.
+    t.session.onTransferFailed('no contestó (timeout)', 1);
+    await t.session.idle();
     expect(t.spoken().at(-1)).toMatch(/very busy.*call you back/);
   });
 

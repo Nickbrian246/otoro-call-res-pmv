@@ -145,6 +145,12 @@ export interface CallInfo {
 /** Estado que viaja en client_state de la pierna del gerente para reconocerla en sus webhooks. */
 export interface TransferLegState {
   transferOf: string;
+  /**
+   * Número de intento de transferencia de esta llamada. Un webhook de una pierna vieja (otro intento) no
+   * cuenta para el intento actual: Leeds, 21 dic. 1:20 PM, la pierna cancelada de un intento anterior se
+   * tomó como "el gerente no contestó" y se le dijo al cliente que le regresábamos la llamada.
+   */
+  attempt?: number;
 }
 
 /**
@@ -794,6 +800,8 @@ export class CallSession {
   private after?: 'hangup' | 'transfer';
   private afterTimer?: NodeJS.Timeout;
   private transferring = false;
+  /** Intento de transferencia en curso (ver TransferLegState.attempt). */
+  private transferAttempt = 0;
   /** Veces que se agendó colgar tras una despedida (ver onTranscript). */
   private goodbyes = 0;
   /** Cuándo se agendó colgar o transferir (ver HANGUP_MAX_POSTPONE_MS). */
@@ -1235,6 +1243,17 @@ export class CallSession {
   /** Contesta cuando el cliente lleva replyDelayMs sin decir nada (cada palabra reinicia la espera). */
   private scheduleReply(): void {
     clearTimeout(this.replyTimer);
+    // Transferencia ya pedida o en curso: lo que se haya guardado mientras la IA trabajaba ("Transfer me."
+    // repetido en modo escucha) no se le manda al modelo. En Leeds (21 dic. 1:20 PM) eso pidió otra
+    // respuesta, el modelo volvió a transferir y la segunda transferencia canceló la primera.
+    if (this.after === 'transfer' || this.transferring) {
+      if (this.heard.length)
+        this.deps.log(
+          `[${this.id}] cliente (esperando transferencia, no se contesta): ${this.heard.join(' ')}`,
+        );
+      this.heard = [];
+      return;
+    }
     const base = this.deps.replyDelayMs ?? 0;
     // Frase a medias ("Can I get", "and", "with…"): el cliente casi seguro sigue hablando. Se le da
     // UNFINISHED_WAIT_MS antes de contestar para no hablarle encima; una frase completa se contesta ya.
@@ -1479,8 +1498,9 @@ export class CallSession {
   }
 
   /** call.answered de la pierna del gerente: ahora sí contestó. La llamada ya es suya. */
-  onTransferAnswered(): void {
+  onTransferAnswered(attempt?: number): void {
     if (!this.transferring || this.ended) return;
+    if (this.staleLeg(attempt, 'contestó')) return;
     this.deps.log(`[${this.id}] transferida al gerente (contestó)`);
     this.dispose();
   }
@@ -1489,8 +1509,9 @@ export class CallSession {
    * La pierna del gerente colgó sin contestar (timeout, ocupado, rechazo) o no hay gerente: se le dice al
    * cliente que están muy ocupados y que le regresamos la llamada, y se cuelga.
    */
-  onTransferFailed(reason = 'no contestó'): void {
+  onTransferFailed(reason = 'no contestó', attempt?: number): void {
     if (!this.transferring || this.ended) return;
+    if (this.staleLeg(attempt, reason)) return;
     this.transferring = false;
     this.deps.log(
       `[${this.id}] el gerente ${reason}: se avisa que le regresamos la llamada`,
@@ -1503,6 +1524,15 @@ export class CallSession {
       await this.speak(line);
       this.scheduleAfter('hangup', line);
     });
+  }
+
+  /** Webhook de la pierna de un intento de transferencia anterior: se registra y no cambia nada. */
+  private staleLeg(attempt: number | undefined, what: string): boolean {
+    if (attempt === undefined || attempt === this.transferAttempt) return false;
+    this.deps.log(
+      `[${this.id}] pierna del gerente de un intento anterior (${attempt}, el actual es ${this.transferAttempt}) ${what}: se ignora`,
+    );
+    return true;
   }
 
   /** call.hangup en nuestra pierna. */
@@ -1834,7 +1864,15 @@ export class CallSession {
       // Solo si de verdad se oyó (una respuesta cortada no cuenta para "no repetir").
       if (!controller.signal.aborted) this.lastSpokenAt = Date.now();
       this.shortAck = isShortAck(result.spoken);
-      if (result.transfer) this.scheduleAfter('transfer', result.spoken);
+      // Ya se está transfiriendo (esta respuesta venía en camino cuando empezó la transferencia): no se
+      // agenda otra transferencia ni se cuelga. Una segunda transferencia cancela la primera pierna
+      // ("originator_cancel") y el cliente se queda sin gerente (Leeds, 21 dic. 1:20 PM).
+      if (this.transferring || this.after === 'transfer') {
+        if (result.transfer || result.endCall)
+          this.deps.log(
+            `[${this.id}] ya se está transfiriendo: no se repite la transferencia`,
+          );
+      } else if (result.transfer) this.scheduleAfter('transfer', result.spoken);
       else if (result.endCall) this.scheduleAfter('hangup', result.spoken);
     } catch (error) {
       if (controller.signal.aborted) {
@@ -2119,6 +2157,13 @@ export class CallSession {
 
   /** Cuelga o transfiere cuando termine de decirse lo pendiente (con tope por si no llega el evento). */
   private scheduleAfter(action: 'hangup' | 'transfer', spoken: string): void {
+    // Una transferencia ya pedida o en curso no se pide otra vez.
+    if (action === 'transfer' && (this.transferring || this.after === 'transfer')) {
+      this.deps.log(
+        `[${this.id}] transferencia ya pedida: no se agenda otra`,
+      );
+      return;
+    }
     this.after = action;
     this.afterSince = Date.now();
     if (action === 'hangup') this.goodbyes++;
@@ -2157,18 +2202,28 @@ export class CallSession {
     this.after = undefined;
     clearTimeout(this.afterTimer);
     if (!action || this.ended) return;
+    if (action === 'transfer') {
+      if (this.transferring) return;
+      // Desde aquí la llamada ya es del gerente: se marca enseguida (antes de buscar el número y mandar el
+      // comando) para que lo que diga el cliente mientras tanto ("Hello?") no le pida otra respuesta al
+      // modelo, que volvía a pedir la transferencia y cancelaba la primera (Leeds, 21 dic. 1:20 PM).
+      this.transferring = true;
+      this.current?.abort();
+      clearTimeout(this.replyTimer);
+      this.heard = [];
+    }
     this.enqueue(async () => {
       if (action === 'hangup') {
         await this.deps.commands.hangup(this.id);
         return;
       }
+      if (this.ended) return;
+      const attempt = ++this.transferAttempt;
       const target = await this.deps.transferTarget();
-      if (!target) {
-        this.transferring = true;
-        return this.onTransferFailed('no está configurado');
-      }
-      this.transferring = true;
-      this.deps.log(`[${this.id}] transfiriendo a ${target}`);
+      if (!target) return this.onTransferFailed('no está configurado', attempt);
+      this.deps.log(
+        `[${this.id}] transfiriendo a ${target}${attempt > 1 ? ` (intento ${attempt})` : ''}`,
+      );
       // La parte con el gerente no se graba. Si tarda o falla, se transfiere igual.
       if (this.deps.recording && this.deps.commands.stopRecording) {
         await Promise.race([
@@ -2190,11 +2245,12 @@ export class CallSession {
           timeoutSecs: 30,
           targetLegClientState: encodeClientState({
             transferOf: this.id,
+            attempt,
           } satisfies TransferLegState),
         });
       } catch (error) {
         this.deps.error(`[${this.id}] ${(error as Error).message}`);
-        this.onTransferFailed('no se pudo marcar');
+        this.onTransferFailed('no se pudo marcar', attempt);
       }
     });
   }

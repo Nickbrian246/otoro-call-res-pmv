@@ -274,7 +274,9 @@ export class CallSessionsService implements OnApplicationShutdown {
         // Contestó el gerente (pierna de la transferencia): hasta aquí la llamada cuenta como transferida.
         if (transferLeg?.transferOf) {
           this.reports.callTransferred(transferLeg.transferOf);
-          this.sessions.get(transferLeg.transferOf)?.onTransferAnswered();
+          this.sessions
+            .get(transferLeg.transferOf)
+            ?.onTransferAnswered(transferLeg.attempt);
           return;
         }
         const closed = this.closedCalls.get(id);
@@ -371,6 +373,7 @@ export class CallSessionsService implements OnApplicationShutdown {
             .get(transferLeg.transferOf)
             ?.onTransferFailed(
               `no contestó (${payload.hangup_cause ?? 'sin causa'})`,
+              transferLeg.attempt,
             );
           return;
         }

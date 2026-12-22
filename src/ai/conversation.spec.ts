@@ -1309,3 +1309,80 @@ describe('Conversation: confirm_order rechazado sin bucle (Harrison, Homewood 19
     expect(r.heard.trim().length).toBeGreaterThan(0);
   });
 });
+
+describe('Conversation: stream cancelado y transferencia fallida (Leeds 21 dic.)', () => {
+  function build(create: jest.Mock) {
+    return new Conversation(
+      { chat: { completions: { create } } } as unknown as OpenAI,
+      'test-model',
+      'system',
+      new OrderDraft(menu),
+      { submit: jest.fn() },
+      {
+        callId: 'CA1',
+        locationId: 1,
+        customerPhone: '+10000000000',
+        transferAvailable: true,
+        caller: null,
+        hours: null,
+      },
+      'Otoro, what can I get you?',
+    );
+  }
+
+  it('un stream cancelado a media herramienta no la ejecuta ni sigue a otra vuelta', async () => {
+    const controller = new AbortController();
+    const create = jest.fn(() =>
+      Promise.resolve(
+        (async function* () {
+          await Promise.resolve();
+          yield {
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: 'call_1',
+                      function: {
+                        name: 'transfer_to_manager',
+                        arguments: '{"reason":"Caller',
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          };
+          // El cliente habló encima: se cancela y el SDK termina el stream sin error.
+          controller.abort();
+        })(),
+      ),
+    );
+    const conversation = build(create);
+    await expect(
+      conversation.reply(
+        'Transfer me.',
+        { onToken: () => undefined, onLanguage: () => undefined },
+        controller.signal,
+      ),
+    ).rejects.toThrow();
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('tras una transferencia fallida, no se vuelve a transferir', async () => {
+    const { client, create } = scriptedOpenAI([
+      { tools: [['transfer_to_manager', { reason: 'again' }]] },
+      { say: 'I can take your order now, or have someone call you back.' },
+    ]);
+    const conversation = build(create);
+    void client;
+    conversation.noteTransferFailed("I'm sorry, the manager couldn't pick up.");
+    const r = await conversation.reply(
+      'Transfer me.',
+      { onToken: () => undefined, onLanguage: () => undefined },
+      new AbortController().signal,
+    );
+    expect(r.transfer).toBe(false);
+  });
+});

@@ -269,14 +269,15 @@ describe('CallSession', () => {
 
     session.onTransferFailed();
     await session.idle();
-    expect(spoken().at(-1)).toMatch(/very busy.*call you back/);
-    expect(names()).not.toContain('hangup');
-    // Termina de sonar el aviso: se cuelga (tras la espera corta) y no se vuelve a escuchar.
+    expect(spoken().at(-1)).toMatch(
+      /couldn't pick up.*take your order.*call you back/,
+    );
+    // No contestó: se vuelve a escuchar normal y no se cuelga (decisión de Nick, 22 dic).
     session.onSpeakEnded();
     await new Promise((r) => setTimeout(r, 30));
     await session.idle();
-    expect(names().at(-1)).toBe('hangup');
-    expect(names().filter((n) => n === 'startTranscription')).toHaveLength(1);
+    expect(names()).not.toContain('hangup');
+    expect(names().filter((n) => n === 'startTranscription')).toHaveLength(2);
   });
 
   it('si se está grabando, detiene la grabación antes de transferir (sin grabación, no la toca)', async () => {
@@ -526,7 +527,7 @@ describe('CallSession: el cliente habla mientras suena "One moment…" (transfer
     await t.session.idle();
     await t.session.idle(); // la transferencia fallida encola su frase al correr
     expect(t.names()).not.toContain('transfer');
-    expect(t.spoken().at(-1)).toMatch(/very busy.*call you back/);
+    expect(t.spoken().at(-1)).toMatch(/couldn't pick up.*call you back/);
   });
 
   it('lo que diga el cliente justo al empezar la transferencia no pide otra (Leeds, 21 dic.)', async () => {
@@ -549,12 +550,12 @@ describe('CallSession: el cliente habla mientras suena "One moment…" (transfer
     const speaks = t.spoken().length;
     t.session.onTransferFailed('no contestó (originator_cancel)', 7);
     await t.session.idle();
-    expect(t.spoken()).toHaveLength(speaks); // no dijo "very busy"
+    expect(t.spoken()).toHaveLength(speaks); // no dijo "couldn't pick up"
     expect(t.names()).not.toContain('hangup');
     // La pierna del intento actual sí cuenta.
     t.session.onTransferFailed('no contestó (timeout)', 1);
     await t.session.idle();
-    expect(t.spoken().at(-1)).toMatch(/very busy.*call you back/);
+    expect(t.spoken().at(-1)).toMatch(/couldn't pick up.*call you back/);
   });
 
   it('no transfiere dos veces si termina la voz y luego vence el tope', async () => {

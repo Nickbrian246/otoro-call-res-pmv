@@ -2158,10 +2158,11 @@ export class CallSession {
   /** Cuelga o transfiere cuando termine de decirse lo pendiente (con tope por si no llega el evento). */
   private scheduleAfter(action: 'hangup' | 'transfer', spoken: string): void {
     // Una transferencia ya pedida o en curso no se pide otra vez.
-    if (action === 'transfer' && (this.transferring || this.after === 'transfer')) {
-      this.deps.log(
-        `[${this.id}] transferencia ya pedida: no se agenda otra`,
-      );
+    if (
+      action === 'transfer' &&
+      (this.transferring || this.after === 'transfer')
+    ) {
+      this.deps.log(`[${this.id}] transferencia ya pedida: no se agenda otra`);
       return;
     }
     this.after = action;

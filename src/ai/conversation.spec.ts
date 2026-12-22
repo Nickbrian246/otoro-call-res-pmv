@@ -207,7 +207,10 @@ describe('Conversation', () => {
           {
             index: 0,
             id: 'call_a',
-            function: { name: 'transfer_to_manager', arguments: '{"reason":"Caller' },
+            function: {
+              name: 'transfer_to_manager',
+              arguments: '{"reason":"Caller',
+            },
           },
         ],
       },
@@ -248,9 +251,9 @@ describe('Conversation', () => {
   });
 
   it('parseToolArgs: transfer nunca falla por argumentos cortados; las demás sí avisan', () => {
-    expect(parseToolArgs('transfer_to_manager', '{"reason":"caller as')).toEqual(
-      {},
-    );
+    expect(
+      parseToolArgs('transfer_to_manager', '{"reason":"caller as'),
+    ).toEqual({});
     expect(() => parseToolArgs('set_order_item', '{"item_id":')).toThrow();
     expect(parseToolArgs('end_call', '')).toEqual({});
   });

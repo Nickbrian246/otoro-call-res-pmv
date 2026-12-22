@@ -11,6 +11,7 @@ import {
   Conversation,
   reasoningParams,
   keepConfirmedName,
+  parseToolArgs,
 } from './conversation';
 
 type Turn = { say?: string; tools?: [name: string, args: object][] };
@@ -194,6 +195,67 @@ describe('Conversation', () => {
     const last = await say('nada, gracias');
     expect(last.endCall).toBe(true);
     expect(last.heard).toMatch(/Muchas gracias/);
+  });
+
+  it('transfer_to_manager con argumentos cortados igual transfiere, sin otra vuelta (Leeds, 21 dic.)', async () => {
+    const { client: base, create } = scriptedOpenAI([]);
+    void base;
+    const chunks = [
+      { content: "One moment, I'll connect you with a manager." },
+      {
+        tool_calls: [
+          {
+            index: 0,
+            id: 'call_a',
+            function: {
+              name: 'transfer_to_manager',
+              arguments: '{"reason":"Caller',
+            },
+          },
+        ],
+      },
+    ];
+    create.mockImplementation(() =>
+      Promise.resolve(
+        (async function* () {
+          for (const delta of chunks) {
+            await Promise.resolve();
+            yield { choices: [{ delta }] };
+          }
+        })(),
+      ),
+    );
+    const conversation = new Conversation(
+      { chat: { completions: { create } } } as unknown as OpenAI,
+      'test-model',
+      'system',
+      new OrderDraft(menu),
+      { submit: jest.fn() },
+      {
+        callId: 'CA1',
+        locationId: 1,
+        customerPhone: '+10000000000',
+        transferAvailable: true,
+        caller: null,
+        hours: null,
+      },
+      'Otoro Hibachi Leeds, what can I get you?',
+    );
+    const result = await conversation.reply(
+      'transfer me',
+      { onToken: () => undefined, onLanguage: () => undefined },
+      new AbortController().signal,
+    );
+    expect(result).toMatchObject({ transfer: true, endCall: false });
+    expect(create).toHaveBeenCalledTimes(1); // no hubo otra vuelta por un error
+  });
+
+  it('parseToolArgs: transfer nunca falla por argumentos cortados; las demás sí avisan', () => {
+    expect(
+      parseToolArgs('transfer_to_manager', '{"reason":"caller as'),
+    ).toEqual({});
+    expect(() => parseToolArgs('set_order_item', '{"item_id":')).toThrow();
+    expect(parseToolArgs('end_call', '')).toEqual({});
   });
 
   it('transfiere a un gerente solo si hay uno disponible', async () => {
@@ -1245,5 +1307,82 @@ describe('Conversation: confirm_order rechazado sin bucle (Harrison, Homewood 19
     await say('a california roll');
     const r = await say('hmm');
     expect(r.heard.trim().length).toBeGreaterThan(0);
+  });
+});
+
+describe('Conversation: stream cancelado y transferencia fallida (Leeds 21 dic.)', () => {
+  function build(create: jest.Mock) {
+    return new Conversation(
+      { chat: { completions: { create } } } as unknown as OpenAI,
+      'test-model',
+      'system',
+      new OrderDraft(menu),
+      { submit: jest.fn() },
+      {
+        callId: 'CA1',
+        locationId: 1,
+        customerPhone: '+10000000000',
+        transferAvailable: true,
+        caller: null,
+        hours: null,
+      },
+      'Otoro, what can I get you?',
+    );
+  }
+
+  it('un stream cancelado a media herramienta no la ejecuta ni sigue a otra vuelta', async () => {
+    const controller = new AbortController();
+    const create = jest.fn(() =>
+      Promise.resolve(
+        (async function* () {
+          await Promise.resolve();
+          yield {
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: 'call_1',
+                      function: {
+                        name: 'transfer_to_manager',
+                        arguments: '{"reason":"Caller',
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          };
+          // El cliente habló encima: se cancela y el SDK termina el stream sin error.
+          controller.abort();
+        })(),
+      ),
+    );
+    const conversation = build(create);
+    await expect(
+      conversation.reply(
+        'Transfer me.',
+        { onToken: () => undefined, onLanguage: () => undefined },
+        controller.signal,
+      ),
+    ).rejects.toThrow();
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('tras una transferencia fallida, no se vuelve a transferir', async () => {
+    const { client, create } = scriptedOpenAI([
+      { tools: [['transfer_to_manager', { reason: 'again' }]] },
+      { say: 'I can take your order now, or have someone call you back.' },
+    ]);
+    const conversation = build(create);
+    void client;
+    conversation.noteTransferFailed("I'm sorry, the manager couldn't pick up.");
+    const r = await conversation.reply(
+      'Transfer me.',
+      { onToken: () => undefined, onLanguage: () => undefined },
+      new AbortController().signal,
+    );
+    expect(r.transfer).toBe(false);
   });
 });

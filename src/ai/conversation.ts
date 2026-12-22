@@ -317,6 +317,24 @@ const QUICK_TOOLS = new Set([
   'remove_allergy',
 ]);
 
+/**
+ * Argumentos de una herramienta. transfer_to_manager solo lleva el motivo para los registros: unos argumentos
+ * cortados nunca deben impedir la transferencia que pidió el cliente (Leeds 21 dic. 1:20 PM y Homewood 20 dic.
+ * 7:35 PM: "Unterminated string in JSON", la transferencia se rechazó y el modelo la volvió a pedir).
+ */
+export function parseToolArgs(
+  name: string,
+  rawArgs: string,
+): Record<string, unknown> {
+  const raw = rawArgs?.trim() || '{}';
+  try {
+    return JSON.parse(raw) as Record<string, unknown>;
+  } catch (error) {
+    if (name === 'transfer_to_manager') return {};
+    throw error;
+  }
+}
+
 const TRANSFER_NOTICE: Record<CallLanguage, string> = {
   en: "One moment, please. I'll connect you with a manager.",
   es: 'Un momento, por favor. Le comunico con un gerente.',
@@ -381,6 +399,8 @@ export interface ReplyResult {
 
 /** Estado e inteligencia de UNA llamada: historial, orden en curso y ciclo de tools. */
 export class Conversation {
+  /** Ya falló una transferencia en esta llamada: no se intenta otra (ver noteTransferFailed). */
+  private transferFailed = false;
   private readonly logger = new Logger(Conversation.name);
   /** Ver FIRST_CHUNK_TIMEOUT_MS (las pruebas lo bajan). */
   firstChunkTimeoutMs = FIRST_CHUNK_TIMEOUT_MS;
@@ -692,6 +712,8 @@ export class Conversation {
       round++
     ) {
       const toolCalls: ChatCompletionMessageToolCall[] = [];
+      /** Por qué terminó el stream ("tool_calls", "stop", "length"…); vacío si se cortó sin decirlo. */
+      let finishReason: string | undefined;
       const gate = new PriceGate(onToken);
 
       // Cancela esta petición si se atora (sin nada del modelo en FIRST_CHUNK_TIMEOUT_MS) o si el cliente habla.
@@ -736,6 +758,8 @@ export class Conversation {
         let flushed = false;
         for await (const chunk of stream) {
           gotChunk();
+          if (chunk.choices[0]?.finish_reason)
+            finishReason = chunk.choices[0].finish_reason;
           if (chunk.usage) {
             const cached =
               chunk.usage.prompt_tokens_details?.cached_tokens ?? 0;
@@ -769,6 +793,11 @@ export class Conversation {
               call.function.arguments += part.function.arguments;
           }
         }
+        // El SDK de OpenAI termina el stream sin error cuando se cancela (cliente habló encima o se atoró):
+        // lo que llegó está a medias. Nunca se ejecutan herramientas de un stream cancelado ni se sigue a
+        // otra vuelta (Leeds 21 dic. 1:20 PM y Homewood 20 dic. 7:35 PM: '{"reason":"Caller' sin cerrar).
+        if (attempt.signal.aborted)
+          throw new Error('stream cancelado antes de terminar');
       } catch (error) {
         // Atorada (sin nada del modelo): se repite la misma petición una vez, sin que el cliente lo note.
         if (stalled && !signal.aborted && !gate.released && !retried) {
@@ -801,6 +830,17 @@ export class Conversation {
         signal.removeEventListener('abort', onAbort);
       }
       gate.end();
+
+      // Herramientas de un stream que no terminó normal: sus argumentos pueden venir cortados (Leeds,
+      // 21 dic. 1:20 PM: '{"reason":"Caller' sin cerrar y sin conteo de tokens al final).
+      if (
+        toolCalls.length > 0 &&
+        finishReason !== 'tool_calls' &&
+        finishReason !== 'stop'
+      )
+        this.logger.warn(
+          `${this.tag} el stream terminó sin cerrar (${finishReason ?? 'sin finish_reason'}) con ${toolCalls.map((c) => (c.type === 'function' ? c.function.name : c.type)).join(', ')}`,
+        );
 
       if (toolCalls.length === 0) {
         gate.releaseHeld();
@@ -1074,12 +1114,21 @@ export class Conversation {
    * herramienta respondió ok. Se le deja dicho, para que siga con el pedido y no vuelva a decir que transfiere.
    */
   noteTransferFailed(said: string): void {
+    this.transferFailed = true;
     this.history.push({
       role: 'system',
       content:
-        'The transfer to the manager did not go through. The caller was told the team is very busy and that we will call them back; the call is ending.',
+        'The transfer to the manager did not go through (nobody picked up). The caller was offered to place the order now or to have someone call them back. Continue the call normally from their answer. Do not call transfer_to_manager again in this call. If they want a callback, say someone will call them back as soon as they are free, thank them and call end_call.',
     });
     this.history.push({ role: 'assistant', content: said });
+  }
+
+  noteTransferCancelled(): void {
+    this.history.push({
+      role: 'system',
+      content:
+        'The caller changed their mind about the transfer ("never mind", "no wait") before it went through. Do not transfer; keep helping them with what they say next.',
+    });
   }
 
   noteAside(callerSaid: string, said: string): void {
@@ -1133,7 +1182,7 @@ export class Conversation {
     onLanguage: (language: CallLanguage) => void,
   ): Promise<unknown> {
     try {
-      const args = JSON.parse(rawArgs || '{}') as Record<string, unknown>;
+      const args = parseToolArgs(name, rawArgs);
       this.logger.log(`${this.tag} tool ${name} ${rawArgs}`);
 
       switch (name) {
@@ -1214,6 +1263,11 @@ export class Conversation {
           return { ok: true };
 
         case 'transfer_to_manager':
+          if (this.transferFailed) {
+            throw new Error(
+              'The manager already did not pick up in this call. Do not transfer again: offer to take their order now or to have someone call them back.',
+            );
+          }
           if (!this.call.transferAvailable) {
             throw new Error(
               'No manager is available to take the call right now. If it is a complaint or they want a callback, follow "Manager": say the team is busy, you will pass their message along and someone will call them back as soon as they are free, thank them and call end_call. Otherwise apologize and keep helping with the order.',

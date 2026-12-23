@@ -1482,10 +1482,86 @@ describe('CallSession: despedida', () => {
       await jest.advanceTimersByTimeAsync(5_000);
       expect(said).toEqual([
         'Hi',
-        "Yes, I'm still here! Just one moment, I'm getting that ready for you.",
+        // Sin pedido guardado ni clasificador que diga que es un pedido: la frase corta.
+        "Yes, I'm here! One second.",
         'Perfect, anything else?',
       ]);
       expect(asked).toEqual(['two steak hibachi and a scallops bento']);
+      session.dispose();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('"Hello?" sin pedido mientras trabaja: "Yes, I\'m here! One second." y no se corta aunque llegue la respuesta (Hoover 11:02, 23 dic.)', async () => {
+    jest.useFakeTimers();
+    try {
+      const sent: { text: string; stop?: string }[] = [];
+      const session = new CallSession(
+        { callControlId: 'v3:h', from: '+1', to: '+2' },
+        {
+          commands: {
+            answer: () => Promise.resolve(),
+            speak: (_id, text, o) => (
+              sent.push({ text, stop: o?.stop }),
+              Promise.resolve()
+            ),
+            startTranscription: () => Promise.resolve(),
+            stopTranscription: () => Promise.resolve(),
+            transfer: () => Promise.resolve(),
+            hangup: () => Promise.resolve(),
+          },
+          startConversation: () =>
+            Promise.resolve({
+              language: 'en' as const,
+              hasItems: false,
+              classifyTurn: () => Promise.resolve('none' as TurnKind),
+              reply: async (_t: string, h: ReplyHandlers) => {
+                await new Promise((r) => setTimeout(r, 3_900));
+                h.onToken(
+                  "Sorry, I didn't quite catch that. Could you say it again?",
+                );
+                h.onFlush?.();
+                return {
+                  spoken:
+                    "Sorry, I didn't quite catch that. Could you say it again?",
+                  endCall: false,
+                  transfer: false,
+                };
+              },
+            }),
+          greeting: 'Hi',
+          voice: {
+            en: { sttLanguage: 'en', ttsLanguage: 'en-US', ttsVoice: 'v' },
+            es: { sttLanguage: 'es', ttsLanguage: 'es-US', ttsVoice: 'v' },
+          },
+          stt: { engine: 'Deepgram', model: 'nova-3' },
+          transferTarget: () => Promise.resolve(null),
+          thinkingAckMs: 3_000,
+          log: () => undefined,
+          error: () => undefined,
+        },
+      );
+      session.onAnswered();
+      await jest.advanceTimersByTimeAsync(10);
+      session.onSpeakEnded();
+      session.onTranscript("I'm sorry. Can ask what you're looking?", true);
+      await jest.advanceTimersByTimeAsync(3_000);
+      session.onTranscript('Hello?', true);
+      // La respuesta llega enseguida, antes de que empiece a sonar la frase fija.
+      await jest.advanceTimersByTimeAsync(1_500);
+      session.onSpeakEnded();
+      await jest.advanceTimersByTimeAsync(3_000);
+      const texts = sent.map((x) => x.text);
+      expect(texts).toContain("Yes, I'm here! One second.");
+      expect(texts.join(' ')).not.toMatch(/getting that ready/);
+      const reply = sent.find((x) => x.text.startsWith('Sorry, I didn'));
+      expect(reply).toBeDefined();
+      // No corta la frase fija: la respuesta se encola detrás.
+      expect(reply?.stop).toBeUndefined();
+      expect(texts.indexOf("Yes, I'm here! One second.")).toBeLessThan(
+        texts.indexOf(reply!.text),
+      );
       session.dispose();
     } finally {
       jest.useRealTimers();

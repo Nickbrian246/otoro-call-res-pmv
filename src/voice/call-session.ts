@@ -712,9 +712,17 @@ export const ASKS_NAME =
   /\b(?:is (?:this|it|that|the order|this order|your order) (?:under|for)|under (?:the )?name|(?:a |the )?name (?:for|on|to put on) (?:the|your|this) order|what name|what'?s the name|a nombre de|qu[eé] nombre|nombre)\b/i;
 
 /** "Are you still there?" mientras la IA sigue trabajando: amable, sin cortar la respuesta que viene. */
+/**
+ * "Hello?" mientras la IA sigue trabajando. Con pedido en curso dice que lo está preparando; sin pedido, solo que
+ * sigue ahí (Nick, 23 dic: con el pedido vacío "getting that ready" no tenía sentido, Hoover 11:02).
+ */
 export const STILL_HERE_LINE: Record<CallLanguage, string> = {
   en: "Yes, I'm still here! Just one moment, I'm getting that ready for you.",
   es: 'Sí, aquí sigo. Un momento, ya casi lo tengo.',
+};
+export const STILL_HERE_EMPTY_LINE: Record<CallLanguage, string> = {
+  en: "Yes, I'm here! One second.",
+  es: 'Sí, aquí estoy. Un segundo.',
 };
 
 /**
@@ -760,7 +768,7 @@ export class CallSession {
   private queue: Promise<void> = Promise.resolve();
   private current?: AbortController;
   /** Frases enviadas a Telnyx que aún no terminan de decirse, y las que el cliente sí alcanzó a oír. */
-  private speaking: { text: string; filler: boolean }[] = [];
+  private speaking: { text: string; filler: boolean; keep?: boolean }[] = [];
   private spokenHeard: string[] = [];
   /** Lo último que dijo la IA y si ya cedió la palabra en este turno (ver GO_AHEAD). */
   private lastSpoken = '';
@@ -806,6 +814,8 @@ export class CallSession {
    * Lo que diga (que no sea "okay"/"Hello?") se guarda y se atiende después.
    */
   private holdingReply = false;
+  /** Lo que el clasificador chico dijo del turno en curso (para la frase de "still here"). */
+  private turnKind?: TurnKind;
   /** Ya se contestó "Yes, I'm still here!" en este turno (una vez por turno). */
   private stillHereFor?: AbortController;
   private heldTranscripts: string[] = [];
@@ -1711,6 +1721,7 @@ export class CallSession {
       return;
     }
     const controller = (this.current = new AbortController());
+    this.turnKind = undefined;
     this.currentIsMark = text === SILENCE_MARK || text === PAUSE_MARK;
     this.replyStartedAt = Date.now();
     this.firstAudioAt = 0;
@@ -1814,6 +1825,7 @@ export class CallSession {
       void this.conversation
         .classifyTurn(text, controller.signal)
         .then((k) => {
+          if (this.current === controller) this.turnKind = k;
           this.deps.log(
             `[${this.id}] clasificador: ${k} en ${Date.now() - t0} ms`,
           );
@@ -2067,6 +2079,7 @@ export class CallSession {
       return;
     }
     const controller = (this.current = new AbortController());
+    this.turnKind = undefined;
     try {
       while (!controller.signal.aborted && !this.ended) {
         const left = this.lastVoiceAt + OPENER_QUIET_MS - Date.now();
@@ -2135,7 +2148,14 @@ export class CallSession {
     )
       return false;
     this.stillHereFor = controller;
-    const line = STILL_HERE_LINE[this.language];
+    // Hay pedido (o lo que está contestando es un pedido): "getting that ready"; si no, solo "One second".
+    const orderInFlight =
+      this.conversation?.hasItems ||
+      this.turnKind === 'order' ||
+      this.turnKind === 'change';
+    const line = orderInFlight
+      ? STILL_HERE_LINE[this.language]
+      : STILL_HERE_EMPTY_LINE[this.language];
     this.deps.log(`[${this.id}] cliente (mientras sigue trabajando): ${said}`);
     this.deps.log(`[${this.id}] asistente: ${line} (frase fija)`);
     if (!this.holdingReply) {
@@ -2143,9 +2163,11 @@ export class CallSession {
       this.heldTranscripts = [];
     }
     this.lastAudioAt = Date.now();
-    void this.speak(line, { backchannel: true, filler: true }).catch(
-      () => undefined,
-    );
+    void this.speak(line, {
+      backchannel: true,
+      filler: true,
+      keep: true,
+    }).catch(() => undefined);
     return true;
   }
 
@@ -2185,7 +2207,8 @@ export class CallSession {
 
   private async speak(
     text: string,
-    opts: { backchannel?: boolean; filler?: boolean } = {},
+    /** keep: relleno que nunca se cancela aunque llegue la respuesta (termina y la respuesta sigue después). */
+    opts: { backchannel?: boolean; filler?: boolean; keep?: boolean } = {},
   ): Promise<void> {
     if (this.ended) return;
     if (!opts.backchannel && !this.firstAudioAt && this.replyStartedAt) {
@@ -2219,6 +2242,7 @@ export class CallSession {
       !opts.filler &&
       this.speaking.length === 1 &&
       this.speaking[0].filler &&
+      !this.speaking[0].keep &&
       this.speakStartedAt < (this.speakSentAt[0] ?? 0) &&
       Date.now() - (this.speakSentAt[0] ?? 0) < FILLER_CANCEL_WINDOW_MS;
     if (fillerWaiting)
@@ -2233,7 +2257,7 @@ export class CallSession {
     if (!opts.backchannel) this.interruptNext = false;
     // Con stop=all Telnyx descarta la cola: solo queda pendiente este speak.
     this.pendingSpeech = stop ? 1 : this.pendingSpeech + 1;
-    const entry = { text, filler: !!opts.filler };
+    const entry = { text, filler: !!opts.filler, keep: !!opts.keep };
     {
       const now = Date.now();
       const words = text.trim().split(/\s+/).length;

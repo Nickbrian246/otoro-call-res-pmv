@@ -78,7 +78,7 @@ export class OrderDraft {
     }
     if (isSoldOut(item)) {
       throw new Error(
-        `${item.displayName} is sold out today. Tell the caller we're out of it today and suggest the closest item.`,
+        `${item.displayName} is sold out${item.soldOutNote ? ` (${item.soldOutNote})` : ' today'}. Tell the caller we're out of it right now and suggest the closest item.`,
       );
     }
     if (

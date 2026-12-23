@@ -82,6 +82,16 @@ export class MenuItem {
   /** "Agotado hoy": hasta cuándo (el día siguiente a las 5 am, hora del restaurante). null = hay. */
   @Column({ name: 'sold_out_until', type: 'timestamptz', nullable: true })
   soldOutUntil: Date | null;
+
+  /** Detalle del agotado para la IA ("more chicken arrives at 4 PM"). null = sin detalle. */
+  @Column({ name: 'sold_out_note', type: 'text', nullable: true })
+  soldOutNote?: string | null;
+
+  /**
+   * No es columna: ingredientes de acompañamiento (verduras) que hoy faltan y que este platillo lleva.
+   * El platillo sigue disponible; la IA avisa que va sin eso y con extra de lo demás. Lo llena applyOutages.
+   */
+  missingSides?: { ingredient: string; note: string | null }[];
 }
 
 /** true si el platillo está agotado ahora. */

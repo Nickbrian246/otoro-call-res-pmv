@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { QueryFailedError, Repository } from 'typeorm';
-import { soldOutUntil } from './sold-out';
+import { parseNote, parseUntil, soldOutUntil } from './sold-out';
 import { MenuItem } from './menu.entities';
 import { CategoriesService } from './categories.service';
 import {
@@ -31,8 +31,12 @@ export interface MenuItemInput {
   categoryTemperature?: unknown;
   extras?: unknown;
   status?: unknown;
-  /** true: "Agotado hoy" (se quita solo mañana a las 5 am); false: ya hay. */
+  /** true: agotado (hasta soldOutUntil, o mañana a las 5 am); false: ya hay. */
   soldOut?: unknown;
+  /** Con soldOut true: hasta cuándo (ISO, máx. 14 días). Sin él, mañana a las 5 am hora del restaurante. */
+  soldOutUntil?: unknown;
+  /** Con soldOut true: detalle para la IA ("more arrives at 4 PM"). */
+  soldOutNote?: unknown;
 }
 
 /** Categorías que se sirven frías si no se dice otra cosa. */
@@ -144,12 +148,25 @@ export class MenuAdminService {
     if (input.soldOut !== undefined) {
       if (typeof input.soldOut !== 'boolean')
         throw new BadRequestException('soldOut debe ser true o false.');
-      item.soldOutUntil = input.soldOut
-        ? soldOutUntil(
-            new Date(),
+      if (!input.soldOut) {
+        item.soldOutUntil = null;
+        item.soldOutNote = null;
+      } else {
+        const now = new Date();
+        const until =
+          input.soldOutUntil === undefined || input.soldOutUntil === null
+            ? null
+            : parseUntil(input.soldOutUntil, now, 'soldOutUntil');
+        if (input.soldOutUntil && !until)
+          throw new BadRequestException('soldOutUntil is already past.');
+        item.soldOutUntil =
+          until ??
+          soldOutUntil(
+            now,
             tzOf((await this.locations.get(item.locationId)).hours),
-          )
-        : null;
+          );
+        item.soldOutNote = parseNote(input.soldOutNote, 'soldOutNote');
+      }
     }
     return this.save(item, before, changedBy);
   }

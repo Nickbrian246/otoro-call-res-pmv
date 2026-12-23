@@ -1,6 +1,6 @@
 import { isSoldOut } from './menu.entities';
 import { formatMenuForPrompt } from './menu-prompt';
-import { soldOutUntil } from './sold-out';
+import { applyOutages, itemHas, parseOutages, soldOutUntil } from './sold-out';
 import { OrderDraft } from '../orders/order-draft';
 import type { MenuItem } from './menu.entities';
 
@@ -47,11 +47,110 @@ describe('Agotado hoy', () => {
   });
 
   it('el menú de la IA lo marca y no se puede anotar', () => {
-    const out = item({ soldOutUntil: new Date(Date.now() + 3_600_000) });
+    const out = item({ soldOutUntil: soldOutUntil() });
     expect(formatMenuForPrompt([out])).toContain('SOLD OUT today');
     expect(formatMenuForPrompt([item()])).not.toContain('SOLD OUT');
     const draft = new OrderDraft([out]);
     expect(() => draft.setItem(7, 1)).toThrow(/sold out today/);
     expect(() => new OrderDraft([item()]).setItem(7, 1)).not.toThrow();
+  });
+});
+
+describe('Ingredientes agotados (23 dic.)', () => {
+  const soon = () => new Date(Date.now() + 3_600_000).toISOString();
+  const bowl = item({
+    id: 1,
+    displayName: 'Chicken Bowl',
+    description: 'rice, broccoli, zucchini',
+  });
+  const steak = item({
+    id: 2,
+    displayName: 'Steak Plate',
+    description: 'fried rice, broccoli',
+  });
+  const combo = item({
+    id: 3,
+    displayName: 'Combo',
+    description: 'grilled chicken and shrimp',
+  });
+
+  it('base: agota todo lo que lo lleva (nombre o ingredientes), con el motivo y la hora', () => {
+    const out = applyOutages(
+      [bowl, steak, combo],
+      [
+        {
+          ingredient: 'Chicken',
+          kind: 'base',
+          until: soon(),
+          note: 'more arrives at 4 PM',
+        },
+      ],
+    );
+    expect(out.map((i) => isSoldOut(i))).toEqual([true, false, true]);
+    const text = formatMenuForPrompt(out);
+    expect(text).toMatch(
+      /Chicken Bowl.*SOLD OUT until .*we ran out of Chicken \(more arrives at 4 PM\)/,
+    );
+    expect(() => new OrderDraft(out).setItem(1, 1)).toThrow(
+      /ran out of Chicken/,
+    );
+    // No toca los originales.
+    expect(isSoldOut(bowl)).toBe(false);
+  });
+
+  it('verdura: el platillo sigue y la IA sabe que va sin ella', () => {
+    const out = applyOutages(
+      [bowl, steak],
+      [{ ingredient: 'broccoli', kind: 'side', until: soon() }],
+    );
+    expect(out.some((i) => isSoldOut(i))).toBe(false);
+    expect(formatMenuForPrompt(out)).toMatch(
+      /Chicken Bowl.*today without broccoli/,
+    );
+    expect(new OrderDraft(out).setItem(2, 1)).toBeTruthy();
+  });
+
+  it('vencido no cuenta; plural y singular empatan', () => {
+    expect(
+      isSoldOut(
+        applyOutages(
+          [combo],
+          [
+            {
+              ingredient: 'chicken',
+              kind: 'base',
+              until: new Date(Date.now() - 1000).toISOString(),
+            },
+          ],
+        )[0],
+      ),
+    ).toBe(false);
+    expect(
+      itemHas({ displayName: 'Shrimp', description: null }, 'shrimps'),
+    ).toBe(true);
+    expect(
+      itemHas({ displayName: 'Rice bowl', description: null }, 'fried rice'),
+    ).toBe(false);
+  });
+
+  it('valida lo que manda Staff Manager', () => {
+    expect(() =>
+      parseOutages([{ ingredient: 'chicken', kind: 'protein', until: soon() }]),
+    ).toThrow(/base/);
+    expect(() =>
+      parseOutages([{ ingredient: 'chicken', kind: 'base', until: 'mañana' }]),
+    ).toThrow(/ISO/);
+    expect(
+      parseOutages([
+        { ingredient: ' chicken ', kind: 'base', until: soon(), note: '' },
+      ]),
+    ).toEqual([
+      expect.objectContaining({
+        ingredient: 'chicken',
+        kind: 'base',
+        note: null,
+      }),
+    ]);
+    expect(parseOutages([])).toBeNull();
   });
 });

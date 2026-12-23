@@ -4,6 +4,8 @@ import OpenAI from 'openai';
 import { formatMenuForPrompt, MenuService } from '../menu/menu.service';
 import { spokenRestaurantName, greetingName } from './restaurant-name';
 import { OrderDraft } from '../orders/order-draft';
+import { applyOutages } from '../menu/sold-out';
+import { tzOf } from '../locations/hours';
 import { CustomersService } from '../customers/customers.service';
 import { OrdersService } from '../orders/orders.service';
 import type { Location } from '../locations/location.entity';
@@ -89,7 +91,10 @@ export class AiService {
     call: Omit<CallContext, 'locationId'>,
     location: Location,
   ): Promise<Conversation> {
-    const { items, categories } = await this.menu.getActiveMenu(location.id);
+    const menu = await this.menu.getActiveMenu(location.id);
+    const categories = menu.categories;
+    // Ingredientes agotados (Staff Manager): base agota platillos, verdura va sin ella. Se fija al empezar la llamada.
+    const items = applyOutages(menu.items, location.ingredientOutages);
     // Si la base falla, la llamada sigue sin el perfil del cliente.
     const caller =
       call.caller !== undefined
@@ -107,7 +112,7 @@ export class AiService {
       this.model,
       buildSystemPrompt(
         spokenRestaurantName(this.brand, location.name),
-        formatMenuForPrompt(items, categories),
+        formatMenuForPrompt(items, categories, tzOf(location.hours)),
         this.pickupWaitFor(location),
         location.houseRules ?? '',
         location.address ?? '',

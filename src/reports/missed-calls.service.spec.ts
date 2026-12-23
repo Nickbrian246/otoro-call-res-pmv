@@ -78,7 +78,13 @@ describe('MissedCallsService', () => {
     const transcript = [{ who: 'customer' as const, text: 'Manager please.' }];
     await service.saveMissed(log, transcript, { transferUnanswered: true });
     expect(updates).toEqual([
-      [7, { transcript, summary: TRANSFER_UNANSWERED_HEADLINE }],
+      [
+        7,
+        {
+          transcript,
+          summary: `${TRANSFER_UNANSWERED_HEADLINE}\n${'-'.repeat(47)}`,
+        },
+      ],
     ]);
     expect(emitted).toMatchObject([
       { call: { headline: TRANSFER_UNANSWERED_HEADLINE } },

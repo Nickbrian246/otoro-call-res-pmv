@@ -27,7 +27,8 @@ Only use what is in the conversation. No greetings, no phone number, no advice.`
 
 /** Missed Orders: el cliente pidió al gerente y nadie contestó (decisión de Nick, 23 dic.). */
 export const TRANSFER_UNANSWERED_HEADLINE =
-  'Customer waited to be transferred to a manager. No answer.';
+  '----- MISSED MANAGER TRANSFER - NO ANSWER -----';
+const HEADLINE_RULE = '-----------------------------------------------';
 
 /**
  * Missed Orders: junta lo que se dijo en cada llamada y, si terminó sin pedido, la guarda con un
@@ -99,7 +100,7 @@ export class MissedCallsService implements OnModuleInit, OnApplicationShutdown {
     const summarized = await this.summarize(transcript);
     // Aviso arriba (decisión de Nick, 23 dic.); va dentro del resumen para que lo vean también las tabletas viejas.
     const summary = opts.transferUnanswered
-      ? `${TRANSFER_UNANSWERED_HEADLINE}\n${summarized ?? ''}`.trim()
+      ? `${TRANSFER_UNANSWERED_HEADLINE}\n${HEADLINE_RULE}\n${summarized ?? ''}`.trim()
       : summarized;
     await this.calls.update(log.id, { transcript, summary });
     this.logger.log(

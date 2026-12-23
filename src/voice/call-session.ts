@@ -40,13 +40,13 @@ export function asksAnythingElse(spoken: string): boolean {
 const AMD_WAIT_MS = 6_000;
 
 /**
- * El gerente no contestó (o no hay a quién transferir): solo se disculpa, dice que el equipo está muy ocupado y
- * ofrece tomar el pedido. Sin prometer que le llamen (decisión de Nick, 23 dic.: el cliente ya viene molesto).
+ * El gerente no contestó (o no hay a quién transferir): solo se disculpa, dice que el gerente no pudo atender (no "ocupado"
+ * ni "no disponible", decisión de Nick 23 dic.) y ofrece tomar el pedido. Sin prometer que le llamen (decisión de Nick, 23 dic.: el cliente ya viene molesto).
  * Si cuelga sin pedido, queda en Missed Orders con el aviso TRANSFER_UNANSWERED_HEADLINE.
  */
 export const TRANSFER_FAILED: Record<CallLanguage, string> = {
-  en: "We're really sorry, our team is very busy right now. I can take your order for you.",
-  es: 'Lo sentimos mucho, nuestro equipo está muy ocupado en este momento. Puedo tomarle su pedido.',
+  en: "I'm sorry, our manager couldn't get to the phone right now, but I can take care of your order for you.",
+  es: 'Lo siento, el gerente no pudo atender el teléfono en este momento, pero con gusto le tomo su pedido.',
 };
 
 /**

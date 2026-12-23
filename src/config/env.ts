@@ -55,6 +55,11 @@ export interface AppConfig {
   callPauseMs: number;
   /** Silencio (ms) que se espera, juntando lo dicho, antes de contestar (CALL_REPLY_DELAY_MS). */
   callReplyDelayMs: number;
+  /**
+   * Detección de contestadora en la pierna del gerente (TRANSFER_AMD): detect ($0.002/llamada), premium
+   * ($0.0065) o disabled. Si contesta una contestadora, se cuelga esa pierna y la IA retoma la llamada.
+   */
+  transferAmd: 'detect' | 'premium' | 'disabled';
   /** Grabación temporal de llamadas. */
   callRecording: {
     /** Se graba solo antes de esta fecha ISO con zona horaria; vacía, inválida o vencida = no (CALL_RECORDING_UNTIL). */
@@ -143,6 +148,11 @@ export default (): AppConfig => {
     callSilenceMs: Math.max(0, Number(env.CALL_SILENCE_MS ?? 3_800) || 0),
     callPauseMs: Math.max(0, Number(env.CALL_PAUSE_MS ?? 1_300) || 0),
     callReplyDelayMs: Math.max(0, Number(env.CALL_REPLY_DELAY_MS ?? 1000) || 0),
+    transferAmd: (['premium', 'disabled'].includes(
+      (env.TRANSFER_AMD ?? '').trim(),
+    )
+      ? (env.TRANSFER_AMD ?? '').trim()
+      : 'detect') as 'detect' | 'premium' | 'disabled',
     callRecording: {
       until: (env.CALL_RECORDING_UNTIL ?? '').trim(),
       notice: (env.CALL_RECORDING_NOTICE ?? '').trim(),

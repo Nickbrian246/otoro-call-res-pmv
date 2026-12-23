@@ -205,3 +205,88 @@ describe('Transferencia pedida: no se escucha al cliente salvo "never mind"', ()
     expect(t.received.at(-1)).toBe('Can I get a steak bowl?');
   });
 });
+
+describe('Contestadora en la transferencia (23 dic.)', () => {
+  function amdSetup() {
+    const calls: string[] = [];
+    const commands: CallCommands = {
+      answer: () => (calls.push('answer'), Promise.resolve()),
+      speak: () => (calls.push('speak'), Promise.resolve()),
+      startTranscription: () => (
+        calls.push('startTranscription'),
+        Promise.resolve()
+      ),
+      stopTranscription: () => (
+        calls.push('stopTranscription'),
+        Promise.resolve()
+      ),
+      transfer: (_id, options) => (
+        calls.push(`transfer:${options.answeringMachineDetection ?? 'none'}`),
+        Promise.resolve()
+      ),
+      hangup: () => (calls.push('hangup'), Promise.resolve()),
+    };
+    const conversation: ConversationLike = {
+      language: 'en',
+      reply: (_t: string, h: ReplyHandlers) => {
+        h.onToken("One moment, I'll connect you with a manager.");
+        return Promise.resolve({
+          spoken: "One moment, I'll connect you with a manager.",
+          endCall: false,
+          transfer: true,
+        });
+      },
+    };
+    const v = { sttLanguage: 'en', ttsLanguage: 'en-US', ttsVoice: 'v' };
+    const session = new CallSession(
+      { callControlId: 'v3:abc', from: '+1', to: '+2' },
+      {
+        commands,
+        startConversation: () => Promise.resolve(conversation),
+        greeting: 'Hi',
+        voice: { en: v, es: v },
+        stt: { engine: 'Deepgram', model: 'nova-3', utteranceEndMs: 700 },
+        hangupGraceMs: 0,
+        transferTarget: () => Promise.resolve('+12055550100'),
+        transferAmd: 'detect',
+        log: () => undefined,
+        error: () => undefined,
+      },
+    );
+    return { session, calls };
+  }
+  const tick = () => new Promise((r) => setTimeout(r, 20));
+  async function transferNow(session: CallSession) {
+    session.onAnswered();
+    await session.idle();
+    session.onSpeakEnded();
+    session.onTranscript('Transfer me.', true);
+    await tick();
+    await session.idle();
+    session.onSpeakEnded();
+    await tick();
+    await session.idle();
+  }
+
+  it('pide la detección al transferir; si contesta una contestadora, la IA retoma la llamada', async () => {
+    const { session, calls } = amdSetup();
+    await transferNow(session);
+    expect(calls).toContain('transfer:detect');
+    session.onTransferAnswered(1);
+    expect(session.onTransferMachineResult('machine', 1)).toBe(true);
+    await tick();
+    await session.idle();
+    expect(calls).not.toContain('hangup');
+    expect(calls.filter((c) => c === 'startTranscription')).toHaveLength(2);
+  });
+
+  it('si contesta una persona, queda transferida', async () => {
+    const { session } = amdSetup();
+    await transferNow(session);
+    session.onTransferAnswered(1);
+    expect(session.onTransferMachineResult('human', 1)).toBe(false);
+    // Ya transferida: un fallo tardío de la pierna no la retoma.
+    session.onTransferFailed('colgó', 1);
+    await tick();
+  });
+});

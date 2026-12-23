@@ -23,6 +23,8 @@ export interface TransferOptions {
   timeoutSecs?: number;
   /** Estado que Telnyx regresa en los webhooks de la pierna nueva (la del gerente). */
   targetLegClientState?: string;
+  /** Detección de contestadora en la pierna del gerente (call.machine.detection.ended). */
+  answeringMachineDetection?: 'detect' | 'premium';
 }
 
 /** Comandos de Call Control que usamos. Una interfaz para poder simularla en pruebas. */

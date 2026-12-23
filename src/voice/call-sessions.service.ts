@@ -186,14 +186,21 @@ export class CallSessionsService implements OnApplicationShutdown {
               `${this.tag(id)} número de prueba: modo por partes (Deepgram + modelo de texto + voz)`,
             );
           }
-          // Volvió a marcar poco después de colgar sin pedido: directo al gerente (si hay uno).
+          // Volvió a marcar (ver CallbackMark): tras fallar con la IA, directo al gerente (si hay uno); tras un
+          // gerente que no contestó, a la IA. Se alternan, nunca dos veces seguidas al gerente.
           // Vale para los dos motores de voz (en producción corre el "classic").
-          const callback = await this.missed
-            .recentMissed(location.id, payload.from ?? '')
-            .catch(() => false);
-          if (callback)
+          const route = await this.missed
+            .consumeCallback(location.id, payload.from ?? '')
+            .catch(() => null);
+          const callback = route === 'manager';
+          if (callback) {
+            this.reports.callDirectToManager(id);
             this.logger.log(
               `${this.tag(id)} volvió a marcar tras una llamada sin pedido: directo al gerente`,
+            );
+          } else if (route === 'ai')
+            this.logger.log(
+              `${this.tag(id)} volvió a marcar tras una transferencia no contestada: entra a la IA`,
             );
           if (this.realtime.enabled && !classicTest) {
             // Voz en tiempo real: el audio va por WebSocket a OpenAI Realtime (ver realtime/).

@@ -1,3 +1,4 @@
+import type { IngredientOutage } from '../menu/sold-out';
 import {
   Column,
   CreateDateColumn,
@@ -78,6 +79,13 @@ export class Location {
   /** Tiempo para recoger que dice la IA, en inglés ("20 to 25 minutes"). null = el de CALL_PICKUP_WAIT. */
   @Column({ name: 'pickup_wait', type: 'varchar', length: 60, nullable: true })
   pickupWait: string | null;
+
+  /**
+   * Ingredientes agotados con hora de fin (ver IngredientOutage en menu/sold-out.ts): base = agota los platillos
+   * que lo llevan; side = siguen, sin ese ingrediente y con extra de lo demás. null = ninguno.
+   */
+  @Column({ name: 'ingredient_outages', type: 'jsonb', nullable: true })
+  ingredientOutages?: IngredientOutage[] | null;
 
   /** Horario por día (ver hours.ts), lo pone el gerente en Staff Manager. null = sin horario. */
   @Column({ type: 'jsonb', nullable: true })

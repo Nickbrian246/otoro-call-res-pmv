@@ -15,6 +15,7 @@ import {
   type TicketSettings,
 } from '../orders/ticket-settings';
 import { parseHours } from './hours';
+import { parseOutages } from '../menu/sold-out';
 
 export interface LocationInput {
   name?: unknown;
@@ -37,6 +38,8 @@ export interface LocationInput {
   pickupWait?: unknown;
   /** Descuentos de la sucursal (texto libre); "" o null = ninguno. */
   discounts?: unknown;
+  /** Ingredientes agotados: [{ ingredient, kind: "base"|"side", until (ISO), note? }]; [] o null = ninguno. Reemplaza la lista. */
+  ingredientOutages?: unknown;
 }
 
 /** Largo máximo de los alias (el prompt no debe crecer sin control). */
@@ -137,6 +140,8 @@ export class LocationsService {
       loc.pickupWait = parsePickupWait(input.pickupWait);
     if (input.discounts !== undefined)
       loc.discounts = parseDiscounts(input.discounts);
+    if (input.ingredientOutages !== undefined)
+      loc.ingredientOutages = parseOutages(input.ingredientOutages);
     return this.save(loc);
   }
 

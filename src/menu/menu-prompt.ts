@@ -83,6 +83,8 @@ function soldOutText(item: MenuItem, tz: string): string {
     const backTomorrowMorning =
       hour === SOLD_OUT_RESET_HOUR &&
       until.getUTCMinutes() === 0 &&
+      until.getUTCSeconds() === 0 &&
+      until.getUTCMilliseconds() === 0 &&
       until.getTime() - Date.now() < 86_400_000;
     if (!backTomorrowMorning)
       when = `until ${new Intl.DateTimeFormat('en-US', {

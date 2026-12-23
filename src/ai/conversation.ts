@@ -66,6 +66,7 @@ export const TURN_KINDS = [
   'done',
   'confirm',
   'none',
+  'fondo',
 ] as const;
 export type TurnKind = (typeof TURN_KINDS)[number];
 
@@ -520,6 +521,24 @@ export class Conversation {
     return !this.draft.isEmpty;
   }
 
+  /** Cuántos platillos (líneas) lleva el pedido. */
+  get itemCount(): number {
+    return this.draft.size;
+  }
+
+  /** Empezar el pedido de nuevo (tras el aviso de ruido): se quitan todos los platillos. */
+  clearOrder(): void {
+    this.draft.clear();
+    this.reviewed = false;
+    this.heardReadBack = false;
+    this.affirmed = false;
+  }
+
+  /** Nota del sistema para el modelo grande (p. ej. qué escogió el cliente tras el aviso de ruido). */
+  noteSystem(content: string): void {
+    this.history.push({ role: 'system', content });
+  }
+
   /**
    * En qué paso del cierre va el pedido (para elegir la frase de relleno, ver CallSession):
    * readback = ya se leyó y falta el sí; name = ya dijo que sí y falta el nombre o confirmar; done = enviado.
@@ -608,7 +627,11 @@ export class Conversation {
                 'question: asks about the menu, prices, ingredients, sauces or their order.\n' +
                 "done: says they are done ordering (that's it, that's all, nothing else).\n" +
                 'confirm: says yes, the order read back is correct.\n' +
-                'none: anything else (okay, thanks, their name, a greeting, small talk).',
+                'none: anything else said to the restaurant (okay, thanks, their name, a greeting, small talk).\n' +
+                'fondo: background talk NOT addressed to the restaurant: a TV, a radio or other people talking among themselves ' +
+                '(e.g. "That\'s the Kardashian\'s desk. We\'re going upstairs.", "Football is like, we\'re never out of the game.", ' +
+                '"Her life is her life. And, yes, he gave that to her.", "You\'re gonna steal the cell?"). ' +
+                'Never fondo if it mentions food, the order, a name, a person to talk to, or answers what the restaurant said.',
             },
             {
               role: 'user',

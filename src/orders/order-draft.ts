@@ -127,6 +127,15 @@ export class OrderDraft {
     return result;
   }
 
+  /** Quita todos los platillos (el cliente empieza el pedido de nuevo tras el aviso de ruido). Las alergias quedan. */
+  clear(): void {
+    this.lines.clear();
+  }
+
+  get size(): number {
+    return this.lines.size;
+  }
+
   removeItem(line: number): void {
     if (!this.lines.delete(line)) {
       throw new Error(

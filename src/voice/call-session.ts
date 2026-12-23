@@ -9,6 +9,21 @@ import type { VoiceLanguageConfig } from '../config/env';
 import type { CallCommands } from '../telnyx/call-commands';
 import { encodeClientState } from '../telnyx/client-state';
 import { SentenceChunker } from './sentence-chunker';
+import {
+  asksIfThere,
+  HERE,
+  isResume,
+  labelTurn,
+  menuWordsRegex,
+  mentionsDish,
+  NOISE_WARNING,
+  NoiseDetector,
+  RESUME_EMPTY,
+  RESUME_OPTIONS,
+  RESUME_RESTART,
+  resumeChoice,
+  type TurnLabel,
+} from './background-noise';
 
 const APOLOGY: Record<CallLanguage, string> = {
   en: 'Sorry, I had a technical problem. Could you say that again, please?',
@@ -89,6 +104,14 @@ export interface ConversationLike {
   noteTransferFailed?(said: string): void;
   /** El cliente se arrepintió de la transferencia antes de que se mandara. */
   noteTransferCancelled?(): void;
+  /** Platillos del menú (para reconocer que una frase es un pedido; ver background-noise.ts). */
+  readonly menuNames?: string[];
+  /** Cuántos platillos (líneas) lleva el pedido. */
+  readonly itemCount?: number;
+  /** Quita todos los platillos (empezar de nuevo tras el aviso de ruido). */
+  clearOrder?(): void;
+  /** Nota del sistema para el modelo grande. */
+  noteSystem?(content: string): void;
   /** "Hello?" del cliente contestado con una frase fija: queda en el historial para que la IA no lo repita. */
   noteAside?(callerSaid: string, said: string): void;
   /** Calienta la caché del modelo mientras suena el saludo (la primera respuesta sale más rápido). */
@@ -708,6 +731,16 @@ const SOUND_RIGHT_AGAIN: Record<CallLanguage, string> = {
 };
 
 /** La IA está pidiendo el nombre del pedido (respaldo de Conversation.closingStep): cualquier variante. */
+/** Notas para el modelo grande según lo que escogió el cliente tras el aviso de ruido. */
+const NOISE_NOTES = {
+  readback:
+    'After the background-noise warning the caller wants to hear what you have (or their answer was unclear): say each dish in the order with its quantity, one at a time, asking "Is that right?" after each. Remove or fix with the tools the ones they say are not right. When done, ask "What else can I get you?". No total, and this is not the final read-back (that still comes at the end as usual).',
+  restart:
+    'After the background-noise warning the caller chose to start over: all dishes were removed. Take the order again as usual from what they say now.',
+  dishes:
+    'After the background-noise warning the caller told their dishes again: the previous dishes were removed. Record what they say now as usual.',
+};
+
 export const ASKS_NAME =
   /\b(?:is (?:this|it|that|the order|this order|your order) (?:under|for)|under (?:the )?name|(?:a |the )?name (?:for|on|to put on) (?:the|your|this) order|what name|what'?s the name|a nombre de|qu[eé] nombre|nombre)\b/i;
 
@@ -866,6 +899,15 @@ export class CallSession {
   private openerAnswered = false;
   /** Apertura que no se contestó porque el cliente siguió hablando: va al principio del siguiente turno. */
   private openerCarry = '';
+  /** Ruido de fondo (tele, gente ajena): ver background-noise.ts. */
+  private readonly noise = new NoiseDetector();
+  /** Tocaba el aviso pero se estaba leyendo el pedido / pidiendo el nombre (o lo dijo el clasificador tarde). */
+  private noisePending = false;
+  /** Tras el aviso: 'await' = esperando que retome; 'choice' = se le ofrecieron las dos opciones. */
+  private noiseResume: 'none' | 'await' | 'choice' = 'none';
+  private menuRe?: RegExp;
+  /** Etiqueta de la frase que se está contestando (para sumar el 'fondo' del clasificador). */
+  private turnLabel: TurnLabel = 'corta';
   /** Detección de voz por audio (vad.ts): el cliente está vocalizando ahora (aunque Deepgram no lo transcriba). */
   private callerTalking = false;
   private talkingSince = 0;
@@ -1513,6 +1555,10 @@ export class CallSession {
       if (this.heard.length || this.current || this.pendingSpeech > 0) return;
       this.enqueue(async () => {
         if (this.ended || this.after || this.transferring) return;
+        // Justo después del aviso de ruido: "Yes, I'm here!" y se retoma según el pedido (background-noise.ts).
+        const resumed =
+          this.noiseResume === 'await' ? this.noiseTurn(said) : undefined;
+        if (resumed) return this.sayFixed(said, resumed);
         this.deps.log(`[${this.id}] asistente: ${line} (frase fija)`);
         this.conversation?.noteAside?.(said, line);
         this.lastSpoken = line;
@@ -1695,6 +1741,12 @@ export class CallSession {
       text = `${this.openerCarry} ${text}`;
       this.openerCarry = '';
     }
+    // Sin "await" cuando no toca nada: el resto del turno sigue en el mismo tick.
+    const noiseLine =
+      text !== SILENCE_MARK && text !== PAUSE_MARK
+        ? this.noiseTurn(text)
+        : undefined;
+    if (noiseLine) return this.sayFixed(text, noiseLine);
     if (this.isOpenerTurn(text)) return this.answerOpener(text);
     // Cola de la apertura ya contestada ("…for pickup." → "Sure, go ahead." → "Please."): no se le contesta
     // otra vez (prueba del 19 dic, 00:03: el "Please." fue al modelo y sonó un segundo "What can I get…").
@@ -1712,6 +1764,7 @@ export class CallSession {
     }
     const controller = (this.current = new AbortController());
     this.currentIsMark = text === SILENCE_MARK || text === PAUSE_MARK;
+    const noiseLabel = this.turnLabel;
     this.replyStartedAt = Date.now();
     this.firstAudioAt = 0;
     const ackMs = this.deps.thinkingAckMs ?? THINKING_ACK_MS;
@@ -1743,7 +1796,7 @@ export class CallSession {
         return CONFIRM_LINES.placing[this.language];
       // Dijo que sí a la lectura: falta el nombre (nunca suena a despedida).
       if (kind === 'confirm') return CONFIRM_LINES.name[this.language];
-      const k = kind === 'none' ? 'order' : kind;
+      const k = kind === 'none' || kind === 'fondo' ? 'order' : kind;
       // El relleno nunca repite el platillo: decía uno solo de varios ("Hibachi Salmon, writing that down."
       // tras "steak special and salmon special") y el cliente creyó que faltaba el otro y lo volvió a pedir
       // (Homewood, 19 dic, 3:41 pm: quedaron dos steaks y canceló). La IA grande dice "Anything else?".
@@ -1763,7 +1816,7 @@ export class CallSession {
       if (this.thinkingAck(controller, line)) {
         acked = true;
         wantAck = false;
-        const k = kind === 'none' ? 'order' : kind;
+        const k = kind === 'none' || kind === 'fondo' ? 'order' : kind;
         if (k !== 'confirm')
           this.firstLineUses[k] = (this.firstLineUses[k] ?? 0) + 1;
       } else wantAck = true; // el cliente está hablando: se intenta de nuevo cuando se calle
@@ -1817,6 +1870,12 @@ export class CallSession {
           this.deps.log(
             `[${this.id}] clasificador: ${k} en ${Date.now() - t0} ms`,
           );
+          if (k === 'fondo') {
+            // Tele o gente ajena (capa 2): cuenta como frase ajena; el aviso va en el siguiente turno.
+            if (this.noise.observeFondo(text, noiseLabel))
+              this.noisePending = true;
+            return;
+          }
           if (k === 'none') return;
           if (askingName && k !== 'confirm') return;
           kind = k;
@@ -2037,6 +2096,91 @@ export class CallSession {
     this.heard.push(said);
     this.lastHeardAt = Date.now();
     this.scheduleReply();
+  }
+
+  /**
+   * Ruido de fondo (Nick, 23 dic): con 2 frases ajenas seguidas se pide UNA vez que se acerque al teléfono
+   * (frase fija). Después, si retoma ("sorry", "are you ready?", "hello?"), se le pregunta qué quiere pedir o,
+   * si ya hay platillos, si se le repite lo que hay o empieza de nuevo. Devuelve la frase fija si toca una.
+   */
+  private noiseTurn(text: string): string | undefined {
+    const conv = this.conversation!;
+    this.menuRe ??= menuWordsRegex(conv.menuNames ?? []);
+    const label = labelTurn(text, this.lastSpoken, this.menuRe);
+    this.turnLabel = label;
+    const lang = this.language;
+    if (this.noiseResume === 'choice') {
+      this.noiseResume = 'none';
+      const choice = resumeChoice(text, label);
+      this.deps.log(`[${this.id}] tras el aviso de ruido escogió: ${choice}`);
+      if (choice === 'restart') {
+        conv.clearOrder?.();
+        conv.noteSystem?.(NOISE_NOTES.restart);
+        return RESUME_RESTART[lang];
+      }
+      if (choice === 'dishes') {
+        conv.clearOrder?.();
+        conv.noteSystem?.(NOISE_NOTES.dishes);
+      } else conv.noteSystem?.(NOISE_NOTES.readback);
+      return undefined;
+    }
+    if (this.noiseResume === 'await') {
+      if (
+        isResume(text) &&
+        label !== 'persona' &&
+        !mentionsDish(text, this.menuRe)
+      ) {
+        this.noiseResume = 'none';
+        this.noise.reset();
+        const n = conv.itemCount ?? (conv.hasItems ? 1 : 0);
+        this.deps.log(
+          `[${this.id}] cliente retomó tras el aviso de ruido (pedido con ${n} platillos)`,
+        );
+        const lead = asksIfThere(text) ? `${HERE[lang]} ` : '';
+        if (n > 0) this.noiseResume = 'choice';
+        return lead + (n > 0 ? RESUME_OPTIONS[lang] : RESUME_EMPTY[lang]);
+      }
+      if (label === 'pedido' || label === 'persona') this.noiseResume = 'none';
+    }
+    const due =
+      this.noise.observe(text, label) ||
+      (this.noisePending && !this.noise.warned);
+    if (!due) return undefined;
+    if (label === 'pedido' || label === 'persona' || label === 'control') {
+      this.noisePending = false; // le habló al restaurante: el aviso pendiente ya no toca
+      return undefined;
+    }
+    const step = conv.closingStep;
+    if (
+      (step && step !== 'ordering') ||
+      ASKS_NAME.test(this.lastSpoken) ||
+      this.after
+    ) {
+      if (!this.noisePending)
+        this.deps.log(
+          `[${this.id}] posible ruido de fondo, pero se está leyendo el pedido o pidiendo el nombre: el aviso espera`,
+        );
+      this.noisePending = true;
+      return undefined;
+    }
+    this.noisePending = false;
+    this.noise.warned = true;
+    this.noise.reset();
+    this.noiseResume = 'await';
+    this.deps.log(
+      `[${this.id}] posible ruido de fondo (2 frases ajenas seguidas): se pide acercarse al teléfono`,
+    );
+    return NOISE_WARNING[lang];
+  }
+
+  /** Frase fija (no del modelo grande) como respuesta a lo que dijo el cliente; queda en el historial. */
+  private async sayFixed(callerText: string, line: string): Promise<void> {
+    this.deps.log(`[${this.id}] asistente: ${line} (frase fija)`);
+    this.conversation?.noteAside?.(callerText, line);
+    this.lastSpoken = line;
+    this.lastSpokenAt = Date.now();
+    this.shortAck = false;
+    await this.speak(line);
   }
 
   /**

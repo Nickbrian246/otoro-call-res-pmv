@@ -26,7 +26,29 @@ export interface Hours {
    * sin `until`, sigue hasta que el gerente lo quite en Staff Manager.
    */
   closure?: Closure;
+  /**
+   * Eventos (días especiales) que pone el gerente en Staff Manager: ese día reemplazan el horario normal
+   * (otro horario o cerrado). Desde `activeFrom` la IA los menciona si preguntan por ese día. Pasada la fecha,
+   * ya no cuentan y se limpian al guardar.
+   */
+  events?: HoursEvent[];
 }
+
+export interface HoursEvent {
+  /** "YYYY-MM-DD", fecha del restaurante. */
+  date: string;
+  /** Horario de ese día; null = cerrado todo el día. */
+  hours: DayHours | null;
+  /** Motivo en inglés ("Christmas Eve"). La IA lo dice: "we're closed for <message>". */
+  message?: string;
+  /** ISO: desde cuándo la IA lo avisa antes del día. Sin él, desde que se guarda. */
+  activeFrom?: string;
+}
+
+/** Tope de eventos por sucursal (el estado de la llamada no debe crecer sin control). */
+export const MAX_EVENTS = 30;
+/** Lo más lejos que se puede programar un evento. */
+export const MAX_EVENT_DAYS = 366;
 
 export interface Closure {
   reason: string;
@@ -77,6 +99,82 @@ export const WEEKDAYS = [
 ] as const;
 
 const TIME = /^([01]?\d|2[0-3]):([0-5]\d)$/;
+const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** Fecha del restaurante "YYYY-MM-DD". */
+export function restaurantDate(now = new Date(), tz = RESTAURANT_TZ): string {
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    })
+      .formatToParts(now)
+      .map((x) => [x.type, x.value]),
+  );
+  return `${p.year}-${p.month}-${p.day}`;
+}
+
+/** "YYYY-MM-DD" + n días (calendario, sin zona). */
+function addDays(date: string, n: number): string {
+  const m = DATE.exec(date)!;
+  return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3] + n))
+    .toISOString()
+    .slice(0, 10);
+}
+
+/** Días entre dos fechas "YYYY-MM-DD". */
+function daysBetween(a: string, b: string): number {
+  const ms = (d: string) => {
+    const m = DATE.exec(d)!;
+    return Date.UTC(+m[1], +m[2] - 1, +m[3]);
+  };
+  return Math.round((ms(b) - ms(a)) / 86_400_000);
+}
+
+/** Lunes = 0 de una fecha "YYYY-MM-DD". */
+function weekdayOf(date: string): number {
+  const m = DATE.exec(date)!;
+  return (new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).getUTCDay() + 6) % 7;
+}
+
+/** Horario de la fecha `offset` días después de hoy (hora del restaurante), con su evento si lo hay. */
+export function dayOn(
+  hours: Hours,
+  now = new Date(),
+  offset = 0,
+): { date: string; day: DayHours | null; event?: HoursEvent } {
+  const date = addDays(restaurantDate(now, tzOf(hours)), offset);
+  const event = hours.events?.find((e) => e.date === date);
+  if (event) return { date, day: event.hours, event };
+  return { date, day: hours.days[weekdayOf(date)] };
+}
+
+/** "Thursday, December 24" de una fecha "YYYY-MM-DD". */
+function longDate(date: string): string {
+  const m = DATE.exec(date)!;
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'UTC',
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+  }).format(new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], 12)));
+}
+
+/** Eventos que la IA ya puede avisar (de mañana en adelante, con activeFrom cumplido). */
+export function upcomingEvents(
+  hours: Hours | null | undefined,
+  now = new Date(),
+): HoursEvent[] {
+  if (!hours?.events?.length) return [];
+  const today = restaurantDate(now, tzOf(hours));
+  return hours.events.filter(
+    (e) =>
+      e.date > today &&
+      (!e.activeFrom || new Date(e.activeFrom).getTime() <= now.getTime()),
+  );
+}
 const minutesOf = (t: string) => {
   const m = TIME.exec(t)!;
   return Number(m[1]) * 60 + Number(m[2]);
@@ -91,6 +189,7 @@ export function parseHours(value: unknown): Hours | null {
     lastPickupMinutes?: unknown;
     timeZone?: unknown;
     closure?: unknown;
+    events?: unknown;
   };
   if (
     typeof value !== 'object' ||
@@ -163,13 +262,111 @@ export function parseHours(value: unknown): Hours | null {
     }
     closure = { reason, ...(until ? { until } : {}) };
   }
+  const events = parseEvents(v.events, tz || RESTAURANT_TZ);
   return {
     days,
     lastOrderMinutes: minutes(v.lastOrderMinutes, 'lastOrderMinutes'),
     lastPickupMinutes: minutes(v.lastPickupMinutes, 'lastPickupMinutes'),
     ...(tz ? { timeZone: tz } : {}),
     ...(closure ? { closure } : {}),
+    ...(events.length ? { events } : {}),
   };
+}
+
+/** Valida los eventos; quita los de fechas pasadas y los ordena por fecha. */
+function parseEvents(
+  value: unknown,
+  tz: string,
+  now = new Date(),
+): HoursEvent[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value))
+    throw new BadRequestException('hours.events debe ser una lista.');
+  const today = restaurantDate(now, tz);
+  const out: HoursEvent[] = [];
+  for (const raw of value as unknown[]) {
+    const e = (typeof raw === 'object' && raw !== null ? raw : {}) as {
+      date?: unknown;
+      hours?: unknown;
+      message?: unknown;
+      activeFrom?: unknown;
+    };
+    const date = typeof e.date === 'string' ? e.date.trim() : '';
+    const m = DATE.exec(date);
+    const real =
+      m &&
+      new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).toISOString().slice(0, 10) ===
+        date;
+    if (!real)
+      throw new BadRequestException(
+        `hours.events: la fecha "${typeof e.date === 'string' ? e.date : JSON.stringify(e.date ?? '')}" debe ser "YYYY-MM-DD" (p. ej. "2026-12-24").`,
+      );
+    if (date < today) continue; // ya pasó: se limpia
+    if (daysBetween(today, date) > MAX_EVENT_DAYS)
+      throw new BadRequestException(
+        `hours.events ${date}: máximo ${MAX_EVENT_DAYS} días hacia adelante.`,
+      );
+    if (out.some((x) => x.date === date))
+      throw new BadRequestException(
+        `hours.events: hay dos eventos el ${date}; deja uno solo por día.`,
+      );
+    let hours: DayHours | null = null;
+    if (e.hours !== null && e.hours !== undefined) {
+      const h = e.hours as { open?: unknown; close?: unknown };
+      const open = typeof h.open === 'string' ? h.open.trim() : '';
+      const close = typeof h.close === 'string' ? h.close.trim() : '';
+      if (!TIME.test(open) || !TIME.test(close))
+        throw new BadRequestException(
+          `hours.events ${date}: abre y cierra deben ser "HH:MM" (24 h), o hours null si se cierra todo el día.`,
+        );
+      if (minutesOf(close) <= minutesOf(open))
+        throw new BadRequestException(
+          `hours.events ${date}: la hora de cierre debe ser después de la de apertura.`,
+        );
+      hours = { open, close };
+    }
+    const message =
+      typeof e.message === 'string'
+        ? e.message.trim().replace(/\s+/g, ' ')
+        : '';
+    if (
+      e.message !== undefined &&
+      e.message !== null &&
+      typeof e.message !== 'string'
+    )
+      throw new BadRequestException(
+        `hours.events ${date}: message debe ser texto.`,
+      );
+    if (message.length > 80)
+      throw new BadRequestException(
+        `hours.events ${date}: message máximo 80 caracteres (p. ej. "Christmas Eve").`,
+      );
+    let activeFrom: string | undefined;
+    if (
+      e.activeFrom !== undefined &&
+      e.activeFrom !== null &&
+      e.activeFrom !== ''
+    ) {
+      const d =
+        typeof e.activeFrom === 'string' ? new Date(e.activeFrom) : null;
+      if (!d || Number.isNaN(d.getTime()))
+        throw new BadRequestException(
+          `hours.events ${date}: activeFrom debe ser una fecha ISO válida.`,
+        );
+      activeFrom = d.toISOString();
+    }
+    out.push({
+      date,
+      hours,
+      ...(message ? { message } : {}),
+      ...(activeFrom ? { activeFrom } : {}),
+    });
+  }
+  if (out.length > MAX_EVENTS)
+    throw new BadRequestException(
+      `hours.events: máximo ${MAX_EVENTS} eventos.`,
+    );
+  return out.sort((a, b) => a.date.localeCompare(b.date));
 }
 
 export interface TodaySchedule {
@@ -181,6 +378,8 @@ export interface TodaySchedule {
   lastOrderAt?: Date;
   /** Última hora de recogida. */
   lastPickupAt?: Date;
+  /** Evento de hoy (día especial), si lo hay. */
+  event?: HoursEvent;
 }
 
 /** Día de la semana del restaurante: 0 = lunes. */
@@ -197,8 +396,8 @@ export function restaurantWeekday(
 
 export function todaySchedule(hours: Hours, now = new Date()): TodaySchedule {
   const tz = tzOf(hours);
-  const day = hours.days[restaurantWeekday(now, tz)];
-  if (!day) return { openToday: false };
+  const { day, event } = dayOn(hours, now);
+  if (!day) return { openToday: false, ...(event ? { event } : {}) };
   const at = (t: string) =>
     todayAt(Math.floor(minutesOf(t) / 60), minutesOf(t) % 60, now, tz);
   const opensAt = at(day.open);
@@ -211,7 +410,33 @@ export function todaySchedule(hours: Hours, now = new Date()): TodaySchedule {
     closesAt,
     lastOrderAt: before(hours.lastOrderMinutes),
     lastPickupAt: before(hours.lastPickupMinutes),
+    ...(event ? { event } : {}),
   };
+}
+
+/** " for Christmas Eve" o "" (motivo del evento, para las frases de la IA). */
+const forReason = (e?: HoursEvent) => (e?.message ? ` for ${e.message}` : '');
+
+/** Avisos de los días especiales que vienen (para el estado de la llamada). */
+function upcomingNote(hours: Hours, now: Date): string {
+  const list = upcomingEvents(hours, now);
+  if (!list.length) return '';
+  const fmt = (t: string) =>
+    formatPickup(
+      todayAt(
+        Math.floor(minutesOf(t) / 60),
+        minutesOf(t) % 60,
+        now,
+        tzOf(hours),
+      ),
+      'en-US',
+      tzOf(hours),
+    );
+  const items = list.map(
+    (e) =>
+      `${longDate(e.date)}${e.message ? ` (${e.message})` : ''}: ${e.hours ? `open ${fmt(e.hours.open)} to ${fmt(e.hours.close)}` : 'closed all day'}`,
+  );
+  return ` Upcoming special days (different from the usual hours): ${items.join('; ')}.`;
 }
 
 /**
@@ -232,17 +457,19 @@ export function hoursNote(
     return `${time}. Closed right now for ${closure.reason}${closure.until ? ` (until ${fmt(new Date(closure.until))})` : ''}. Taking orders now: no (closed for ${closure.reason}).`;
   }
   const s = todaySchedule(hours, now);
+  const coming = upcomingNote(hours, now);
   if (!s.openToday) {
-    return `${time}. Closed today. Taking orders now: no (closed today).`;
+    return `${time}. Closed today${forReason(s.event)}. Taking orders now: no (closed today${forReason(s.event)}).${coming}`;
   }
-  const today = `Today's hours: ${fmt(s.opensAt!)} to ${fmt(s.closesAt!)}; orders until ${fmt(s.lastOrderAt!)}; latest pickup ${fmt(s.lastPickupAt!)}.`;
+  const special = s.event ? `Special hours today${forReason(s.event)}. ` : '';
+  const today = `${special}Today's hours: ${fmt(s.opensAt!)} to ${fmt(s.closesAt!)}; orders until ${fmt(s.lastOrderAt!)}; latest pickup ${fmt(s.lastPickupAt!)}.`;
   let taking: string;
   if (now.getTime() > s.lastOrderAt!.getTime())
     taking = 'no (closed for orders today)';
   else if (now.getTime() < s.opensAt!.getTime())
     taking = `only for pickup at or after ${fmt(s.opensAt!)} (not open yet)`;
   else taking = 'yes';
-  return `${time}. ${today} Taking orders now: ${taking}.`;
+  return `${time}. ${today} Taking orders now: ${taking}.${coming}`;
 }
 
 /**
@@ -261,7 +488,7 @@ export function orderWindowError(
     return `We're closed for ${closure.reason}, so we can't take orders. Kindly tell the caller.`;
   const s = todaySchedule(hours, now);
   if (!s.openToday)
-    return "We're closed today, so we can't take orders. Kindly tell the caller.";
+    return `We're closed today${forReason(s.event)}, so we can't take orders. Kindly tell the caller.`;
   if (now.getTime() > s.lastOrderAt!.getTime()) {
     return `We stopped taking orders today at ${fmt(s.lastOrderAt!)}. Kindly tell the caller.`;
   }
@@ -319,7 +546,9 @@ export function closedMessage(
     return null;
   }
   // Todo cerrado no tiene sentido (sería rechazar todas las llamadas): mejor que conteste la IA.
-  if (hours.days.every((d) => d === null)) return null;
+  if (hours.days.every((d) => d === null) && !s.openToday) {
+    if (!s.event) return null;
+  }
   const clock = (minutes: number) => {
     const h = Math.floor(minutes / 60);
     const m = minutes % 60;
@@ -332,20 +561,41 @@ export function closedMessage(
   const window = (d: DayHours) =>
     `from ${clock(minutesOf(d.open))} to ${clock(Math.max(minutesOf(d.close) - cutoff, minutesOf(d.open)))}`;
   const open = hours.days.filter((d): d is DayHours => d !== null);
+  // Con eventos en la semana que viene ya no es "todos los días igual".
+  const eventSoon = [0, 1, 2, 3, 4, 5, 6, 7].some(
+    (n) => dayOn(hours, now, n).event,
+  );
   const sameEveryDay =
+    !eventSoon &&
     open.length === 7 &&
     open.every((d) => d.open === open[0].open && d.close === open[0].close);
-  const today = restaurantWeekday(now, tzOf(hours));
+  const todayDay = dayOn(hours, now);
   let when: string;
   if (sameEveryDay) {
     when = `We take phone orders every day ${window(open[0])}.`;
   } else if (s.openToday && t < s.opensAt!.getTime()) {
-    when = `Today we take phone orders ${window(hours.days[today]!)}.`;
+    when = `Today${forReason(s.event)} we take phone orders ${window(todayDay.day!)}.`;
   } else {
     let next = 1;
-    while (!hours.days[(today + next) % 7]) next++;
-    const day = next === 1 ? 'tomorrow' : `on ${WEEKDAYS[(today + next) % 7]}`;
-    when = `We take phone orders again ${day}, ${window(hours.days[(today + next) % 7]!)}.`;
+    while (next <= 60 && !dayOn(hours, now, next).day) next++;
+    if (next > 60) {
+      when = '';
+    } else {
+      const nextDay = dayOn(hours, now, next);
+      const day =
+        next === 1
+          ? 'tomorrow'
+          : next < 7
+            ? `on ${WEEKDAYS[weekdayOf(nextDay.date)]}`
+            : `on ${longDate(nextDay.date)}`;
+      when = `We take phone orders again ${day}, ${window(nextDay.day!)}.`;
+    }
   }
-  return `Thank you for calling ${restaurant}. We're so sorry, we're not taking orders right now. ${when} Please give us a call then. Have a great night!`;
+  const sorry =
+    !s.openToday && s.event
+      ? `we're closed today${forReason(s.event)}.`
+      : s.event && t > (s.lastOrderAt?.getTime() ?? 0)
+        ? `we're not taking orders right now; we had special hours today${forReason(s.event)}.`
+        : "we're not taking orders right now.";
+  return `Thank you for calling ${restaurant}. We're so sorry, ${sorry}${when ? ` ${when}` : ''} Please give us a call then. Have a great night!`;
 }

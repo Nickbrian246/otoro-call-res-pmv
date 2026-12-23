@@ -249,6 +249,7 @@ describe('Contestadora en la transferencia (23 dic.)', () => {
         hangupGraceMs: 0,
         transferTarget: () => Promise.resolve('+12055550100'),
         transferAmd: 'detect',
+        onTransferUnanswered: () => calls.push('unanswered'),
         log: () => undefined,
         error: () => undefined,
       },
@@ -277,14 +278,16 @@ describe('Contestadora en la transferencia (23 dic.)', () => {
     await tick();
     await session.idle();
     expect(calls).not.toContain('hangup');
+    expect(calls).toContain('unanswered');
     expect(calls.filter((c) => c === 'startTranscription')).toHaveLength(2);
   });
 
   it('si contesta una persona, queda transferida', async () => {
-    const { session } = amdSetup();
+    const { session, calls } = amdSetup();
     await transferNow(session);
     session.onTransferAnswered(1);
     expect(session.onTransferMachineResult('human', 1)).toBe(false);
+    expect(calls).not.toContain('unanswered');
     // Ya transferida: un fallo tardío de la pierna no la retoma.
     session.onTransferFailed('colgó', 1);
     await tick();

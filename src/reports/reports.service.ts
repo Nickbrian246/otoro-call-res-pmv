@@ -32,6 +32,7 @@ export interface DaySummary {
 export class ReportsService {
   private readonly logger = new Logger(ReportsService.name);
   private readonly transferred = new Set<string>();
+  private readonly transferUnanswered = new Set<string>();
 
   constructor(
     @InjectRepository(CallLog) private readonly calls: Repository<CallLog>,
@@ -59,8 +60,14 @@ export class ReportsService {
     this.transferred.add(callId);
   }
 
+  /** El cliente pidió al gerente y nadie contestó: si cuelga sin pedido, Missed Orders lo marca arriba. */
+  callTransferUnanswered(callId: string): void {
+    this.transferUnanswered.add(callId);
+  }
+
   callEnded(callId: string): void {
     const transferred = this.transferred.delete(callId);
+    const unanswered = this.transferUnanswered.delete(callId);
     const transcript = this.missed.take(callId);
     void (async () => {
       const log = await this.calls.findOne({ where: { callId } });
@@ -97,6 +104,7 @@ export class ReportsService {
             ),
           },
           transcript,
+          { transferUnanswered: unanswered },
         );
     })().catch((e: Error) => this.logger.error(`call log: ${e.message}`));
   }

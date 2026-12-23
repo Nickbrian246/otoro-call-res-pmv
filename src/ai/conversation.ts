@@ -1118,7 +1118,7 @@ export class Conversation {
     this.history.push({
       role: 'system',
       content:
-        'The transfer to the manager did not go through (nobody picked up). The caller was offered to place the order now or to have someone call them back. Continue the call normally from their answer. Do not call transfer_to_manager again in this call. If they want a callback, say someone will call them back as soon as they are free, thank them and call end_call.',
+        'The transfer to the manager did not go through (nobody picked up). The caller was told the team is very busy and offered to place the order now. Continue the call normally from their answer. Do not call transfer_to_manager again in this call. Never promise that someone will call them back. If they do not want to order, say they are welcome to try again a little later, thank them and call end_call.',
     });
     this.history.push({ role: 'assistant', content: said });
   }
@@ -1265,7 +1265,7 @@ export class Conversation {
         case 'transfer_to_manager':
           if (this.transferFailed) {
             throw new Error(
-              'The manager already did not pick up in this call. Do not transfer again: offer to take their order now or to have someone call them back.',
+              'The manager already did not pick up in this call. Do not transfer again: offer to take their order now. Never promise a callback.',
             );
           }
           if (!this.call.transferAvailable) {

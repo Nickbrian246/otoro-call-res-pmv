@@ -225,7 +225,7 @@ export class CallSessionsService implements OnApplicationShutdown {
               if (!oldest.done) this.recorded.delete(oldest.value);
             }
           }
-          const deps = this.sessionDeps(location, payload.from ?? '');
+          const deps = this.sessionDeps(location, payload.from ?? '', id);
           this.sessions.set(
             id,
             new CallSession(
@@ -465,7 +465,7 @@ export class CallSessionsService implements OnApplicationShutdown {
     this.sessions.clear();
   }
 
-  private sessionDeps(location: Location, from = '') {
+  private sessionDeps(location: Location, from = '', callId = '') {
     return {
       commands: this.telnyx,
       startConversation: (call) => this.ai.startConversation(call, location),
@@ -503,6 +503,7 @@ export class CallSessionsService implements OnApplicationShutdown {
       pauseMs: this.config.get<number>('callPauseMs') ?? 1_300,
       transferTarget: async () =>
         (await this.managers.transferTarget(location.id))?.phone ?? null,
+      onTransferUnanswered: () => this.reports.callTransferUnanswered(callId),
       ...(this.config.get<string>('transferAmd') === 'disabled'
         ? {}
         : {

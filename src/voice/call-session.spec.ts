@@ -269,9 +269,7 @@ describe('CallSession', () => {
 
     session.onTransferFailed();
     await session.idle();
-    expect(spoken().at(-1)).toMatch(
-      /couldn't pick up.*take your order.*call you back/,
-    );
+    expect(spoken().at(-1)).toMatch(/very busy.*take your order/);
     // No contestó: se vuelve a escuchar normal y no se cuelga (decisión de Nick, 22 dic).
     session.onSpeakEnded();
     await new Promise((r) => setTimeout(r, 30));
@@ -331,7 +329,7 @@ describe('CallSession', () => {
     expect(session.isEnded).toBe(false);
     session.onTransferFailed('no contestó (timeout)');
     await session.idle();
-    expect(spoken().at(-1)).toMatch(/call you back/);
+    expect(spoken().at(-1)).toMatch(/very busy.*take your order/);
   });
 
   it('cuando el gerente contesta (call.answered de su pierna) la sesión termina', async () => {
@@ -522,7 +520,7 @@ describe('CallSession: el cliente habla mientras suena "One moment…" (transfer
     await t.session.idle();
     await t.session.idle(); // la transferencia fallida encola su frase al correr
     expect(t.names()).not.toContain('transfer');
-    expect(t.spoken().at(-1)).toMatch(/couldn't pick up.*call you back/);
+    expect(t.spoken().at(-1)).toMatch(/very busy.*take your order/);
   });
 
   it('lo que diga el cliente justo al empezar la transferencia no pide otra (Leeds, 21 dic.)', async () => {
@@ -545,12 +543,12 @@ describe('CallSession: el cliente habla mientras suena "One moment…" (transfer
     const speaks = t.spoken().length;
     t.session.onTransferFailed('no contestó (originator_cancel)', 7);
     await t.session.idle();
-    expect(t.spoken()).toHaveLength(speaks); // no dijo "couldn't pick up"
+    expect(t.spoken()).toHaveLength(speaks); // no dijo "very busy"
     expect(t.names()).not.toContain('hangup');
     // La pierna del intento actual sí cuenta.
     t.session.onTransferFailed('no contestó (timeout)', 1);
     await t.session.idle();
-    expect(t.spoken().at(-1)).toMatch(/couldn't pick up.*call you back/);
+    expect(t.spoken().at(-1)).toMatch(/very busy.*take your order/);
   });
 
   it('no transfiere dos veces si termina la voz y luego vence el tope', async () => {

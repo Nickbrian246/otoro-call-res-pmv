@@ -25,6 +25,11 @@ const SUMMARY_PROMPT = `You summarize a phone call to a restaurant that ended WI
 Write 1 to 3 short sentences in plain English: what the customer wanted (dishes, quantities), where it went wrong (couldn't hear, got confused, a question the assistant couldn't answer, hung up), and anything useful for the callback.
 Only use what is in the conversation. No greetings, no phone number, no advice.`;
 
+/** Missed Orders: el cliente pidió al gerente y nadie contestó (decisión de Nick, 23 dic.). */
+export const TRANSFER_UNANSWERED_HEADLINE =
+  '----- MISSED MANAGER TRANSFER - NO ANSWER -----';
+const HEADLINE_RULE = '-----------------------------------------------';
+
 /**
  * Missed Orders: junta lo que se dijo en cada llamada y, si terminó sin pedido, la guarda con un
  * resumen y avisa a las tabletas de la sucursal. Nunca debe romper una llamada: errores solo al log.
@@ -80,7 +85,11 @@ export class MissedCallsService implements OnModuleInit, OnApplicationShutdown {
    * Guarda una llamada sin pedido y avisa a las tabletas. Solo si el cliente alcanzó a decir algo
    * (las que cuelgan en el saludo o fuera de horario no sirven para regresar la llamada).
    */
-  async saveMissed(log: CallLog, transcript: TranscriptLine[]): Promise<void> {
+  async saveMissed(
+    log: CallLog,
+    transcript: TranscriptLine[],
+    opts: { transferUnanswered?: boolean } = {},
+  ): Promise<void> {
     if (!transcript.some((l) => l.who === 'customer')) return;
     const phone = normalizePhone(log.callerPhone);
     if (phone)
@@ -88,7 +97,11 @@ export class MissedCallsService implements OnModuleInit, OnApplicationShutdown {
         `${log.locationId}|${phone}`,
         (log.endedAt ?? new Date()).getTime(),
       );
-    const summary = await this.summarize(transcript);
+    const summarized = await this.summarize(transcript);
+    // Aviso arriba (decisión de Nick, 23 dic.); va dentro del resumen para que lo vean también las tabletas viejas.
+    const summary = opts.transferUnanswered
+      ? `${TRANSFER_UNANSWERED_HEADLINE}\n${HEADLINE_RULE}\n${summarized ?? ''}`.trim()
+      : summarized;
     await this.calls.update(log.id, { transcript, summary });
     this.logger.log(
       `llamada sin pedido de ${log.callerPhone}: ${summary ?? '(sin resumen)'}`,
@@ -163,6 +176,9 @@ export class MissedCallsService implements OnModuleInit, OnApplicationShutdown {
       startedAt: log.startedAt,
       durationSec: log.durationSec,
       summary: log.summary,
+      headline: log.summary?.startsWith(TRANSFER_UNANSWERED_HEADLINE)
+        ? TRANSFER_UNANSWERED_HEADLINE
+        : null,
       transcript: log.transcript ?? [],
       resolvedAt: log.resolvedAt,
     };

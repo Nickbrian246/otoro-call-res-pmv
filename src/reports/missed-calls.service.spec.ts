@@ -5,7 +5,10 @@ jest.mock('@nestjs/typeorm', () => ({
 import type { Repository } from 'typeorm';
 import { OrderEvents } from '../orders/order-events';
 import type { CallLog } from './call-log.entity';
-import { MissedCallsService } from './missed-calls.service';
+import {
+  MissedCallsService,
+  TRANSFER_UNANSWERED_HEADLINE,
+} from './missed-calls.service';
 
 function setup() {
   const updates: unknown[] = [];
@@ -60,8 +63,31 @@ describe('MissedCallsService', () => {
     expect(emitted).toMatchObject([
       {
         type: 'missed.call',
-        call: { id: 7, callerPhone: '+12055551111', transcript },
+        call: {
+          id: 7,
+          callerPhone: '+12055551111',
+          transcript,
+          headline: null,
+        },
       },
+    ]);
+  });
+
+  it('si esperó al gerente y nadie contestó, sale con el aviso arriba (23 dic.)', async () => {
+    const { service, updates, emitted } = setup();
+    const transcript = [{ who: 'customer' as const, text: 'Manager please.' }];
+    await service.saveMissed(log, transcript, { transferUnanswered: true });
+    expect(updates).toEqual([
+      [
+        7,
+        {
+          transcript,
+          summary: `${TRANSFER_UNANSWERED_HEADLINE}\n${'-'.repeat(47)}`,
+        },
+      ],
+    ]);
+    expect(emitted).toMatchObject([
+      { call: { headline: TRANSFER_UNANSWERED_HEADLINE } },
     ]);
   });
 });

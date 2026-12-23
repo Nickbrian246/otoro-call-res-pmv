@@ -36,16 +36,17 @@ export function asksAnythingElse(spoken: string): boolean {
   return /anything else|what else|go ahead|algo m[aá]s/i.test(spoken);
 }
 
-/**
- * El gerente no contestó (o no hay a quién transferir): se avisa que están ocupados, que le regresamos
- * la llamada, y se cuelga. La llamada queda en "Missed Orders" para devolverla.
- */
 /** Tope para esperar el resultado de la detección de contestadora tras contestar el gerente. */
 const AMD_WAIT_MS = 6_000;
 
+/**
+ * El gerente no contestó (o no hay a quién transferir): solo se disculpa, dice que el gerente no pudo atender (no "ocupado"
+ * ni "no disponible", decisión de Nick 23 dic.) y ofrece tomar el pedido. Sin prometer que le llamen (decisión de Nick, 23 dic.: el cliente ya viene molesto).
+ * Si cuelga sin pedido, queda en Missed Orders con el aviso TRANSFER_UNANSWERED_HEADLINE.
+ */
 export const TRANSFER_FAILED: Record<CallLanguage, string> = {
-  en: "I'm sorry, the manager couldn't pick up right now. I can take your order, or have someone call you back. Which would you prefer?",
-  es: 'Lo siento, el gerente no pudo contestar en este momento. Puedo tomar su pedido o pedir que le llamen de regreso. ¿Qué prefiere?',
+  en: "I'm sorry, our manager couldn't get to the phone right now, but I can take care of your order for you.",
+  es: 'Lo siento, el gerente no pudo atender el teléfono en este momento, pero con gusto le tomo su pedido.',
 };
 
 /**
@@ -145,6 +146,8 @@ export interface CallSessionDeps {
   pauseMs?: number;
   /** Teléfono del gerente al que se transfiere, o null si no hay ninguno activo. */
   transferTarget: () => Promise<string | null>;
+  /** El gerente no contestó: la llamada, si termina sin pedido, sale en Missed Orders con aviso. */
+  onTransferUnanswered?: () => void;
   /** Volvió a marcar tras una llamada sin pedido: se le dice CALLBACK_GREETING y se transfiere al gerente. */
   directToManager?: boolean;
   log: (message: string) => void;
@@ -1578,18 +1581,19 @@ export class CallSession {
   }
 
   /**
-   * La pierna del gerente colgó sin contestar (timeout, ocupado, rechazo) o no hay gerente: se le dice al
-   * cliente que están muy ocupados y que le regresamos la llamada, y se cuelga.
+   * La pierna del gerente colgó sin contestar (timeout, ocupado, rechazo, contestadora) o no hay gerente: se le
+   * dice al cliente que el equipo está muy ocupado, se ofrece tomar el pedido y se vuelve a escuchar.
    */
   onTransferFailed(reason = 'no contestó', attempt?: number): void {
     if (!this.transferring || this.ended) return;
     if (this.staleLeg(attempt, reason)) return;
     this.transferring = false;
     this.deps.log(
-      `[${this.id}] el gerente ${reason}: se avisa que le regresamos la llamada`,
+      `[${this.id}] el gerente ${reason}: se avisa que el equipo está ocupado`,
     );
     this.transferPending = false;
     this.transferIgnored = [];
+    this.deps.onTransferUnanswered?.();
     // Falló: se vuelve a escuchar normal (decisión de Nick, 22 dic). Se ofrece tomar el pedido o que le llamen.
     this.enqueue(async () => {
       this.interruptNext = true;

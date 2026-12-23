@@ -11,6 +11,8 @@ export interface MissedCall {
   startedAt: Date;
   durationSec: number | null;
   summary: string | null;
+  /** Aviso para mostrar arriba en grande (p. ej. TRANSFER_UNANSWERED_HEADLINE); también va al inicio de summary. */
+  headline: string | null;
   transcript: { who: 'customer' | 'ai'; text: string }[];
   resolvedAt: Date | null;
 }

@@ -8,9 +8,10 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import OpenAI from 'openai';
-import { IsNull, LessThan, MoreThan, Not, Repository } from 'typeorm';
+import { IsNull, LessThan, Not, Repository } from 'typeorm';
 import { MissedCall, OrderEvents } from '../orders/order-events';
 import { CallLog, TranscriptLine } from './call-log.entity';
+import { CallbackMark, CallbackReason } from './callback-mark.entity';
 
 /** Las conversaciones se guardan 30 días; después se borran (el registro de la llamada se queda). */
 const KEEP_DAYS = 30;
@@ -18,7 +19,10 @@ const CLEANUP_MS = 6 * 60 * 60 * 1000;
 /** Tope por llamada (una llamada larga no debe llenar la base). */
 const MAX_LINES = 200;
 const MAX_LINE_CHARS = 600;
-/** Si el cliente vuelve a marcar dentro de este tiempo después de una llamada sin pedido, va directo al gerente. */
+/**
+ * Ventana de "volvió a marcar" (desde que empezó la llamada sin pedido). Ver CallbackMark: tras fallar con la IA
+ * entra directo al gerente; tras un gerente que no contestó, entra a la IA.
+ */
 export const CALLBACK_TO_MANAGER_MS = 15 * 60 * 1000;
 
 const SUMMARY_PROMPT = `You summarize a phone call to a restaurant that ended WITHOUT an order, so the staff can call the customer back.
@@ -38,8 +42,14 @@ const HEADLINE_RULE = '-----------------------------------------------';
 export class MissedCallsService implements OnModuleInit, OnApplicationShutdown {
   private readonly logger = new Logger('MissedCalls');
   private readonly lines = new Map<string, TranscriptLine[]>();
-  /** Última llamada sin pedido por sucursal y teléfono (cuándo colgó). Cubre los segundos antes de que se guarde. */
-  private readonly lastMissed = new Map<string, number>();
+  /**
+   * Caché de las marcas de "volvió a marcar" (la base, callback_marks, es la fuente de verdad). Cubre los segundos
+   * antes de que se guarde y una base caída.
+   */
+  private readonly lastMissed = new Map<
+    string,
+    { reason: CallbackReason; startedAt: number }
+  >();
   private readonly openai: OpenAI | null;
   private readonly model: string;
   private cleanup?: NodeJS.Timeout;
@@ -48,6 +58,8 @@ export class MissedCallsService implements OnModuleInit, OnApplicationShutdown {
     @InjectRepository(CallLog) private readonly calls: Repository<CallLog>,
     private readonly events: OrderEvents,
     config: ConfigService,
+    @InjectRepository(CallbackMark)
+    private readonly marks: Repository<CallbackMark>,
   ) {
     const apiKey = config.get<string>('openai.apiKey');
     this.openai = apiKey ? new OpenAI({ apiKey, maxRetries: 1 }) : null;
@@ -88,14 +100,22 @@ export class MissedCallsService implements OnModuleInit, OnApplicationShutdown {
   async saveMissed(
     log: CallLog,
     transcript: TranscriptLine[],
-    opts: { transferUnanswered?: boolean } = {},
+    opts: { transferUnanswered?: boolean; directToManager?: boolean } = {},
   ): Promise<void> {
     if (!transcript.some((l) => l.who === 'customer')) return;
-    const phone = normalizePhone(log.callerPhone);
-    if (phone)
-      this.lastMissed.set(
-        `${log.locationId}|${phone}`,
-        (log.endedAt ?? new Date()).getTime(),
+    // Marca de "volvió a marcar". Una llamada que entró directo al gerente nunca deja una marca "ia" (que mandaría
+    // otra vez al gerente): si el gerente no contestó queda "transfer_unanswered"; si no, ninguna.
+    const reason: CallbackReason | null = opts.transferUnanswered
+      ? 'transfer_unanswered'
+      : opts.directToManager
+        ? null
+        : 'ia';
+    if (reason)
+      await this.setMark(
+        log.locationId,
+        log.callerPhone,
+        reason,
+        log.startedAt,
       );
     const summarized = await this.summarize(transcript);
     // Aviso arriba (decisión de Nick, 23 dic.); va dentro del resumen para que lo vean también las tabletas viejas.
@@ -112,34 +132,76 @@ export class MissedCallsService implements OnModuleInit, OnApplicationShutdown {
     });
   }
 
-  /**
-   * ¿Este número colgó sin pedido (después de hablar con la IA) hace menos de CALLBACK_TO_MANAGER_MS?
-   * Cuenta desde que colgó. Nunca rompe una llamada: si falla la base, responde false.
-   */
-  async recentMissed(
+  /** Guarda (o reemplaza) la marca de este número en esta sucursal. Nunca rompe una llamada. */
+  private async setMark(
     locationId: number,
     callerPhone: string,
-  ): Promise<boolean> {
+    reason: CallbackReason,
+    startedAt: Date,
+  ): Promise<void> {
     const phone = normalizePhone(callerPhone);
-    if (!phone) return false;
-    const cutoff = Date.now() - CALLBACK_TO_MANAGER_MS;
-    const mem = this.lastMissed.get(`${locationId}|${phone}`);
-    if (mem && mem >= cutoff) return true;
+    if (!phone) return;
+    this.lastMissed.set(`${locationId}|${phone}`, {
+      reason,
+      startedAt: new Date(startedAt).getTime(),
+    });
     try {
-      const row = await this.calls.findOne({
-        where: {
-          locationId,
-          callerPhone,
-          transcript: Not(IsNull()),
-          endedAt: MoreThan(new Date(cutoff)),
-        },
-        select: { id: true },
-      });
-      return !!row;
+      await this.marks.upsert(
+        { locationId, phone, reason, startedAt: new Date(startedAt) },
+        ['locationId', 'phone'],
+      );
     } catch (e) {
-      this.logger.warn(`recentMissed: ${(e as Error).message}`);
-      return false;
+      this.logger.warn(`marca de volvió a marcar: ${(e as Error).message}`);
     }
+  }
+
+  /** Un pedido confirmado borra la marca de ese número en esa sucursal. */
+  async clearMark(locationId: number, callerPhone: string): Promise<void> {
+    const phone = normalizePhone(callerPhone);
+    if (!phone) return;
+    this.lastMissed.delete(`${locationId}|${phone}`);
+    try {
+      await this.marks.delete({ locationId, phone });
+    } catch (e) {
+      this.logger.warn(
+        `borrar marca de volvió a marcar: ${(e as Error).message}`,
+      );
+    }
+  }
+
+  /**
+   * Entra una llamada: ¿a dónde va según la marca de este número en esta sucursal? La marca se usa una sola vez
+   * (se borra aquí) y solo cuenta dentro de CALLBACK_TO_MANAGER_MS desde que empezó la llamada que la dejó.
+   * - "manager": la anterior falló con la IA → directo al gerente.
+   * - "ai": la anterior fue un gerente que no contestó → entra a la IA (y se borra la marca).
+   * - null: sin marca vigente → IA normal.
+   * Nunca rompe una llamada: si falla la base, usa la caché.
+   */
+  async consumeCallback(
+    locationId: number,
+    callerPhone: string,
+    now = Date.now(),
+  ): Promise<'manager' | 'ai' | null> {
+    const phone = normalizePhone(callerPhone);
+    if (!phone) return null;
+    const key = `${locationId}|${phone}`;
+    let mark: { reason: CallbackReason; startedAt: number } | null =
+      this.lastMissed.get(key) ?? null;
+    this.lastMissed.delete(key);
+    try {
+      const row = await this.marks.findOne({ where: { locationId, phone } });
+      if (row) {
+        const at = new Date(row.startedAt).getTime();
+        // La más nueva gana (la caché puede ir adelante de la base por unos segundos).
+        if (!mark || at > mark.startedAt)
+          mark = { reason: row.reason, startedAt: at };
+        await this.marks.delete({ locationId, phone });
+      }
+    } catch (e) {
+      this.logger.warn(`consumeCallback: ${(e as Error).message}`);
+    }
+    if (!mark || now - mark.startedAt >= CALLBACK_TO_MANAGER_MS) return null;
+    return mark.reason === 'ia' ? 'manager' : 'ai';
   }
 
   /** Llamadas sin pedido de la sucursal, las más nuevas primero (por defecto solo las no atendidas). */

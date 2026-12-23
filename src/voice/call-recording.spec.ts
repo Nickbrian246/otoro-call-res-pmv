@@ -126,9 +126,10 @@ describe('CallSessionsService: grabación temporal', () => {
         callEnded: () => undefined,
         callCost: () => undefined,
         callTransferred: () => undefined,
+        callDirectToManager: () => undefined,
       } as never,
       {
-        recentMissed: () => Promise.resolve(false),
+        consumeCallback: () => Promise.resolve(null),
         noteLine: () => undefined,
       } as never,
       { available: false, end: () => undefined } as never,

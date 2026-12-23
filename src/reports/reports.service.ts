@@ -33,6 +33,8 @@ export class ReportsService {
   private readonly logger = new Logger(ReportsService.name);
   private readonly transferred = new Set<string>();
   private readonly transferUnanswered = new Set<string>();
+  /** Llamadas que entraron directo al gerente ("volvió a marcar"): nunca dejan una marca que mande otra vez al gerente. */
+  private readonly directToManager = new Set<string>();
 
   constructor(
     @InjectRepository(CallLog) private readonly calls: Repository<CallLog>,
@@ -65,9 +67,14 @@ export class ReportsService {
     this.transferUnanswered.add(callId);
   }
 
+  callDirectToManager(callId: string): void {
+    this.directToManager.add(callId);
+  }
+
   callEnded(callId: string): void {
     const transferred = this.transferred.delete(callId);
     const unanswered = this.transferUnanswered.delete(callId);
+    const direct = this.directToManager.delete(callId);
     const transcript = this.missed.take(callId);
     void (async () => {
       const log = await this.calls.findOne({ where: { callId } });
@@ -93,6 +100,8 @@ export class ReportsService {
               ? 'test'
               : 'no_order',
       });
+      // Un pedido confirmado borra la marca de "volvió a marcar" de ese número en esa sucursal.
+      if (order) await this.missed.clearMark(log.locationId, log.callerPhone);
       // Missed Orders: sin pedido ni gerente, se guarda la conversación para regresar la llamada.
       if (!order && !transferred && !test)
         await this.missed.saveMissed(
@@ -104,7 +113,7 @@ export class ReportsService {
             ),
           },
           transcript,
-          { transferUnanswered: unanswered },
+          { transferUnanswered: unanswered, directToManager: direct },
         );
     })().catch((e: Error) => this.logger.error(`call log: ${e.message}`));
   }

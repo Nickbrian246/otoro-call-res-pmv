@@ -21,9 +21,25 @@ function setup() {
   const events = new OrderEvents();
   const emitted: unknown[] = [];
   events.subscribe((e) => emitted.push(e));
-  const service = new MissedCallsService(repo, events, {
-    get: () => undefined,
-  } as never);
+  const marks = new Map<string, unknown>();
+  const marksRepo = {
+    upsert: (m: { locationId: number; phone: string }) => (
+      marks.set(`${m.locationId}|${m.phone}`, m),
+      Promise.resolve()
+    ),
+    findOne: ({ where }: { where: { locationId: number; phone: string } }) =>
+      Promise.resolve(marks.get(`${where.locationId}|${where.phone}`) ?? null),
+    delete: (w: { locationId: number; phone: string }) => (
+      marks.delete(`${w.locationId}|${w.phone}`),
+      Promise.resolve()
+    ),
+  };
+  const service = new MissedCallsService(
+    repo,
+    events,
+    { get: () => undefined } as never,
+    marksRepo as never,
+  );
   return { service, updates, emitted };
 }
 
@@ -92,12 +108,17 @@ describe('MissedCallsService', () => {
   });
 });
 
-describe('recentMissed (volvió a marcar)', () => {
-  it('tras una llamada sin pedido con plática, el mismo número cuenta como "volvió a marcar"', async () => {
+describe('consumeCallback (volvió a marcar)', () => {
+  it('tras una llamada sin pedido con plática, el mismo número entra directo al gerente una sola vez', async () => {
     const { service } = setup();
     await service.saveMissed({ ...log, endedAt: new Date() }, [
       { who: 'customer', text: 'Chicken and shrimp combo.' },
     ]);
-    await expect(service.recentMissed(1, '+12055551111')).resolves.toBe(true);
+    await expect(service.consumeCallback(1, '+12055551111')).resolves.toBe(
+      'manager',
+    );
+    await expect(
+      service.consumeCallback(1, '+12055551111'),
+    ).resolves.toBeNull();
   });
 });

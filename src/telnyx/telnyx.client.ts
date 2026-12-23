@@ -142,6 +142,9 @@ export class TelnyxClient implements CallCommands {
       ...(options.targetLegClientState
         ? { target_leg_client_state: options.targetLegClientState }
         : {}),
+      ...(options.answeringMachineDetection
+        ? { answering_machine_detection: options.answeringMachineDetection }
+        : {}),
     });
   }
 

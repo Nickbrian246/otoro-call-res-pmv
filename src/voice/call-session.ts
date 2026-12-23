@@ -40,6 +40,9 @@ export function asksAnythingElse(spoken: string): boolean {
  * El gerente no contestó (o no hay a quién transferir): se avisa que están ocupados, que le regresamos
  * la llamada, y se cuelga. La llamada queda en "Missed Orders" para devolverla.
  */
+/** Tope para esperar el resultado de la detección de contestadora tras contestar el gerente. */
+const AMD_WAIT_MS = 6_000;
+
 export const TRANSFER_FAILED: Record<CallLanguage, string> = {
   en: "I'm sorry, the manager couldn't pick up right now. I can take your order, or have someone call you back. Which would you prefer?",
   es: 'Lo siento, el gerente no pudo contestar en este momento. Puedo tomar su pedido o pedir que le llamen de regreso. ¿Qué prefiere?',
@@ -115,6 +118,8 @@ export interface CallSessionDeps {
   noiseSuppressionConfig?: Record<string, unknown>;
   /** Esta llamada se está grabando: se detiene la grabación antes de transferir al gerente. */
   recording?: boolean;
+  /** Detección de contestadora al transferir al gerente; sin valor = no se pide. */
+  transferAmd?: 'detect' | 'premium';
   voice: Record<CallLanguage, VoiceLanguageConfig>;
   stt: {
     engine: string;
@@ -819,6 +824,8 @@ export class CallSession {
    * desde aquí no se escucha al cliente salvo "never mind"/"no wait" (cancelsTransfer).
    */
   private transferPending = false;
+  /** Contestaron la transferencia y se espera el resultado de la detección de contestadora. */
+  private amdWait?: ReturnType<typeof setTimeout>;
   /** Lo que dijo el cliente mientras transferPending; vuelve a contar si al final no se transfiere. */
   private transferIgnored: string[] = [];
   /** El cliente canceló la transferencia: una respuesta vieja que traía transferir ya no se ejecuta. */
@@ -1525,8 +1532,49 @@ export class CallSession {
   onTransferAnswered(attempt?: number): void {
     if (!this.transferring || this.ended) return;
     if (this.staleLeg(attempt, 'contestó')) return;
+    if (this.deps.transferAmd) {
+      // Contestó alguien o algo: se espera a saber si es persona o contestadora. Si el resultado no llega,
+      // se da por persona.
+      if (this.amdWait) return;
+      this.deps.log(
+        `[${this.id}] contestaron la transferencia: revisando si es persona o contestadora`,
+      );
+      this.amdWait = setTimeout(() => {
+        this.amdWait = undefined;
+        if (!this.transferring || this.ended) return;
+        this.deps.log(
+          `[${this.id}] sin resultado de contestadora: se da por contestada`,
+        );
+        this.finishTransfer();
+      }, AMD_WAIT_MS);
+      return;
+    }
+    this.finishTransfer();
+  }
+
+  private finishTransfer(): void {
+    clearTimeout(this.amdWait);
+    this.amdWait = undefined;
     this.deps.log(`[${this.id}] transferida al gerente (contestó)`);
     this.dispose();
+  }
+
+  /**
+   * Resultado de la detección de contestadora en la pierna del gerente. true = era contestadora: hay que
+   * colgar esa pierna (lo hace el servicio) y la IA retoma la llamada con el cliente.
+   */
+  onTransferMachineResult(result: string, attempt?: number): boolean {
+    if (!this.transferring || this.ended) return false;
+    if (this.staleLeg(attempt, `detección: ${result}`)) return false;
+    clearTimeout(this.amdWait);
+    this.amdWait = undefined;
+    if (result !== 'machine') {
+      this.deps.log(`[${this.id}] la transferencia la contestó: ${result}`);
+      this.finishTransfer();
+      return false;
+    }
+    this.onTransferFailed('contestó una contestadora', attempt);
+    return true;
   }
 
   /**
@@ -1569,6 +1617,7 @@ export class CallSession {
 
   /** call.hangup en nuestra pierna. */
   dispose(): void {
+    clearTimeout(this.amdWait);
     clearTimeout(this.helloWait);
     this.ended = true;
     clearTimeout(this.silenceTimer);
@@ -2309,17 +2358,8 @@ export class CallSession {
       this.deps.log(
         `[${this.id}] transfiriendo a ${target}${attempt > 1 ? ` (intento ${attempt})` : ''}`,
       );
-      // La parte con el gerente no se graba. Si tarda o falla, se transfiere igual.
-      if (this.deps.recording && this.deps.commands.stopRecording) {
-        await Promise.race([
-          this.deps.commands.stopRecording(this.id).catch((error: Error) => {
-            this.deps.log(
-              `[${this.id}] no se pudo detener la grabación antes de transferir: ${error.message}`,
-            );
-          }),
-          new Promise((resolve) => setTimeout(resolve, 1_500)),
-        ]);
-      }
+      // La grabación sigue durante la transferencia (decisión de Nick, 23 dic.): se oye si el gerente
+      // contesta y qué se habla. Se detiene sola al colgar.
       await this.deps.commands
         .stopTranscription(this.id)
         .catch(() => undefined);
@@ -2332,6 +2372,9 @@ export class CallSession {
             transferOf: this.id,
             attempt,
           } satisfies TransferLegState),
+          ...(this.deps.transferAmd
+            ? { answeringMachineDetection: this.deps.transferAmd }
+            : {}),
         });
       } catch (error) {
         this.deps.error(`[${this.id}] ${(error as Error).message}`);

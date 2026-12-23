@@ -280,7 +280,7 @@ describe('CallSession', () => {
     expect(names().filter((n) => n === 'startTranscription')).toHaveLength(2);
   });
 
-  it('si se está grabando, detiene la grabación antes de transferir (sin grabación, no la toca)', async () => {
+  it('la grabación sigue durante la transferencia: nunca se detiene al transferir (23 dic.)', async () => {
     for (const recording of [true, false]) {
       const { session, names } = setup(
         [
@@ -305,13 +305,8 @@ describe('CallSession', () => {
       session.onSpeakEnded();
       await session.idle();
       const n = names();
-      if (recording) {
-        expect(n.indexOf('stopRecording')).toBeGreaterThan(-1);
-        expect(n.indexOf('stopRecording')).toBeLessThan(n.indexOf('transfer'));
-      } else {
-        expect(n).not.toContain('stopRecording');
-        expect(n).toContain('transfer');
-      }
+      expect(n).not.toContain('stopRecording');
+      expect(n).toContain('transfer');
       session.dispose();
     }
   });

@@ -35,6 +35,8 @@ export interface TelnyxEvent {
       /** call.cost */
       total_cost?: string;
       billed_duration_secs?: number;
+      /** call.machine.detection.ended / call.machine.premium.detection.ended */
+      result?: string;
       /** call.hangup */
       hangup_cause?: string;
       hangup_source?: string;
@@ -273,7 +275,9 @@ export class CallSessionsService implements OnApplicationShutdown {
       case 'call.answered': {
         // Contestó el gerente (pierna de la transferencia): hasta aquí la llamada cuenta como transferida.
         if (transferLeg?.transferOf) {
-          this.reports.callTransferred(transferLeg.transferOf);
+          // Con detección de contestadora, cuenta como transferida hasta saber que contestó una persona.
+          if (this.config.get<string>('transferAmd') === 'disabled')
+            this.reports.callTransferred(transferLeg.transferOf);
           this.sessions
             .get(transferLeg.transferOf)
             ?.onTransferAnswered(transferLeg.attempt);
@@ -356,6 +360,30 @@ export class CallSessionsService implements OnApplicationShutdown {
         }
         this.sessions.get(id)?.onSpeakEnded();
         return;
+
+      case 'call.machine.detection.ended':
+      case 'call.machine.premium.detection.ended': {
+        // Detección de contestadora en la pierna del gerente.
+        if (!transferLeg?.transferOf) return;
+        const result = payload.result ?? 'not_sure';
+        this.logger.log(
+          `[${transferLeg.transferOf}] detección en la transferencia: ${result}`,
+        );
+        const machine = this.sessions
+          .get(transferLeg.transferOf)
+          ?.onTransferMachineResult(result, transferLeg.attempt);
+        if (machine === false && result !== 'machine')
+          this.reports.callTransferred(transferLeg.transferOf);
+        if (machine)
+          await this.telnyx
+            .hangup(id)
+            .catch((error: Error) =>
+              this.logger.warn(
+                `[${transferLeg.transferOf}] no se pudo colgar la contestadora: ${error.message}`,
+              ),
+            );
+        return;
+      }
 
       case 'call.bridged':
         // Llega al empezar a timbrar, no al contestar (ver CallSession.onBridged).
@@ -475,6 +503,12 @@ export class CallSessionsService implements OnApplicationShutdown {
       pauseMs: this.config.get<number>('callPauseMs') ?? 1_300,
       transferTarget: async () =>
         (await this.managers.transferTarget(location.id))?.phone ?? null,
+      ...(this.config.get<string>('transferAmd') === 'disabled'
+        ? {}
+        : {
+            transferAmd:
+              this.config.get<'detect' | 'premium'>('transferAmd') ?? 'detect',
+          }),
       // Cada línea de la llamada lleva la sucursal: "[Leeds · v3:…] cliente: …".
       log: (message) => {
         this.logger.log(withLocation(message, location.name));

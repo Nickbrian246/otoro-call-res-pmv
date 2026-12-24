@@ -606,7 +606,7 @@ export class Conversation {
                 'order: orders or adds dishes or drinks.\n' +
                 'change: corrects, removes or changes something already ordered, or says the order read back is wrong.\n' +
                 'question: asks about the menu, prices, ingredients, sauces or their order.\n' +
-                "done: says they are done ordering (that's it, that's all, nothing else).\n" +
+                "done: says they are done ordering (that's it, that's all, nothing else, or goodbye/bye after being asked for anything else).\n" +
                 'confirm: says yes, the order read back is correct.\n' +
                 'none: anything else (okay, thanks, their name, a greeting, small talk).',
             },

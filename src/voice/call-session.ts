@@ -138,6 +138,8 @@ export interface CallSessionDeps {
   guardSpeechEnd?: boolean;
   /** Ver THINKING_ACK_MS (las pruebas lo prenden). */
   thinkingAckMs?: number;
+  /** Espera tras la frase fija de "frase suelta" antes de preguntar si quiere ordenar (LOOSE_CHECK_MS). */
+  looseCheckMs?: number;
   /** Silencio del cliente (ms) tras el que la IA hace una última pregunta ("Anything else?"). 0 = nunca. */
   silenceMs?: number;
   /** Espera (ms) tras la despedida antes de colgar; si el cliente habla, no se cuelga. */
@@ -567,6 +569,46 @@ export const FILLER_ROTATION: Record<CallLanguage, string[]> = {
     'Un momentito más, ya casi está.',
   ],
 };
+/** Frase suelta al inicio (posible ruido de fondo): frase fija y, sin nada del pedido en un rato, una pregunta. */
+export const LOOSE_GO_AHEAD: Record<CallLanguage, string> = {
+  en: "Sure, go ahead. I'm here to take your order whenever you're ready.",
+  es: 'Claro, adelante. Aquí estoy para tomar su pedido cuando esté listo.',
+};
+export const LOOSE_CHECK: Record<CallLanguage, string> = {
+  en: "Sorry, are you trying to place an order? I don't think I'm catching you.",
+  es: 'Disculpe, ¿está intentando hacer un pedido? Creo que no le estoy escuchando bien.',
+};
+export const LOOSE_CHECK_MS = 6_000;
+const LOOSE_FOOD =
+  /\b(?:hibachi|chicken|steak|shrimp|salmon|filet|fillet|scallops?|lobster|tofu|veggies?|vegetables?|rice|noodles?|lo mein|bowls?|combos?|plates?|dinners?|specials?|bento|rolls?|sushi|sides?|wings?|soup|salad|gyoza|dumplings?|drinks?|sodas?|coke|sprite|tea|water|juice|sauces?|yum ?yum|teriyaki|fries|orders?|menu|pick ?up|pollo|camar[oó]n|carne|arroz|pedido|ordenar)\b/i;
+const LOOSE_NOT =
+  /\?|\b(?:what|where|when|how|why|which|who|do you|are you|is it|can i|could i|may i|i want|i wanna|i need|i'?d like|i'?ll have|give me|let me get|manager|person|human|representative|someone|somebody|operator|hours|open|close|bye|goodbye|never ?mind|cancel|transfer|adi[oó]s|qu[eé]|d[oó]nde|cu[aá]ndo|c[oó]mo|quiero|necesito)\b|\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|un|una|dos|tres)\b/i;
+const LOOSE_GREETING =
+  /^(?:(?:hi|hello|hey|yes|yeah|yep|ok|okay|hola|s[ií]|bueno|good (?:morning|afternoon|evening)|how are you(?: doing)?|thanks?|thank you)[\s,.!]*)+$/i;
+/** Frase suelta: corta, sin platillo, sin pregunta, sin pedir, sin números y que no es un saludo. */
+export function isLoosePhrase(text: string): boolean {
+  const t = text.trim();
+  const words = t.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+  if (!words || words > 6) return false;
+  if (LOOSE_GREETING.test(t) || LOOSE_FOOD.test(t) || LOOSE_NOT.test(t))
+    return false;
+  return true;
+}
+
+/** Pedir permiso para pedir ("Can I place an order for pickup?"): no trae platillo, nada que anotar todavía. */
+const ORDER_REQUEST =
+  /\b(?:can|could|may)\s+i\s+(?:place|make|put in|do|get|start)\s+(?:an?|my)\s+(?:pick ?up\s+|to-?go\s+|carry ?out\s+)?order\b|\b(?:i'?d like|i want|i wanna|i would like|i need)\s+to\s+(?:place\s+)?(?:an?\s+)?order\b|\bi wanna order\b|\bi want to order\b|\b(?:can|could|may) i order\b|\bpuedo (?:hacer|ordenar|pedir)\b|\bquiero (?:ordenar|hacer un pedido)\b/i;
+const ORDER_REQUEST_FILL =
+  /\b(?:please|for pick ?up|for carry ?out|to go|pick ?up|yes|yeah|hi|hello|hey|ok|okay|um|uh|real quick|por favor|para llevar|hola|s[ií])\b/gi;
+export function isOrderRequestOnly(text: string): boolean {
+  if (!ORDER_REQUEST.test(text)) return false;
+  const rest = text
+    .replace(ORDER_REQUEST, ' ')
+    .replace(ORDER_REQUEST_FILL, ' ')
+    .replace(/[^\p{L}\p{N}' ]/gu, ' ')
+    .trim();
+  return rest.split(/\s+/).filter(Boolean).length <= 2;
+}
 /** "Perfect, anything else?": el acuse sobra si ya sonó el relleno; queda la pregunta (con mayúscula). */
 export const LEAD_ACK_ANYTHING =
   /^(?:perfect|great|wonderful|of course|absolutely|got it|okay|ok|sure|alright|perfecto|muy bien|claro)[,!.]?\s+(?=\S)/i;
@@ -814,6 +856,11 @@ export class CallSession {
    * Lo que diga (que no sea "okay"/"Hello?") se guarda y se atiende después.
    */
   private holdingReply = false;
+  /** Frase suelta al inicio: ya se contestó, temporizador de la pregunta "are you trying to order?". */
+  private looseAnswered = false;
+  private looseTimer?: ReturnType<typeof setTimeout>;
+  /** Ya hubo un turno de verdad del cliente (después ya no aplica lo de la frase suelta). */
+  private firstTurnSeen = false;
   /** Lo que el clasificador chico dijo del turno en curso (para la frase de "still here"). */
   private turnKind?: TurnKind;
   /** Ya se contestó "Yes, I'm still here!" en este turno (una vez por turno). */
@@ -1633,6 +1680,7 @@ export class CallSession {
   dispose(): void {
     clearTimeout(this.amdWait);
     clearTimeout(this.helloWait);
+    clearTimeout(this.looseTimer);
     this.ended = true;
     clearTimeout(this.silenceTimer);
     clearTimeout(this.replyTimer);
@@ -1705,6 +1753,13 @@ export class CallSession {
       text = `${this.openerCarry} ${text}`;
       this.openerCarry = '';
     }
+    if (this.isLooseOpening(text)) return this.answerLoose(text);
+    if (this.looseTimer) {
+      // Ya habló de verdad (pedido, pregunta, nombre…): no hace falta preguntarle si quiere ordenar.
+      clearTimeout(this.looseTimer);
+      this.looseTimer = undefined;
+    }
+    this.firstTurnSeen = true;
     if (this.isOpenerTurn(text)) return this.answerOpener(text);
     // Cola de la apertura ya contestada ("…for pickup." → "Sure, go ahead." → "Please."): no se le contesta
     // otra vez (prueba del 19 dic, 00:03: el "Please." fue al modelo y sonó un segundo "What can I get…").
@@ -1831,6 +1886,8 @@ export class CallSession {
           );
           if (k === 'none') return;
           if (askingName && k !== 'confirm') return;
+          // "Can I place an order?" sin platillo: todavía no hay nada que anotar, sin "Writing that down" (23 dic.).
+          if (k === 'order' && isOrderRequestOnly(text)) return;
           kind = k;
           // Pregunta: el modelo contesta rápido y sin herramientas. "Let me check that for you." solo si de
           // verdad tarda (QUESTION_ACK_MS); si no, sonaba pegada a la respuesta (prueba del 19 dic, 00:18).
@@ -2056,6 +2113,68 @@ export class CallSession {
    * fija corta cuando el cliente se calla; las siguientes no se contestan (se le deja pedir). El modelo grande
    * no se llama hasta que pide algo del menú o pregunta algo. true si ya se atendió el turno.
    */
+  /**
+   * Frase suelta al empezar (antes de pedir nada) que no pide, no pregunta y no nombra un platillo: puede ser
+   * alguien de fondo ("I don't know", Homewood 23 dic. 6:21 pm). No va al modelo grande (no inventa
+   * sugerencias): una frase fija neutra y, si en LOOSE_CHECK_MS no dice nada del pedido, una sola pregunta de
+   * si quiere ordenar. Las frases sueltas en ese rato no se contestan (no ráfagas). Nick, 23 dic.
+   */
+  private isLooseOpening(text: string): boolean {
+    const conv = this.conversation;
+    // Solo con la conversación real (sabe si hay pedido); el pedido tiene que estar vacío.
+    if (!conv || conv.hasItems !== false || this.after || this.transferring)
+      return false;
+    if (conv.closingStep && conv.closingStep !== 'ordering') return false;
+    if (this.firstTurnSeen && !this.looseTimer) return false;
+    if (text === SILENCE_MARK || text === PAUSE_MARK) return false;
+    if (isOpener(text) || isMenuQuestion(text) || conv.matchItem?.(text))
+      return false;
+    return isLoosePhrase(text);
+  }
+
+  private async answerLoose(text: string): Promise<void> {
+    if (this.looseAnswered) {
+      this.deps.log(
+        `[${this.id}] cliente (frase suelta, posible ruido de fondo; no se contesta): ${text}`,
+      );
+      return;
+    }
+    this.looseAnswered = true;
+    this.openerAnswered = true;
+    const line = LOOSE_GO_AHEAD[this.language];
+    this.deps.log(
+      `[${this.id}] frase suelta al inicio (posible ruido de fondo): "${text}"`,
+    );
+    this.deps.log(`[${this.id}] asistente: ${line} (frase fija)`);
+    this.conversation?.noteAside?.(text, line);
+    this.lastSpoken = line;
+    this.lastSpokenAt = Date.now();
+    await this.speak(line);
+    const wait =
+      Math.max(0, this.estSpeechEndAt - Date.now()) +
+      (this.deps.looseCheckMs ?? LOOSE_CHECK_MS);
+    this.looseTimer = setTimeout(() => {
+      this.looseTimer = undefined;
+      this.firstTurnSeen = true;
+      if (
+        this.ended ||
+        this.after ||
+        this.transferring ||
+        this.current ||
+        this.conversation?.hasItems
+      )
+        return;
+      const ask = LOOSE_CHECK[this.language];
+      this.deps.log(
+        `[${this.id}] tras la frase suelta no dijo nada del pedido: "${ask}"`,
+      );
+      this.conversation?.noteAside?.('', ask);
+      this.lastSpoken = ask;
+      this.lastSpokenAt = Date.now();
+      void this.speak(ask).then(() => this.armSilence());
+    }, wait);
+  }
+
   private isOpenerTurn(text: string): boolean {
     const conv = this.conversation;
     return (

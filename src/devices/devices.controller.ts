@@ -15,6 +15,7 @@ import {
 import { CustomersService } from '../customers/customers.service';
 import { LocationsService } from '../locations/locations.service';
 import { PrintJobsService } from '../orders/print-jobs.service';
+import { forTablet } from '../orders/order-alert';
 import type { DeviceRequest } from './device-auth.guard';
 import { DeviceAuthGuard } from './device-auth.guard';
 import { DevicesAuthService } from './devices-auth.service';
@@ -136,12 +137,13 @@ export class DevicesController {
             tzOf((await this.locations.get(req.device.locationId)).hours),
           )
         : undefined;
-    return this.customers.listOrders(
+    const orders = await this.customers.listOrders(
       status,
       Number(limit) || 50,
       req.device.locationId,
       day,
     );
+    return orders.map(forTablet);
   }
 
   /** POST /devices/orders/:id/status { status: picked_up | no_show | cancelled } */

@@ -12,6 +12,7 @@ import { DEV_CHAT_PATH, pathOf } from '../voice/dev-chat.server';
 import { REALTIME_WS_PATH } from '../voice/realtime/realtime.gateway';
 import { CustomersService } from '../customers/customers.service';
 import { OrderEvents } from '../orders/order-events';
+import { forTablet } from '../orders/order-alert';
 import { PrintJobsService } from '../orders/print-jobs.service';
 import { bearerOf } from './device-auth.guard';
 import type { DeviceSession } from './device.entities';
@@ -110,7 +111,7 @@ export class DevicesGateway
         type: 'hello',
         device: { id: device.id, name: device.name },
         locationId: device.locationId,
-        orders,
+        orders: orders.map(forTablet),
         printJobs,
         missedCalls,
       });
@@ -137,7 +138,13 @@ export class DevicesGateway
           ? event.call.locationId
           : event.order.locationId;
     for (const ws of this.wss?.clients ?? []) {
-      if (this.devices.get(ws)?.locationId === locationId) this.send(ws, event);
+      if (this.devices.get(ws)?.locationId === locationId)
+        this.send(
+          ws,
+          event.type === 'order.created' || event.type === 'order.updated'
+            ? { ...event, order: forTablet(event.order) }
+            : event,
+        );
     }
   }
 

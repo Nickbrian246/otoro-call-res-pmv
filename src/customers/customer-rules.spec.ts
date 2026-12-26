@@ -1,6 +1,6 @@
 import type { PhoneOrderLine } from '../orders/phone-order.entity';
 import { nextList, WHITELIST_AFTER_PICKUPS } from './list-rules';
-import { orderAlertFor } from '../orders/order-alert';
+import { forTablet, orderAlertFor } from '../orders/order-alert';
 import {
   asksForUsual,
   callerContext,
@@ -67,6 +67,17 @@ describe('nextList', () => {
     expect(orderAlertFor('warning')).toMatch(/didn't pick up their last order/);
     expect(orderAlertFor('none')).toBeNull();
     expect(orderAlertFor('blacklist')).toBeNull();
+    // En la tableta: texto normal debajo del nombre, en mayúsculas y entre guiones; sin aviso, igual que siempre.
+    const shown = forTablet({
+      customerName: 'Maya',
+      alert: orderAlertFor('warning'),
+    });
+    expect(shown.customerName).toMatch(
+      /^Maya\n\n----- \(CUSTOMER DIDN'T PICK UP THEIR LAST ORDER\..*\) -----$/,
+    );
+    expect(forTablet({ customerName: 'Maya', alert: null }).customerName).toBe(
+      'Maya',
+    );
     expect(
       nextList({ ...base, list: 'blacklist', noShowCount: 3 }, 'no_show'),
     ).toBeNull();

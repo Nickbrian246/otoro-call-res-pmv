@@ -1,5 +1,6 @@
 import type { PhoneOrderLine } from '../orders/phone-order.entity';
 import { nextList, WHITELIST_AFTER_PICKUPS } from './list-rules';
+import { orderAlertFor } from '../orders/order-alert';
 import {
   asksForUsual,
   callerContext,
@@ -53,10 +54,36 @@ describe('nextList', () => {
     noShowCount: 0,
   };
 
-  it('no recoger → blacklist', () => {
+  it('dos intentos (26 dic.): primer no recogido → warning; segundo → blacklist; recoger con aviso lo quita', () => {
     expect(nextList({ ...base, noShowCount: 1 }, 'no_show')?.list).toBe(
-      'blacklist',
+      'warning',
     );
+    expect(
+      nextList({ ...base, list: 'warning', noShowCount: 2 }, 'no_show')?.list,
+    ).toBe('blacklist');
+    expect(
+      nextList({ ...base, list: 'warning', pickedUpCount: 1 }, 'picked_up'),
+    ).toMatchObject({ list: 'none', resetNoShows: true });
+    expect(orderAlertFor('warning')).toMatch(/didn't pick up their last order/);
+    expect(orderAlertFor('none')).toBeNull();
+    expect(orderAlertFor('blacklist')).toBeNull();
+    expect(
+      nextList({ ...base, list: 'blacklist', noShowCount: 3 }, 'no_show'),
+    ).toBeNull();
+  });
+
+  it('cliente con aviso: la IA le toma el pedido como a cualquiera; en lista negra, mensaje amable de que tiene que ser en persona', () => {
+    const warned = callerContext({ name: 'Ana', list: 'warning', usual: null });
+    expect(warned).not.toMatch(/blocked|in person|no longer/i);
+    const blocked = callerContext({
+      name: 'Ana',
+      list: 'blacklist',
+      usual: null,
+    });
+    expect(blocked).toMatch(/last order couldn't be picked up/);
+    expect(blocked).toMatch(/in person at the restaurant/);
+    expect(blocked).toMatch(/really sorry/);
+    expect(blocked).toMatch(/Never mention a "blacklist"/);
   });
 
   it('puntual varias veces sin faltar → whitelist', () => {

@@ -120,10 +120,12 @@ export class CustomersService {
       if (change) {
         customer.list = change.list;
         customer.listReason =
-          change.list === 'blacklist'
+          change.list === 'blacklist' || change.list === 'warning'
             ? `${change.reason} (#${order.id})`
             : change.reason;
         customer.listUpdatedAt = new Date();
+        // Recogió después del primer aviso: el contador de no recogidos vuelve a cero (Nick, 26 dic.).
+        if (change.resetNoShows) customer.noShowCount = 0;
       }
       customer = await this.customers.save(customer);
     }
@@ -161,14 +163,18 @@ export class CustomersService {
     };
   }
 
-  /** Una persona pone o quita al cliente de una lista. Desde entonces las reglas automáticas no lo mueven. */
+  /**
+   * Una persona pone o quita al cliente de una lista. En whitelist/blacklist/warning las reglas automáticas ya no
+   * lo mueven; quitarlo de la lista ("none") lo regresa a las reglas automáticas, para que un nuevo pedido no
+   * recogido vuelva a contar (Nick, 26 dic.: limpió la lista negra).
+   */
   async setList(rawPhone: string, list: unknown, reason: unknown) {
     if (
       typeof list !== 'string' ||
       !(CUSTOMER_LISTS as readonly string[]).includes(list)
     ) {
       throw new BadRequestException(
-        'list debe ser none, whitelist o blacklist.',
+        'list debe ser none, whitelist, warning o blacklist.',
       );
     }
     const phone = normalizePhone(rawPhone);
@@ -176,7 +182,7 @@ export class CustomersService {
       (await this.customers.findOneBy({ phone })) ??
       this.customers.create({ phone });
     customer.list = list as CustomerList;
-    customer.listManual = true;
+    customer.listManual = list !== 'none';
     customer.listReason =
       typeof reason === 'string' ? reason.trim().slice(0, 200) : '';
     customer.listUpdatedAt = new Date();

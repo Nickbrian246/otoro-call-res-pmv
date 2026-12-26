@@ -13,17 +13,29 @@ export interface ListState {
 
 /**
  * Reglas automáticas al cerrar un pedido:
- * - No lo recogió → blacklist.
+ * - No lo recogió → warning (primer aviso); si ya tenía el aviso → blacklist (Nick, 26 dic.: dos intentos).
+ * - Lo recogió teniendo el aviso → se le quita el aviso.
  * - Lo recogió y ya lleva WHITELIST_AFTER_PICKUPS sin faltar nunca → whitelist.
  * Si una persona puso o quitó al cliente de una lista a mano, las reglas ya no lo mueven.
  */
 export function nextList(
   state: ListState,
   status: PhoneOrderStatus,
-): { list: CustomerList; reason: string } | null {
+): { list: CustomerList; reason: string; resetNoShows?: boolean } | null {
   if (state.listManual) return null;
+  if (status === 'no_show' && state.list === 'warning') {
+    return { list: 'blacklist', reason: 'No recogió dos pedidos' };
+  }
   if (status === 'no_show' && state.list !== 'blacklist') {
-    return { list: 'blacklist', reason: 'No recogió un pedido' };
+    return { list: 'warning', reason: 'No recogió un pedido (primer aviso)' };
+  }
+  if (status === 'picked_up' && state.list === 'warning') {
+    // El contador de no recogidos vuelve a cero: no se queda con el aviso para siempre (Nick, 26 dic.).
+    return {
+      list: 'none',
+      reason: 'Recogió su pedido después del aviso',
+      resetNoShows: true,
+    };
   }
   if (
     status === 'picked_up' &&

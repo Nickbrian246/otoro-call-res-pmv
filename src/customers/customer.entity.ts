@@ -6,12 +6,19 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 
-export const CUSTOMER_LISTS = ['none', 'whitelist', 'blacklist'] as const;
+export const CUSTOMER_LISTS = [
+  'none',
+  'whitelist',
+  'warning',
+  'blacklist',
+] as const;
 export type CustomerList = (typeof CUSTOMER_LISTS)[number];
 
 /**
  * Cliente que llama, identificado por su teléfono.
- * - blacklist: no recogió un pedido; la IA ya no le toma pedidos por teléfono.
+ * - warning: no recogió un pedido (primer aviso). La IA le toma el pedido; en la tableta sale en grande
+ *   que no recogió el anterior y que, si vuelve a pasar, ya no se le tomarán pedidos por teléfono.
+ * - blacklist: no recogió dos pedidos; la IA ya no le toma pedidos por teléfono (Nick, 26 dic.).
  * - whitelist: cliente puntual; la IA lo saluda por su nombre y le ofrece lo de siempre.
  */
 @Entity('customers')

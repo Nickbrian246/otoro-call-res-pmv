@@ -50,7 +50,7 @@ export function usualOrder(
 
 export interface CallerProfile {
   name: string;
-  list: 'none' | 'whitelist' | 'blacklist';
+  list: 'none' | 'whitelist' | 'warning' | 'blacklist';
   usual: UsualOrder | null;
 }
 
@@ -63,7 +63,7 @@ export function callerContext(profile: CallerProfile | null): string | null {
   const parts: string[] = [];
   if (profile.list === 'blacklist') {
     parts.push(
-      'This phone number is blocked for phone orders because a previous order was never picked up. Do NOT take an order on this call: kindly say that phone orders are not available for this number and invite them to order in person at the restaurant. If they insist or ask for a person, you may transfer to a manager. Never mention a "blacklist".',
+      'This phone number can no longer place phone orders because previous orders were not picked up. Do NOT take an order on this call. Kindly and warmly tell them, in your own words: we know their last order couldn\'t be picked up; as a precaution we can\'t offer phone ordering for this number anymore, so the order has to be placed in person at the restaurant; and we\'re really sorry about the situation (Spanish: "Sabemos que no pudo recoger su último pedido. Por precaución ya no podemos ofrecerle pedidos por teléfono; tendría que ser en persona en el restaurante. Lamentamos mucho la situación."). Never blame or argue. If they insist or ask for a person, you may transfer to a manager. Never mention a "blacklist".',
     );
     return `# Caller\n${parts.join('\n')}`;
   }

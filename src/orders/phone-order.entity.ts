@@ -73,4 +73,11 @@ export class PhoneOrder {
   /** Hora de recogida programada (mismo día). NULL = lo antes posible. */
   @Column({ name: 'pickup_at', type: 'timestamptz', nullable: true })
   pickupAt: Date | null;
+
+  /**
+   * Aviso para mostrar en grande en la tableta (no va al ticket impreso). Hoy: el cliente ya no recogió un
+   * pedido (lista "warning"). NULL = sin aviso.
+   */
+  @Column({ type: 'text', nullable: true })
+  alert?: string | null;
 }

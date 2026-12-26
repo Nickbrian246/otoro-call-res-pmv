@@ -1,4 +1,5 @@
 import { isTestOrderCaller } from './test-callers';
+import { orderAlertFor } from './order-alert';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -70,6 +71,11 @@ export class OrdersService implements OrderSink {
     }
     // El número corre por sucursal. El candado (por sucursal) evita que dos llamadas al mismo tiempo
     // saquen el mismo número.
+    // Primer aviso (no recogió un pedido): se le toma, pero la tableta lo marca en grande (Nick, 26 dic.).
+    const caller = await this.customers
+      .findOneBy({ phone: order.customerPhone.slice(0, 32) })
+      .catch(() => null);
+    const alert = orderAlertFor(caller?.list);
     const saved = await this.orders.manager.transaction(async (m) => {
       await m.query('SELECT pg_advisory_xact_lock($1, $2)', [
         ORDER_NUMBER_LOCK,
@@ -90,6 +96,7 @@ export class OrdersService implements OrderSink {
           total: order.total,
           status: 'pending',
           pickupAt: order.pickupAt ? new Date(order.pickupAt) : null,
+          alert,
         }),
       );
     });

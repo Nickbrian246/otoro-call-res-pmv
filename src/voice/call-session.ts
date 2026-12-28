@@ -41,12 +41,12 @@ const AMD_WAIT_MS = 6_000;
 
 /**
  * El gerente no contestó (o no hay a quién transferir): solo se disculpa, dice que el gerente no pudo atender (no "ocupado"
- * ni "no disponible", decisión de Nick 23 dic.) y ofrece tomar el pedido. Sin prometer que le llamen (decisión de Nick, 23 dic.: el cliente ya viene molesto).
+ * ni "no disponible", decisión de Nick 23 dic.; texto del 27 dic.) y ofrece tomar el pedido. Sin prometer que le llamen (decisión de Nick, 23 dic.: el cliente ya viene molesto).
  * Si cuelga sin pedido, queda en Missed Orders con el aviso TRANSFER_UNANSWERED_HEADLINE.
  */
 export const TRANSFER_FAILED: Record<CallLanguage, string> = {
-  en: "I'm sorry, our manager couldn't get to the phone right now, but I can take care of your order for you.",
-  es: 'Lo siento, el gerente no pudo atender el teléfono en este momento, pero con gusto le tomo su pedido.',
+  en: "It looks like our manager couldn't get to the phone in time, but I'd be happy to take your order if you'd like.",
+  es: 'Parece que nuestro gerente no alcanzó a contestar a tiempo, pero con gusto le tomo su pedido si gusta.',
 };
 
 /**
@@ -342,6 +342,22 @@ export function isMenuQuestion(text: string): boolean {
 /** Tope de espera por voz continua (audio): ruido constante o línea mala no pueden dejar muda a la IA.
  * 4 s (antes 12): prueba del 19 dic 03:05 con mala señal, esperó 8.3 s para contestar. */
 export const VOICE_HOLD_MAX_MS = 4_000;
+/**
+ * Red de seguridad con Deepgram: si el audio dice "está hablando" pero en este tiempo no llegó ninguna palabra
+ * (ni parcial), ese sonido deja de detener respuestas. Leeds, 27 dic. 4:28 PM: un pitido de 1,950 Hz se tomó
+ * como voz y la pregunta del nombre salió 10 s tarde; el cliente colgó.
+ */
+export const VOICE_NO_WORDS_MAX_MS = 5_000;
+/**
+ * La respuesta ya está lista pero su primera frase sigue detenida (esperando silencio o a que se calle el
+ * cliente): a los 2 s suena una frase de relleno para que no haya silencio muerto (Leeds, 27 dic.).
+ */
+export const HELD_REPLY_FILLER_MS = 2_000;
+/** Relleno neutro para una respuesta detenida que no es del cierre del pedido. */
+export const HELD_LINE: Record<CallLanguage, string> = {
+  en: 'One moment, please.',
+  es: 'Un momento, por favor.',
+};
 /** Preguntas: la frase de relleno solo si el modelo tarda más de esto (las preguntas salen rápido). */
 export const QUESTION_ACK_MS = 1_200;
 /** La misma pregunta dentro de este tiempo no se repite entera: se pide que lo repita (SAY_AGAIN). */
@@ -926,6 +942,19 @@ export class CallSession {
   /** Detección de voz por audio (vad.ts): el cliente está vocalizando ahora (aunque Deepgram no lo transcriba). */
   private callerTalking = false;
   private talkingSince = 0;
+  /** Última transcripción del cliente con texto (parcial o final): para la red de seguridad (VOICE_NO_WORDS_MAX_MS). */
+  private lastTranscriptAt = 0;
+  /** Tramo de "habla" (por su talkingSince) ya anotado como sonido sin palabras. */
+  private noWordsLoggedFor = 0;
+  /** La primera frase de la respuesta está detenida esperando (desde cuándo, y por qué), para el relleno y el log. */
+  private heldSince = 0;
+  private holdReason = '';
+  /** Cuándo entregó el modelo la primera frase completa del turno (log de latencia). */
+  private firstSentenceAt = 0;
+  /** En este turno ya sonó el relleno de respuesta detenida. */
+  private heldFillerPlayed = false;
+  /** Para el reporte de "volvió a marcar": hubo algún platillo o algún turno de pedido/cambio/confirmación. */
+  private orderActivity = false;
 
   constructor(
     readonly call: CallInfo,
@@ -1010,8 +1039,35 @@ export class CallSession {
     return (
       this.callerTalking &&
       this.pendingSpeech === 0 &&
-      Date.now() - this.talkingSince < VOICE_HOLD_MAX_MS
+      Date.now() - this.talkingSince < VOICE_HOLD_MAX_MS &&
+      !this.soundWithoutWords()
     );
+  }
+
+  /**
+   * Red de seguridad (Deepgram): el audio dice que habla desde hace más de VOICE_NO_WORDS_MAX_MS y en ese tiempo
+   * no llegó ninguna palabra. Es ruido (un pitido, una TV, la línea): no detiene respuestas. Se mide desde lo
+   * último que pasó (empezó el tramo o llegó una palabra), así un "Yeah" dentro del ruido no lo deja vigente.
+   */
+  private soundWithoutWords(): boolean {
+    if (!this.callerTalking) return false;
+    const since = Math.max(this.talkingSince, this.lastTranscriptAt);
+    const ms = Date.now() - since;
+    if (ms <= VOICE_NO_WORDS_MAX_MS) return false;
+    if (this.noWordsLoggedFor !== this.talkingSince) {
+      this.noWordsLoggedFor = this.talkingSince;
+      this.deps.log(
+        `[${this.id}] ${Math.round((Date.now() - this.talkingSince) / 1000)} s de sonido sin palabras de Deepgram: no se toma como voz`,
+      );
+    }
+    return true;
+  }
+
+  /** Última vez que el cliente "sonó": con sonido sin palabras, solo cuentan sus palabras (y el inicio del tramo). */
+  private lastCallerSoundAt(): number {
+    if (this.soundWithoutWords())
+      return Math.max(this.lastTranscriptAt, this.talkingSince);
+    return this.lastVoiceAt;
   }
 
   private async untilCallerQuiet(signal?: AbortSignal): Promise<void> {
@@ -1022,6 +1078,7 @@ export class CallSession {
   /** call.transcription: el cliente terminó de decir algo. */
   onTranscript(text: string, isFinal: boolean): void {
     const said = text.trim();
+    if (said) this.lastTranscriptAt = Date.now();
     if (!said || this.ended || this.transferring) return;
     // Transferencia pedida: no se escucha nada (ni se corta la respuesta, ni se junta, ni se vuelve a pensar)
     // salvo que se arrepienta. En Leeds (21 dic. 1:20 PM) un "Transfer me." repetido canceló la respuesta,
@@ -1639,14 +1696,14 @@ export class CallSession {
 
   /**
    * La pierna del gerente colgó sin contestar (timeout, ocupado, rechazo, contestadora) o no hay gerente: se le
-   * dice al cliente que el equipo está muy ocupado, se ofrece tomar el pedido y se vuelve a escuchar.
+   * dice que el gerente no alcanzó a contestar, se ofrece tomar el pedido y se vuelve a escuchar.
    */
   onTransferFailed(reason = 'no contestó', attempt?: number): void {
     if (!this.transferring || this.ended) return;
     if (this.staleLeg(attempt, reason)) return;
     this.transferring = false;
     this.deps.log(
-      `[${this.id}] el gerente ${reason}: se avisa que el equipo está ocupado`,
+      `[${this.id}] el gerente ${reason}: se ofrece tomar el pedido`,
     );
     this.transferPending = false;
     this.transferIgnored = [];
@@ -1730,7 +1787,8 @@ export class CallSession {
   /** Espera hasta que el cliente lleve [ms] sin hablar (vuelve a contar si habla mientras). */
   private async quietFor(ms: number): Promise<void> {
     for (;;) {
-      const left = this.lastVoiceAt + ms - Date.now();
+      // Sonido sin palabras (red de seguridad): los eventos del audio ya no reinician la espera.
+      const left = this.lastCallerSoundAt() + ms - Date.now();
       if (left <= 0 || this.ended) return;
       await new Promise((r) => setTimeout(r, Math.min(left, 500)));
     }
@@ -1780,7 +1838,14 @@ export class CallSession {
     this.currentIsMark = text === SILENCE_MARK || text === PAUSE_MARK;
     this.replyStartedAt = Date.now();
     this.firstAudioAt = 0;
+    this.firstSentenceAt = 0;
+    this.heldSince = 0;
+    this.holdReason = '';
+    this.heldFillerPlayed = false;
     const ackMs = this.deps.thinkingAckMs ?? THINKING_ACK_MS;
+    // Turno del cliente que no pasa por el clasificador: no se sabe si fue solo pregunta.
+    if (!this.currentIsMark && !(ackMs > 0 && this.conversation.classifyTurn))
+      this.orderActivity = true;
     // "Still working on it." cuando la IA agrega o guarda el pedido (Nick, 18 dic: "al guardar y al agregar"),
     // si lleva más de ackMs desde que el cliente terminó sin que suene nada. En preguntas normales no.
     // El contador arranca aquí: el nombre de la herramienta llega tarde (al final de lo que piensa el modelo),
@@ -1834,8 +1899,43 @@ export class CallSession {
           this.firstLineUses[k] = (this.firstLineUses[k] ?? 0) + 1;
       } else wantAck = true; // el cliente está hablando: se intenta de nuevo cuando se calle
     };
+    // Respuesta lista pero detenida (silencio antes de pregunta, voz del cliente): a los HELD_REPLY_FILLER_MS
+    // una frase de relleno. La IA grande manda: si su frase sale antes, esto ya no suena (Leeds, 27 dic.).
+    const heldLine = (): string => {
+      if (askingName) return CONFIRM_LINES.placing[this.language];
+      if (kind === 'confirm') return CONFIRM_LINES.name[this.language];
+      return HELD_LINE[this.language];
+    };
+    const heldFiller = (): boolean => {
+      if (
+        !gotText ||
+        this.firstAudioAt ||
+        !this.heldSince ||
+        this.heldFillerPlayed ||
+        this.current !== controller ||
+        Date.now() - this.heldSince < HELD_REPLY_FILLER_MS
+      )
+        return false;
+      // Ya sonó otro relleno en este turno: se respeta la pausa entre rellenos.
+      if (
+        this.fillerCount > 0 &&
+        Date.now() - Math.max(this.lastFillerAt, this.lastFillerEndAt) <
+          this.fillerGapMs
+      )
+        return true;
+      const line = heldLine();
+      const waited = Date.now() - this.heldSince;
+      if (this.thinkingAck(controller, line)) {
+        this.heldFillerPlayed = true;
+        this.deps.log(
+          `[${this.id}] respuesta lista pero detenida hace ${waited} ms (${this.holdReason || 'esperando'}): relleno "${line}"`,
+        );
+      }
+      return true;
+    };
     // Mientras no suene la respuesta, tras 3-4 s de silencio otra frase distinta (hasta FILLER_MAX).
     const keepFilling = setInterval(() => {
+      if (heldFiller()) return;
       if (!acked) {
         if (wantAck) ack();
         return;
@@ -1881,6 +1981,8 @@ export class CallSession {
         .classifyTurn(text, controller.signal)
         .then((k) => {
           if (this.current === controller) this.turnKind = k;
+          // Para "volvió a marcar": solo preguntas (question/none) no cuenta como intento de pedido.
+          if (k !== 'question' && k !== 'none') this.orderActivity = true;
           this.deps.log(
             `[${this.id}] clasificador: ${k} en ${Date.now() - t0} ms`,
           );
@@ -1906,10 +2008,17 @@ export class CallSession {
           }
           onTool('set_order_item');
         })
-        .catch(() => undefined);
+        .catch(() => {
+          // Sin clasificación no se sabe si fue solo pregunta: cuenta como intento de pedido.
+          this.orderActivity = true;
+        });
     }
     const sentences: string[] = [];
-    const chunker = new SentenceChunker((sentence) => sentences.push(sentence));
+    const chunker = new SentenceChunker((sentence) => {
+      if (!this.firstSentenceAt) this.firstSentenceAt = Date.now();
+      sentences.push(sentence);
+    });
+    let queuedFirst = true;
     let sent = Promise.resolve();
     let firstSentence = true;
     const prevSpoken = this.lastSpoken;
@@ -1957,12 +2066,45 @@ export class CallSession {
             continue;
           }
         }
+        const first = queuedFirst;
+        queuedFirst = false;
         sent = sent.then(async () => {
+          // La primera frase entra a la espera: desde aquí cuenta para el relleno de respuesta detenida.
+          const held = first && !this.firstAudioAt;
+          const t0 = Date.now();
+          if (held) this.heldSince = t0;
           // Una pregunta no se le hace al cliente mientras habla: se espera a que lleve
           // QUESTION_WAIT_MS callado. Si vuelve a hablar, la respuesta se cancela (ver onTranscript).
           if (isQuestion(line)) await this.quietFor(QUESTION_WAIT_MS);
+          const tq = Date.now();
           await this.untilCallerQuiet(controller.signal);
+          if (held) {
+            this.heldSince = 0;
+            const tv = Date.now();
+            this.holdReason =
+              tv - t0 > 50 && this.soundWithoutWords()
+                ? 'red de seguridad'
+                : tq - t0 > 50
+                  ? 'silencio antes de pregunta'
+                  : tv - tq > 50
+                    ? 'voz del cliente'
+                    : 'ninguno';
+          }
           if (controller.signal.aborted) return undefined;
+          // Ya sonó el relleno de respuesta detenida ("Great, just one more thing."): se salta un acuse suelto
+          // ("Great!") y el acuse del principio de la frase, igual que con los otros rellenos.
+          if (first && this.heldFillerPlayed) {
+            if (LEAD_ACK.test(line.trim())) {
+              this.deps.log(
+                `[${this.id}] se salta "${line.trim()}" (ya sonó la frase de relleno)`,
+              );
+              return undefined;
+            }
+            if (LEAD_ACK_ANYTHING.test(line.trim())) {
+              const rest = line.trim().replace(LEAD_ACK_ANYTHING, '');
+              line = rest.charAt(0).toUpperCase() + rest.slice(1);
+            }
+          }
           // La misma pregunta que se acaba de hacer ("Did you mean the Shrimp Bowl or the Steak Bowl?" →
           // "Was that the Shrimp Bowl or the Steak Bowl?" 3 s después): en vez de repetirla entera, se espera
           // 1 s de silencio y se pide que lo repita corto (Nick, 19 dic, prueba de las 00:18).
@@ -2002,7 +2144,11 @@ export class CallSession {
             chunker.end();
             drain();
           },
-          onTool,
+          onTool: (name) => {
+            // Herramienta de verdad del modelo (el clasificador también llama a onTool, eso no cuenta).
+            if (name === 'set_order_item') this.orderActivity = true;
+            onTool(name);
+          },
           onLanguage: (language) => {
             // Lo que ya se dijo va en el idioma anterior; lo que sigue, en el nuevo.
             chunker.end();
@@ -2190,6 +2336,8 @@ export class CallSession {
 
   private async answerOpener(text: string): Promise<void> {
     const conv = this.conversation!;
+    // "Can I place an order?": quería pedir (no es una llamada de solo preguntas).
+    this.orderActivity = true;
     if (this.openerAnswered) {
       this.deps.log(
         `[${this.id}] cliente (otra apertura, no se contesta: se le deja pedir): ${text}`,
@@ -2201,7 +2349,7 @@ export class CallSession {
     this.turnKind = undefined;
     try {
       while (!controller.signal.aborted && !this.ended) {
-        const left = this.lastVoiceAt + OPENER_QUIET_MS - Date.now();
+        const left = this.lastCallerSoundAt() + OPENER_QUIET_MS - Date.now();
         if (left <= 0 && !this.voiceHolding()) break;
         await new Promise((r) => setTimeout(r, Math.min(left, 200)));
       }
@@ -2305,7 +2453,7 @@ export class CallSession {
     )
       return false;
     // El cliente está hablando: no se le habla encima (Nick, 18 dic).
-    if (Date.now() - this.lastVoiceAt < CALLER_TALKING_MS) return false;
+    if (Date.now() - this.lastCallerSoundAt() < CALLER_TALKING_MS) return false;
     if (this.voiceHolding()) return false;
     this.deps.log(
       `[${this.id}] el modelo lleva ${Date.now() - this.replyStartedAt} ms: "${line}" mientras contesta`,
@@ -2339,8 +2487,12 @@ export class CallSession {
       const heard = this.lastHeardAt
         ? Math.max(0, this.replyStartedAt - this.lastHeardAt)
         : 0;
+      // modelo = hasta la primera frase completa; retenida = desde esa frase hasta mandar la voz (Leeds, 27 dic.:
+      // "modelo 10744 ms" eran ~1 s del modelo y ~10 s esperando que se callara un pitido).
+      const ready = this.firstSentenceAt || this.firstAudioAt;
+      const held = Math.max(0, this.firstAudioAt - ready);
       this.deps.log(
-        `[${this.id}] latencia: espera ${heard} ms + modelo ${this.firstAudioAt - this.replyStartedAt} ms hasta mandar la voz`,
+        `[${this.id}] latencia: espera ${heard} ms + modelo ${Math.max(0, ready - this.replyStartedAt)} ms + retenida ${held} ms (${held > 50 ? this.holdReason || 'ninguno' : 'ninguno'}) hasta mandar la voz`,
       );
     }
     if (!opts.backchannel && !opts.filler && isReadbackStart(text)) {
@@ -2401,6 +2553,15 @@ export class CallSession {
       if (this.readingBack && this.pendingSpeech === 0) this.endReadback();
       throw error;
     }
+  }
+
+  /**
+   * "Solo preguntas": nunca se agregó un platillo ni hubo un turno de pedido, cambio o confirmación. Una llamada
+   * así no cuenta para "volvió a marcar" (Hoover, 27 dic.: preguntó el horario, volvió a marcar y la regla lo
+   * mandó directo al gerente).
+   */
+  get questionsOnly(): boolean {
+    return !this.orderActivity && !this.conversation?.hasItems;
   }
 
   /** Se le pidió a Telnyx transcribir al cliente en algún momento (para detectar llamadas sin voz). */

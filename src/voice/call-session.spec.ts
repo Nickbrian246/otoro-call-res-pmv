@@ -270,7 +270,7 @@ describe('CallSession', () => {
     session.onTransferFailed();
     await session.idle();
     expect(spoken().at(-1)).toMatch(
-      /couldn't get to the phone.*take care of your order/,
+      /couldn't get to the phone in time.*happy to take your order/,
     );
     // No contestó: se vuelve a escuchar normal y no se cuelga (decisión de Nick, 22 dic).
     session.onSpeakEnded();
@@ -332,7 +332,7 @@ describe('CallSession', () => {
     session.onTransferFailed('no contestó (timeout)');
     await session.idle();
     expect(spoken().at(-1)).toMatch(
-      /couldn't get to the phone.*take care of your order/,
+      /couldn't get to the phone in time.*happy to take your order/,
     );
   });
 
@@ -525,7 +525,7 @@ describe('CallSession: el cliente habla mientras suena "One moment…" (transfer
     await t.session.idle(); // la transferencia fallida encola su frase al correr
     expect(t.names()).not.toContain('transfer');
     expect(t.spoken().at(-1)).toMatch(
-      /couldn't get to the phone.*take care of your order/,
+      /couldn't get to the phone in time.*happy to take your order/,
     );
   });
 
@@ -555,7 +555,7 @@ describe('CallSession: el cliente habla mientras suena "One moment…" (transfer
     t.session.onTransferFailed('no contestó (timeout)', 1);
     await t.session.idle();
     expect(t.spoken().at(-1)).toMatch(
-      /couldn't get to the phone.*take care of your order/,
+      /couldn't get to the phone in time.*happy to take your order/,
     );
   });
 

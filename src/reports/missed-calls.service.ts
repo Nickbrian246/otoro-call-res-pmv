@@ -100,16 +100,26 @@ export class MissedCallsService implements OnModuleInit, OnApplicationShutdown {
   async saveMissed(
     log: CallLog,
     transcript: TranscriptLine[],
-    opts: { transferUnanswered?: boolean; directToManager?: boolean } = {},
+    opts: {
+      transferUnanswered?: boolean;
+      directToManager?: boolean;
+      /** Solo preguntas (sin platillos ni turnos de pedido): no deja marca de "volvió a marcar". */
+      questionsOnly?: boolean;
+    } = {},
   ): Promise<void> {
     if (!transcript.some((l) => l.who === 'customer')) return;
     // Marca de "volvió a marcar". Una llamada que entró directo al gerente nunca deja una marca "ia" (que mandaría
     // otra vez al gerente): si el gerente no contestó queda "transfer_unanswered"; si no, ninguna.
+    // Una llamada de solo preguntas ("¿a qué hora cierran?") tampoco: la IA no falló (Hoover, 27 dic.).
     const reason: CallbackReason | null = opts.transferUnanswered
       ? 'transfer_unanswered'
-      : opts.directToManager
+      : opts.directToManager || opts.questionsOnly
         ? null
         : 'ia';
+    if (opts.questionsOnly && !opts.transferUnanswered && !opts.directToManager)
+      this.logger.log(
+        `[${log.callId}] llamada de solo preguntas: no cuenta para volvió a marcar`,
+      );
     if (reason)
       await this.setMark(
         log.locationId,

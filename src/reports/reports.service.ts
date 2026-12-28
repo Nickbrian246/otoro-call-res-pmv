@@ -35,6 +35,8 @@ export class ReportsService {
   private readonly transferUnanswered = new Set<string>();
   /** Llamadas que entraron directo al gerente ("volvió a marcar"): nunca dejan una marca que mande otra vez al gerente. */
   private readonly directToManager = new Set<string>();
+  /** Llamadas de solo preguntas (ver CallSession.questionsOnly): no dejan marca de "volvió a marcar". */
+  private readonly questionsOnly = new Set<string>();
 
   constructor(
     @InjectRepository(CallLog) private readonly calls: Repository<CallLog>,
@@ -71,10 +73,15 @@ export class ReportsService {
     this.directToManager.add(callId);
   }
 
+  callQuestionsOnly(callId: string): void {
+    this.questionsOnly.add(callId);
+  }
+
   callEnded(callId: string): void {
     const transferred = this.transferred.delete(callId);
     const unanswered = this.transferUnanswered.delete(callId);
     const direct = this.directToManager.delete(callId);
+    const questionsOnly = this.questionsOnly.delete(callId);
     const transcript = this.missed.take(callId);
     void (async () => {
       const log = await this.calls.findOne({ where: { callId } });
@@ -113,7 +120,11 @@ export class ReportsService {
             ),
           },
           transcript,
-          { transferUnanswered: unanswered, directToManager: direct },
+          {
+            transferUnanswered: unanswered,
+            directToManager: direct,
+            questionsOnly,
+          },
         );
     })().catch((e: Error) => this.logger.error(`call log: ${e.message}`));
   }

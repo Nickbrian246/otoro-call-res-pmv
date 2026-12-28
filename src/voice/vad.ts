@@ -9,7 +9,7 @@
  */
 
 /** µ-law → PCM lineal de 16 bits (tabla). */
-const ULAW = (() => {
+export const ULAW = (() => {
   const t = new Int16Array(256);
   for (let i = 0; i < 256; i++) {
     const u = ~i & 0xff;

@@ -401,6 +401,9 @@ export class CallSessionsService implements OnApplicationShutdown {
         this.closedCalls.delete(id);
         this.realtime.end(id);
         this.vad.end(id);
+        // Antes de callEnded (que lee las banderas): llamada de solo preguntas, sin marca de "volvió a marcar".
+        if (!transferLeg?.transferOf && this.sessions.get(id)?.questionsOnly)
+          this.reports.callQuestionsOnly(id);
         if (!transferLeg?.transferOf) this.reports.callEnded(id);
         if (transferLeg?.transferOf) {
           // Colgó la pierna del gerente: si nunca se conectó, la sesión retoma la llamada.

@@ -627,6 +627,43 @@ export class Conversation {
     }
   }
 
+  /**
+   * Prueba (Tuscaloosa, 28 dic.): ¿el cliente le habla a otra persona (alguien a su lado) y no al restaurante?
+   * Modelo chico (INTENT_MODEL). Ante la duda o un error: no (se atiende como siempre).
+   */
+  async isAside(userText: string, signal: AbortSignal): Promise<boolean> {
+    const lastSaid = [...this.history]
+      .reverse()
+      .find((m) => m.role === 'assistant' && typeof m.content === 'string')
+      ?.content as string | undefined;
+    try {
+      const res = await this.openai.chat.completions.create(
+        {
+          model: INTENT_MODEL,
+          messages: [
+            {
+              role: 'system',
+              content:
+                "A caller is ordering food by phone from a restaurant's phone assistant. Sometimes they talk to someone next to them instead. " +
+                'Answer "other" only if what the caller just said is clearly meant for another person in the room (not an answer, an order, a question or anything for the restaurant). Otherwise answer "assistant". When unsure, answer "assistant".',
+            },
+            {
+              role: 'user',
+              content: `Restaurant said: ${lastSaid ?? '(greeting)'}\nCaller said: ${userText}`,
+            },
+          ],
+          max_completion_tokens: 10,
+          ...(reasoningParams(INTENT_MODEL) as object),
+        },
+        { signal },
+      );
+      const out = res.choices[0]?.message?.content?.trim().toLowerCase() ?? '';
+      return out.startsWith('other');
+    } catch {
+      return false;
+    }
+  }
+
   async reply(
     userText: string,
     { onToken, onLanguage, onFlush, onTool }: ReplyHandlers,

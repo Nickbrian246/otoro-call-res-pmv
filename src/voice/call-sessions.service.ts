@@ -12,7 +12,13 @@ import { LocationsService } from '../locations/locations.service';
 import { ManagersService } from '../managers/managers.service';
 import { decodeClientState, encodeClientState } from '../telnyx/client-state';
 import { TelnyxClient } from '../telnyx/telnyx.client';
-import { CallSession, TransferLegState } from './call-session';
+import {
+  CallSession,
+  EXPERIMENT_REPLY_DELAY_MS,
+  EXPERIMENT_THINKING_ACK_MS,
+  TransferLegState,
+} from './call-session';
+import { experimentFor } from './experiment';
 import { RealtimeGateway } from './realtime/realtime.gateway';
 import { ReportsService } from '../reports/reports.service';
 import { MissedCallsService } from '../reports/missed-calls.service';
@@ -476,7 +482,11 @@ export class CallSessionsService implements OnApplicationShutdown {
   }
 
   private sessionDeps(location: Location, from = '', callId = '') {
+    // Prueba por sucursal (28 dic.): solo Tuscaloosa (id 5) salvo que CALL_EXPERIMENT_LOCATIONS diga otra cosa.
+    const experiment = experimentFor(location.id);
     return {
+      experiment,
+      ...(experiment ? { thinkingAckMs: EXPERIMENT_THINKING_ACK_MS } : {}),
       commands: this.telnyx,
       startConversation: (call) => this.ai.startConversation(call, location),
       greeting: this.ai.greeting(location),
@@ -504,9 +514,10 @@ export class CallSessionsService implements OnApplicationShutdown {
           : {}),
       },
       // Con Deepgram Flux el fin de frase lo detecta el modelo (más preciso): basta una espera corta.
-      replyDelayMs:
-        process.env.CALL_REPLY_DELAY_MS === undefined &&
-        (this.config.get<string>('telnyx.sttModel') ?? '').includes('flux')
+      replyDelayMs: experiment
+        ? EXPERIMENT_REPLY_DELAY_MS
+        : process.env.CALL_REPLY_DELAY_MS === undefined &&
+            (this.config.get<string>('telnyx.sttModel') ?? '').includes('flux')
           ? 300
           : (this.config.get<number>('callReplyDelayMs') ?? 1_000),
       silenceMs: this.config.get<number>('callSilenceMs') ?? 3_800,

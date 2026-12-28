@@ -97,6 +97,8 @@ export interface ConversationLike {
   readonly closingStep?: 'ordering' | 'readback' | 'name' | 'done';
   /** Nombre del platillo si lo que dijo el cliente lo nombra tal cual (uno solo); si no, undefined. */
   matchItem?(text: string): string | undefined;
+  /** Prueba (CallSessionDeps.experiment): ¿le habla a otra persona y no a la IA? (modelo chico). */
+  isAside?(text: string, signal: AbortSignal): Promise<boolean>;
   /** ¿Lo que dijo el cliente pone a trabajar a la IA (pedido o pregunta)? Para "Still working on it.". */
   classifyTurn?(userText: string, signal: AbortSignal): Promise<TurnKind>;
   reply(
@@ -152,6 +154,12 @@ export interface CallSessionDeps {
   onTransferUnanswered?: () => void;
   /** Volvió a marcar tras una llamada sin pedido: se le dice CALLBACK_GREETING y se transfiere al gerente. */
   directToManager?: boolean;
+  /**
+   * Prueba por sucursal (CALL_EXPERIMENT_LOCATIONS, hoy solo Tuscaloosa, 28 dic.): apertura "Yes! Go ahead." /
+   * "Yes I'm ready!", se ignora lo que el cliente le dice a otra persona, 12 s tras "one second", el modelo
+   * arranca durante la espera y el relleno solo si el modelo tarda (ver EXPERIMENT_*).
+   */
+  experiment?: boolean;
   log: (message: string) => void;
   error: (message: string) => void;
 }
@@ -321,6 +329,25 @@ export const OPENER_GO_AHEAD: Record<CallLanguage, string> = {
   en: 'Sure, go ahead.',
   es: 'Claro, adelante.',
 };
+/**
+ * Prueba (Tuscaloosa, 28 dic.): apertura sin comas (la pausa de la coma hace creer al cliente que la IA ya
+ * terminó, empieza a pedir y se enciman: ráfagas). La segunda vez que pregunta si puede pedir: "Yes I'm ready!"
+ * (Leeds, 28 dic. 12:09: a la segunda apertura la IA se quedó callada 6 s y el cliente colgó).
+ */
+export const EXPERIMENT_OPENER: Record<CallLanguage, [string, string]> = {
+  en: ['Yes! Go ahead.', "Yes I'm ready!"],
+  es: ['¡Claro que sí!', '¡Sí estoy lista!'],
+};
+/** Prueba: tras "one second" / "hold on" se le dan 12 s antes de volver a preguntar (Leeds, 28 dic. 12:09). */
+export const HOLD_ON_WAIT_MS = 12_000;
+export function isHoldOn(text: string): boolean {
+  return /\b(one sec(ond)?|hold on|give me a (sec(ond)?|minute|moment)|just a (sec(ond)?|minute|moment)|wait a (sec(ond)?|minute)|un (segundo|segundito|momento|momentito)|esp[eé]r(e|a)me)\b/i.test(
+    text,
+  );
+}
+/** Prueba: espera antes de contestar (antes 800 ms) y relleno solo si el modelo tarda más que esto. */
+export const EXPERIMENT_REPLY_DELAY_MS = 400;
+export const EXPERIMENT_THINKING_ACK_MS = 1_500;
 /**
  * Pregunta sobre el menú, no pedido: "Does it come with noodles?", "Is the salmon fresh?", "What comes with the
  * combo?". "Can I get…?" sí es pedido (prueba del 19 dic: el relleno dijo "Noodles, writing that down.").
@@ -942,6 +969,12 @@ export class CallSession {
   /** Detección de voz por audio (vad.ts): el cliente está vocalizando ahora (aunque Deepgram no lo transcriba). */
   private callerTalking = false;
   private talkingSince = 0;
+  /** Prueba: ya se contestó la segunda apertura ("Yes I'm ready!"). */
+  private openerAnsweredAgain = false;
+  /** Prueba: dijo "one second" / "hold on": hasta aquí no se le vuelve a preguntar por silencio. */
+  private holdOnUntil = 0;
+  /** Prueba: la respuesta arrancó durante la espera; hasta aquí no suena nada (por si sigue hablando). */
+  private earlyUntil = 0;
   /** Última transcripción del cliente con texto (parcial o final): para la red de seguridad (VOICE_NO_WORDS_MAX_MS). */
   private lastTranscriptAt = 0;
   /** Tramo de "habla" (por su talkingSince) ya anotado como sonido sin palabras. */
@@ -1076,7 +1109,7 @@ export class CallSession {
   }
 
   /** call.transcription: el cliente terminó de decir algo. */
-  onTranscript(text: string, isFinal: boolean): void {
+  onTranscript(text: string, isFinal: boolean, asideChecked = false): void {
     const said = text.trim();
     if (said) this.lastTranscriptAt = Date.now();
     if (!said || this.ended || this.transferring) return;
@@ -1197,6 +1230,48 @@ export class CallSession {
       );
       this.heldDuringReadback.push(said);
       return;
+    }
+    // Prueba: ¿le habla a otra persona y no a la IA? Solo para un pedazo que llega encima de una respuesta en
+    // camino o pegado a lo anterior (Hoover, 28 dic. 12:15: "Don't you hush so I can talk", "Sir, do you need
+    // some help?" se juntaron con "Ginger dressing" y la IA no contestó en 15 s). Si es para otra persona se
+    // ignora: ni corta la respuesta ni se junta. Lo que nombra algo del menú nunca se ignora.
+    if (
+      isFinal &&
+      !asideChecked &&
+      this.deps.experiment &&
+      this.conversation?.isAside &&
+      (this.current ||
+        this.pendingSpeech > 0 ||
+        this.heard.length > 0 ||
+        Date.now() < this.busyUntil) &&
+      !isHello(said) &&
+      !isBackchannel(said) &&
+      !isHoldOn(said) &&
+      !this.conversation?.matchItem?.(said)
+    ) {
+      const check = new AbortController();
+      const timer = setTimeout(() => check.abort(), 1_500);
+      void this.conversation
+        .isAside(said, check.signal)
+        .catch(() => false)
+        .then((aside) => {
+          clearTimeout(timer);
+          if (this.ended) return;
+          if (aside) {
+            this.deps.log(
+              `[${this.id}] cliente (le habla a otra persona, se ignora): ${said}`,
+            );
+            return;
+          }
+          this.onTranscript(said, true, true);
+        });
+      return;
+    }
+    if (isFinal && this.deps.experiment && isHoldOn(said)) {
+      this.holdOnUntil = Date.now() + HOLD_ON_WAIT_MS;
+      this.deps.log(
+        `[${this.id}] pidió un momento: ${HOLD_ON_WAIT_MS / 1000} s antes de volver a preguntar`,
+      );
     }
     // Red de seguridad: candado puesto sin ninguna respuesta en camino que lo vaya a quitar.
     if (this.holdingReply && !this.current)
@@ -1362,8 +1437,20 @@ export class CallSession {
     const now = Date.now();
     // Encima de verdad: mientras la IA piensa o habla (contestar justo después es un turno normal).
     // El saludo no cuenta: hablar encima del saludo es normal.
+    // Prueba: la respuesta arrancó antes de tiempo y todavía no suena: seguir hablando no es "encima".
+    const early =
+      !!this.deps.experiment &&
+      now < this.earlyUntil &&
+      this.pendingSpeech === 0 &&
+      !this.firstAudioAt;
+    if (early && this.current)
+      this.deps.log(
+        `[${this.id}] siguió hablando en la espera: se tira la respuesta adelantada y se junta`,
+      );
     const onTop =
-      this.replyStartedAt > 0 && (!!this.current || this.pendingSpeech > 0);
+      !early &&
+      this.replyStartedAt > 0 &&
+      (!!this.current || this.pendingSpeech > 0);
     // Una vez por respuesta: varios pedazos encima de la misma respuesta (contestar sobre el final de una
     // pregunta) no cuentan doble (llamada del 18 dic, 5:11: entró al modo escucha con un solo turno).
     if (!onTop) this.rapidStreak = 0;
@@ -1378,7 +1465,7 @@ export class CallSession {
         `[${this.id}] modo escucha: el cliente sigue hablando en pedazos, se junta todo antes de contestar`,
       );
     }
-    if (this.current || this.pendingSpeech > 0) {
+    if (!early && (this.current || this.pendingSpeech > 0)) {
       this.interruptNext = true;
       this.interrupted = true;
     }
@@ -1447,6 +1534,14 @@ export class CallSession {
       )
         this.enqueue(() => this.respond(text));
     };
+    // Prueba: el modelo arranca ya (no al terminar la espera); lo que conteste no suena antes de que pase la
+    // espera. Si el cliente sigue hablando en ese rato, la respuesta se tira y se vuelve a pensar con todo
+    // junto, sin contar como "habló encima" (ver earlyUntil).
+    if (this.deps.experiment && ms > 0 && ms === base) {
+      this.earlyUntil = Date.now() + ms;
+      fire();
+      return;
+    }
     if (ms > 0) this.replyTimer = setTimeout(fire, ms);
     else fire();
   }
@@ -1527,6 +1622,9 @@ export class CallSession {
       ms = Math.max(ms, ORDERING_SILENCE_MS);
     if (!ms || this.ended || this.transferring || this.after || this.current)
       return;
+    // Prueba: pidió un momento ("one second"): se le dan HOLD_ON_WAIT_MS antes de volver a preguntar.
+    if (this.deps.experiment && this.holdOnUntil > Date.now())
+      ms = Math.max(ms, this.holdOnUntil - Date.now());
     if (this.silencePrompts >= 2) {
       // Ya se preguntó dos veces. Se espera un poco más y se cuelga para no dejar la línea ocupada:
       // con el pedido vacío a los ~8 s, con platillos sin confirmar a los ~18 s (queda en el log). Siempre
@@ -2053,7 +2151,7 @@ export class CallSession {
           // "Anything else?" para no sonar a dos respuestas seguidas (prueba del 19 dic, 00:03).
           if (
             this.fillerCount > 0 &&
-            asksAnythingElse(line) &&
+            (asksAnythingElse(line) || this.deps.experiment) &&
             LEAD_ACK_ANYTHING.test(line.trim())
           ) {
             const rest = line.trim().replace(LEAD_ACK_ANYTHING, '');
@@ -2071,6 +2169,12 @@ export class CallSession {
         sent = sent.then(async () => {
           // La primera frase entra a la espera: desde aquí cuenta para el relleno de respuesta detenida.
           const held = first && !this.firstAudioAt;
+          // Prueba: respuesta adelantada; no suena antes de que pase la espera normal.
+          if (first && this.earlyUntil > Date.now())
+            await new Promise((r) =>
+              setTimeout(r, this.earlyUntil - Date.now()),
+            );
+          if (controller.signal.aborted) return undefined;
           const t0 = Date.now();
           if (held) this.heldSince = t0;
           // Una pregunta no se le hace al cliente mientras habla: se espera a que lleve
@@ -2339,6 +2443,20 @@ export class CallSession {
     // "Can I place an order?": quería pedir (no es una llamada de solo preguntas).
     this.orderActivity = true;
     if (this.openerAnswered) {
+      // Prueba: la segunda vez que pregunta si puede pedir se le contesta "Yes I'm ready!" (una sola vez).
+      if (this.deps.experiment && !this.openerAnsweredAgain) {
+        this.openerAnsweredAgain = true;
+        const again = EXPERIMENT_OPENER[this.language][1];
+        this.deps.log(
+          `[${this.id}] asistente: ${again} (IA chica, otra apertura)`,
+        );
+        conv.noteAside?.(text, again);
+        this.lastSpoken = again;
+        this.lastSpokenAt = Date.now();
+        await this.speak(again);
+        this.armSilence();
+        return;
+      }
       this.deps.log(
         `[${this.id}] cliente (otra apertura, no se contesta: se le deja pedir): ${text}`,
       );
@@ -2362,7 +2480,9 @@ export class CallSession {
         return;
       }
       this.openerAnswered = true;
-      const line = OPENER_GO_AHEAD[this.language];
+      const line = this.deps.experiment
+        ? EXPERIMENT_OPENER[this.language][0]
+        : OPENER_GO_AHEAD[this.language];
       this.deps.log(`[${this.id}] asistente: ${line} (IA chica, apertura)`);
       conv.noteAside?.(text, line);
       this.lastSpoken = line;
@@ -2449,7 +2569,8 @@ export class CallSession {
       controller.signal.aborted ||
       this.current !== controller ||
       this.firstAudioAt ||
-      this.pendingSpeech > 0
+      this.pendingSpeech > 0 ||
+      Date.now() < this.earlyUntil
     )
       return false;
     // El cliente está hablando: no se le habla encima (Nick, 18 dic).

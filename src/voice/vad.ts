@@ -6,10 +6,15 @@
  * Aquí se mide la energía del audio cada 20 ms: mientras haya voz, la IA no habla (ver CallSession.onCallerVoice).
  *
  * El audio llega de Telnyx como G.711 µ-law a 8 kHz, en base64. Nada se guarda: cada trozo se mide y se tira.
+ *
+ * Además del volumen, Silero (silero.ts) dice si el sonido es voz humana: un frame cuenta como voz solo si pasa
+ * el umbral de volumen Y la última probabilidad de Silero es mayor que SILERO_THRESHOLD. Un tono fijo (pitido de
+ * 1,950 Hz en Leeds, 27 dic. 4:28 PM) tiene volumen pero no es voz. Si Silero no está listo o falla, solo volumen.
  */
+import { SILERO_THRESHOLD, type SileroStream } from './silero';
 
 /** µ-law → PCM lineal de 16 bits (tabla). */
-const ULAW = (() => {
+export const ULAW = (() => {
   const t = new Int16Array(256);
   for (let i = 0; i < 256; i++) {
     const u = ~i & 0xff;
@@ -54,7 +59,18 @@ export class CallerVad {
   private quietMs = 0;
   private sinceBeat = 0;
 
-  constructor(private readonly onChange: (talking: boolean) => void) {}
+  constructor(
+    private readonly onChange: (talking: boolean) => void,
+    /** Silero de esta llamada (opcional): sin él, o mientras no esté listo, solo cuenta el volumen. */
+    private readonly silero?: SileroStream,
+  ) {}
+
+  /** ¿Silero deja pasar este frame como voz? (sin Silero listo, siempre sí: decide el volumen). */
+  private speechLike(): boolean {
+    const s = this.silero;
+    if (!s || !s.ready || s.failed) return true;
+    return s.probability > SILERO_THRESHOLD;
+  }
 
   get talking(): boolean {
     return this.active;
@@ -66,6 +82,7 @@ export class CallerVad {
     for (const b of bytes) this.buf.push(ULAW[b]);
     while (this.buf.length >= VAD_FRAME_SAMPLES) {
       const frame = Int16Array.from(this.buf.splice(0, VAD_FRAME_SAMPLES));
+      this.silero?.push(frame);
       this.frame(frameRms(frame));
     }
   }
@@ -73,7 +90,7 @@ export class CallerVad {
   /** Un tramo de 20 ms ya medido (expuesto para pruebas). */
   frame(rms: number): void {
     const threshold = Math.max(VAD_MIN_RMS, this.noise * VAD_NOISE_FACTOR);
-    const voiced = rms > threshold;
+    const voiced = rms > threshold && this.speechLike();
     // Ruido de fondo = el 10 % más bajo de los últimos 3 s, siempre (con o sin voz). Al hablar hay huecos entre
     // sílabas, así que el fondo no sube; un ruido parejo (TV, ventilador, la línea sin Krisp) sí se vuelve fondo
     // en ~3 s. Antes el fondo casi no se aprendía con "voz" y un ruido de la línea dejaba a la IA callada

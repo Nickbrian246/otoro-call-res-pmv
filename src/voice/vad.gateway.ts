@@ -12,8 +12,10 @@ import type { Duplex } from 'stream';
 import { WebSocket, WebSocketServer } from 'ws';
 import { REALTIME_WS_PATH } from './realtime/realtime.gateway';
 import { CallerVad } from './vad';
+import { loadSilero, SileroStream, sileroEnabled } from './silero';
 
 type Sink = (talking: boolean) => void;
+type Log = (message: string) => void;
 
 /**
  * WebSocket por el que Telnyx manda una copia del audio del cliente (solo entrada) para detectar si está
@@ -26,7 +28,10 @@ export class VadGateway
 {
   private readonly logger = new Logger('Vad');
   private wss?: WebSocketServer;
-  private readonly pending = new Map<string, { token: string; sink: Sink }>();
+  private readonly pending = new Map<
+    string,
+    { token: string; sink: Sink; log?: Log; warn?: Log }
+  >();
   private readonly sockets = new Map<string, WebSocket>();
 
   constructor(
@@ -44,9 +49,19 @@ export class VadGateway
   }
 
   /** Registra la llamada y devuelve la URL de stream para contestarla con la copia del audio. */
-  register(callControlId: string, sink: Sink): string {
+  register(
+    callControlId: string,
+    sink: Sink,
+    /** Para los avisos de Silero con la sucursal en el log. */
+    log?: { log: Log; warn: Log },
+  ): string {
     const token = randomUUID();
-    this.pending.set(callControlId, { token, sink });
+    this.pending.set(callControlId, {
+      token,
+      sink,
+      log: log?.log,
+      warn: log?.warn,
+    });
     setTimeout(() => this.pending.delete(callControlId), 60_000).unref?.();
     const base = this.config.getOrThrow<string>('realtime.streamUrl');
     return `${base}?mode=vad&call=${encodeURIComponent(callControlId)}&token=${token}`;
@@ -60,6 +75,14 @@ export class VadGateway
 
   onApplicationBootstrap() {
     if (!this.available) return;
+    // Silero se carga al arrancar (no en la primera llamada). Si falla aquí, cada llamada lo vuelve a intentar.
+    if (sileroEnabled())
+      loadSilero().then(
+        () => this.logger.log('Silero VAD cargado'),
+        (e: Error) =>
+          this.logger.warn(`Silero VAD no se pudo cargar: ${e.message}`),
+      );
+    else this.logger.log('Silero VAD apagado (VAD_SILERO=off)');
     const wss = (this.wss = new WebSocketServer({
       noServer: true,
       maxPayload: 256 * 1024,
@@ -80,7 +103,7 @@ export class VadGateway
         }
         this.pending.delete(id);
         wss.handleUpgrade(req, socket, head, (ws) =>
-          this.onStream(id, ws, entry.sink),
+          this.onStream(id, ws, entry),
         );
       },
     );
@@ -94,9 +117,25 @@ export class VadGateway
     this.wss?.close();
   }
 
-  private onStream(id: string, ws: WebSocket, sink: Sink) {
+  private onStream(
+    id: string,
+    ws: WebSocket,
+    entry: { sink: Sink; log?: Log; warn?: Log },
+  ) {
     this.sockets.set(id, ws);
-    const vad = new CallerVad(sink);
+    const log = entry.log ?? ((m: string) => this.logger.log(m));
+    const warn = entry.warn ?? ((m: string) => this.logger.warn(m));
+    const silero = sileroEnabled()
+      ? new SileroStream({
+          onReady: () =>
+            log(`[${id}] detección de voz con IA (Silero) activada`),
+          onError: (message) =>
+            warn(
+              `[${id}] detección de voz con IA (Silero) no se activó: ${message}`,
+            ),
+        })
+      : undefined;
+    const vad = new CallerVad(entry.sink, silero);
     let frames = 0;
     ws.on('message', (raw: Buffer) => {
       let msg: { event?: string; media?: { payload?: string; track?: string } };
@@ -115,7 +154,7 @@ export class VadGateway
     });
     ws.on('close', () => {
       this.logger.log(
-        `[${id}] audio para detección de voz cerrado (${frames} paquetes)`,
+        `[${id}] audio para detección de voz cerrado (${frames} paquetes${silero?.runs ? `, Silero ${silero.runs} inferencias, ${(silero.totalMs / silero.runs).toFixed(2)} ms c/u` : ''})`,
       );
       this.sockets.delete(id);
     });

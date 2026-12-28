@@ -28,6 +28,7 @@
     "@nestjs/core": "^11.0.1",
     "@nestjs/platform-express": "^11.0.1",
     "@nestjs/typeorm": "^12.0.3",
+    "onnxruntime-node": "^1.31.1",
     "openai": "^7.56.0",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",

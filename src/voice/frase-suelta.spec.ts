@@ -85,7 +85,7 @@ describe('Frase suelta al inicio (Homewood 23 dic. 6:21 pm)', () => {
         },
         stt: { engine: 'Deepgram', model: 'nova-3' },
         transferTarget: () => Promise.resolve(null),
-        looseCheckMs: 6_000,
+        looseCheckMs: 5_000,
         log: () => undefined,
         error: () => undefined,
       },
@@ -93,7 +93,7 @@ describe('Frase suelta al inicio (Homewood 23 dic. 6:21 pm)', () => {
     return { session, said, asked };
   }
 
-  it('frase fija neutra, ignora otra frase suelta y a los 6 s pregunta si quiere ordenar (una vez)', async () => {
+  it('frase suelta al inicio: se queda callada 5 s y luego pregunta si quiere ordenar (una vez)', async () => {
     jest.useFakeTimers();
     try {
       const { session, said, asked } = setup();
@@ -102,11 +102,15 @@ describe('Frase suelta al inicio (Homewood 23 dic. 6:21 pm)', () => {
       session.onSpeakEnded();
       session.onTranscript("I don't know.", true);
       await jest.advanceTimersByTimeAsync(3_000);
-      session.onSpeakEnded();
-      expect(said).toContain(LOOSE_GO_AHEAD.en);
+      // Nada de "No rush…" ni frase fija: callada.
+      expect(said.filter((s) => s !== said[0])).toEqual([]);
+      expect(said).not.toContain(LOOSE_GO_AHEAD.en);
+      // Otra frase suelta vuelve a contar los 5 s.
       session.onTranscript('We are going upstairs.', true);
-      await jest.advanceTimersByTimeAsync(3_000);
-      expect(said.filter((s) => s === LOOSE_GO_AHEAD.en)).toHaveLength(1);
+      await jest.advanceTimersByTimeAsync(4_000);
+      expect(said).not.toContain(LOOSE_CHECK.en);
+      await jest.advanceTimersByTimeAsync(2_000);
+      expect(said.filter((s) => s === LOOSE_CHECK.en)).toHaveLength(1);
       await jest.advanceTimersByTimeAsync(10_000);
       expect(said.filter((s) => s === LOOSE_CHECK.en)).toHaveLength(1);
       expect(asked).toEqual([]);
@@ -125,7 +129,7 @@ describe('Frase suelta al inicio (Homewood 23 dic. 6:21 pm)', () => {
       session.onSpeakEnded();
       session.onTranscript("I don't know.", true);
       await jest.advanceTimersByTimeAsync(3_000);
-      session.onSpeakEnded();
+      expect(said).not.toContain(LOOSE_GO_AHEAD.en);
       session.onTranscript('Can I get a chicken bowl?', true);
       await jest.advanceTimersByTimeAsync(15_000);
       expect(asked).toEqual(['Can I get a chicken bowl?']);

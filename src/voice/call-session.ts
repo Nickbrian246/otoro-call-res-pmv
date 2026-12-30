@@ -147,7 +147,7 @@ export interface CallSessionDeps {
   guardSpeechEnd?: boolean;
   /** Ver THINKING_ACK_MS (las pruebas lo prenden). */
   thinkingAckMs?: number;
-  /** Espera tras la frase fija de "frase suelta" antes de preguntar si quiere ordenar (LOOSE_CHECK_MS). */
+  /** Frase suelta al inicio: cuánto se queda callada la IA antes de preguntar si quiere ordenar (LOOSE_SILENT_MS). */
   looseCheckMs?: number;
   /** Silencio del cliente (ms) tras el que la IA hace una última pregunta ("Anything else?"). 0 = nunca. */
   silenceMs?: number;
@@ -615,6 +615,8 @@ export const LOOSE_CHECK: Record<CallLanguage, string> = {
   es: 'Disculpe, ¿está intentando hacer un pedido? Creo que no le estoy escuchando bien.',
 };
 export const LOOSE_CHECK_MS = 6_000;
+/** Frase suelta al inicio: la IA se queda callada esto antes de preguntar si quiere ordenar (Nick, 29 dic.). */
+export const LOOSE_SILENT_MS = 5_000;
 const LOOSE_FOOD =
   /\b(?:hibachi|chicken|steak|shrimp|salmon|filet|fillet|scallops?|lobster|tofu|veggies?|vegetables?|rice|noodles?|lo mein|bowls?|combos?|plates?|dinners?|specials?|bento|rolls?|sushi|sides?|wings?|soup|salad|gyoza|dumplings?|drinks?|sodas?|coke|sprite|tea|water|juice|sauces?|yum ?yum|teriyaki|fries|orders?|menu|pick ?up|pollo|camar[oó]n|carne|arroz|pedido|ordenar)\b/i;
 const LOOSE_NOT =
@@ -2329,7 +2331,7 @@ export class CallSession {
   /**
    * Frase suelta al empezar (antes de pedir nada) que no pide, no pregunta y no nombra un platillo: puede ser
    * alguien de fondo ("I don't know", Homewood 23 dic. 6:21 pm). No va al modelo grande (no inventa
-   * sugerencias): una frase fija neutra y, si en LOOSE_CHECK_MS no dice nada del pedido, una sola pregunta de
+   * sugerencias): la IA se queda callada y, si en LOOSE_SILENT_MS no dice nada del pedido, una sola pregunta de
    * si quiere ordenar. Las frases sueltas en ese rato no se contestan (no ráfagas). Nick, 23 dic.
    */
   private isLooseOpening(text: string): boolean {
@@ -2345,30 +2347,21 @@ export class CallSession {
     return isLoosePhrase(text);
   }
 
-  private async answerLoose(text: string): Promise<void> {
-    if (this.looseAnswered) {
-      this.deps.log(
-        `[${this.id}] cliente (frase suelta, posible ruido de fondo; no se contesta): ${text}`,
-      );
-      return;
-    }
-    this.looseAnswered = true;
-    this.openerAnswered = true;
-    const line = LOOSE_GO_AHEAD[this.language];
+  /**
+   * Frase suelta al inicio, sin nada que ver con pedir, preguntar o el gerente (alguien hablando con otra persona
+   * en la apertura): la IA se queda callada LOOSE_SILENT_MS. Si en ese rato el cliente no dice nada más, pregunta
+   * una vez si quiere ordenar; si dice algo de verdad, se atiende normal (Nick, 29 dic.: contestar "No rush…"
+   * mientras el cliente decía "chicken" a otra persona hacía ráfagas). Otra frase suelta vuelve a contar los 5 s.
+   */
+  private answerLoose(text: string): void {
     this.deps.log(
-      `[${this.id}] frase suelta al inicio (posible ruido de fondo): "${text}"`,
+      `[${this.id}] cliente (frase suelta al inicio, posible plática de fondo; se espera ${LOOSE_SILENT_MS / 1000} s callada): ${text}`,
     );
-    this.deps.log(`[${this.id}] asistente: ${line} (frase fija)`);
-    this.conversation?.noteAside?.(text, line);
-    this.lastSpoken = line;
-    this.lastSpokenAt = Date.now();
-    await this.speak(line);
-    const wait =
-      Math.max(0, this.estSpeechEndAt - Date.now()) +
-      (this.deps.looseCheckMs ?? LOOSE_CHECK_MS);
-    this.looseTimer = setTimeout(() => {
+    this.looseAnswered = true;
+    clearTimeout(this.silenceTimer);
+    clearTimeout(this.looseTimer);
+    const check = () => {
       this.looseTimer = undefined;
-      this.firstTurnSeen = true;
       if (
         this.ended ||
         this.after ||
@@ -2377,15 +2370,27 @@ export class CallSession {
         this.conversation?.hasItems
       )
         return;
+      // Sigue sonando algo del cliente: se espera a que lleve LOOSE_SILENT_MS callado.
+      const quiet = Date.now() - Math.max(this.lastVoiceAt, this.lastHeardAt);
+      if (quiet < LOOSE_SILENT_MS) {
+        this.looseTimer = setTimeout(check, LOOSE_SILENT_MS - quiet);
+        return;
+      }
+      this.firstTurnSeen = true;
       const ask = LOOSE_CHECK[this.language];
       this.deps.log(
-        `[${this.id}] tras la frase suelta no dijo nada del pedido: "${ask}"`,
+        `[${this.id}] tras la frase suelta no dijo nada en ${LOOSE_SILENT_MS / 1000} s: "${ask}"`,
       );
       this.conversation?.noteAside?.('', ask);
       this.lastSpoken = ask;
       this.lastSpokenAt = Date.now();
       void this.speak(ask).then(() => this.armSilence());
-    }, wait);
+    };
+    this.looseTimer = setTimeout(
+      check,
+      Math.max(0, this.estSpeechEndAt - Date.now()) +
+        (this.deps.looseCheckMs ?? LOOSE_SILENT_MS),
+    );
   }
 
   private isOpenerTurn(text: string): boolean {

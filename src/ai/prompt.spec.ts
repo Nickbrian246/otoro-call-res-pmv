@@ -92,3 +92,11 @@ describe('teriyaki chicken (Nick, 29 dic.)', () => {
     expect(p).toMatch(/the ticket uses its menu name/);
   });
 });
+
+describe('"<protein> with salad" (Nick, 29 dic.)', () => {
+  it('se toma como Dinner y se confirma antes de la lectura', () => {
+    const p = buildSystemPrompt('Otoro', 'MENU', '10 to 15 minutes');
+    expect(p).toMatch(/"<protein> with salad" with no section word/);
+    expect(p).toMatch(/Just to confirm, you mean the Chicken Dinner\?/);
+  });
+});

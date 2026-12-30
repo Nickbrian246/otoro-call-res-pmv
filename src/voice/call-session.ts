@@ -9,6 +9,7 @@ import type { VoiceLanguageConfig } from '../config/env';
 import type { CallCommands } from '../telnyx/call-commands';
 import { encodeClientState } from '../telnyx/client-state';
 import { SentenceChunker } from './sentence-chunker';
+import { saysNo } from '../ai/negation';
 
 const APOLOGY: Record<CallLanguage, string> = {
   en: 'Sorry, I had a technical problem. Could you say that again, please?',
@@ -91,6 +92,14 @@ export interface ConversationLike {
   noteTransferCancelled?(): void;
   /** "Hello?" del cliente contestado con una frase fija: queda en el historial para que la IA no lo repita. */
   noteAside?(callerSaid: string, said: string): void;
+  /** El cliente está contestando la lectura del pedido (ver Conversation.answeringReadBack). */
+  readonly answeringReadBack?: boolean;
+  /** Huella del pedido: cambia con cualquier platillo, cantidad o nota. */
+  readonly orderVersion?: string;
+  /** Dijo que no a la lectura: la frase fija va al historial sin pasar por el modelo. */
+  noteWrongOrder?(callerSaid: string, said: string): void;
+  /** La respuesta del modelo se cambió por la frase fija de "algo mal en el pedido". */
+  replaceLastReply?(said: string): void;
   /** Calienta la caché del modelo mientras suena el saludo (la primera respuesta sale más rápido). */
   warmUp?(): void;
   /** Paso del cierre del pedido (Conversation.closingStep): decide la frase de relleno al confirmar. */
@@ -317,6 +326,17 @@ export function isOpener(text: string): boolean {
   );
 }
 /** Lo que contesta la IA chica a la apertura: corto, una sola vez, y se le deja pedir. */
+/**
+ * El cliente dijo que no a la lectura del pedido (o el clasificador dijo "change" al contestarla): la IA pregunta
+ * esto y no pide el nombre ni confirma hasta aclararlo (Homewood, 28 dic., pedido 111: "Yes. And yes. No." y la
+ * IA siguió con "Is this under Adams?").
+ */
+/** Cuánto se espera al clasificador antes de decir la primera frase al contestar la lectura del pedido. */
+export const CHANGE_CHECK_WAIT_MS = 1_500;
+export const WRONG_ORDER_LINE: Record<CallLanguage, string> = {
+  en: 'Is there something wrong with the order?',
+  es: '¿Hay algo que corregir en su pedido?',
+};
 export const OPENER_GO_AHEAD: Record<CallLanguage, string> = {
   en: 'Sure, go ahead.',
   es: 'Claro, adelante.',
@@ -1833,6 +1853,22 @@ export class CallSession {
       this.armSilence();
       return;
     }
+    // Dijo que no a la lectura del pedido ("No.", "Yes. And yes. No.", "that's not right"): frase fija, sin modelo,
+    // y no se pide el nombre ni se confirma hasta aclararlo (Homewood, 28 dic., pedido 111).
+    if (
+      text !== SILENCE_MARK &&
+      text !== PAUSE_MARK &&
+      this.conversation.answeringReadBack &&
+      this.conversation.noteWrongOrder &&
+      saysNo(text)
+    )
+      return this.answerWrongOrder(text);
+    // Para la regla de "change" al contestar la lectura (ver más abajo, en drain).
+    const answeringAtStart = !!this.conversation.answeringReadBack;
+    const versionAtStart = this.conversation.orderVersion;
+    let wrongOverride = false;
+    let blockFiller = false;
+    let classified: Promise<unknown> | undefined;
     const controller = (this.current = new AbortController());
     this.turnKind = undefined;
     this.currentIsMark = text === SILENCE_MARK || text === PAUSE_MARK;
@@ -1884,7 +1920,8 @@ export class CallSession {
     };
     let wantAck = false;
     const ack = () => {
-      if (acked || gotText || this.stillHereFor === controller) return;
+      if (acked || gotText || this.stillHereFor === controller || blockFiller)
+        return;
       // Ya sonó relleno en este turno (la respuesta se volvió a pensar): sigue la rotación a su tiempo.
       if (this.fillerCount > 0) {
         acked = true;
@@ -1977,10 +2014,12 @@ export class CallSession {
     // dice antes si el cliente pidió algo o preguntó algo (pruebas del 18 dic: 6-13 s de silencio sin frase).
     if (ackMs > 0 && !this.currentIsMark && this.conversation.classifyTurn) {
       const t0 = Date.now();
-      void this.conversation
+      classified = this.conversation
         .classifyTurn(text, controller.signal)
         .then((k) => {
           if (this.current === controller) this.turnKind = k;
+          // Un cambio al contestar la lectura: no suena "Great, placing your order now." (ver drain).
+          if (k === 'change' && answeringAtStart) blockFiller = true;
           // Para "volvió a marcar": solo preguntas (question/none) no cuenta como intento de pedido.
           if (k !== 'question' && k !== 'none') this.orderActivity = true;
           this.deps.log(
@@ -2091,6 +2130,29 @@ export class CallSession {
                     : 'ninguno';
           }
           if (controller.signal.aborted) return undefined;
+          // Al contestar la lectura el clasificador dijo "change" y el modelo no tocó el pedido (iba a pedir el
+          // nombre o confirmar): en vez de su respuesta, "Is there something wrong with the order?". Si el modelo
+          // ya hizo el cambio (vuelve a leer el pedido), se deja su respuesta.
+          if (first && answeringAtStart && classified && !this.turnKind)
+            await Promise.race([
+              classified,
+              new Promise((r) => setTimeout(r, CHANGE_CHECK_WAIT_MS)),
+            ]);
+          if (
+            first &&
+            answeringAtStart &&
+            this.turnKind === 'change' &&
+            this.conversation?.closingStep !== 'done' &&
+            this.conversation?.orderVersion === versionAtStart &&
+            !isReadbackStart(line)
+          ) {
+            wrongOverride = true;
+            const fixed = WRONG_ORDER_LINE[this.language];
+            this.deps.log(
+              `[${this.id}] cambio al contestar la lectura: "${fixed}" en vez de "${line.trim()}"`,
+            );
+            line = fixed;
+          } else if (wrongOverride) return undefined;
           // Ya sonó el relleno de respuesta detenida ("Great, just one more thing."): se salta un acuse suelto
           // ("Great!") y el acuse del principio de la frase, igual que con los otros rellenos.
           if (first && this.heldFillerPlayed) {
@@ -2161,6 +2223,11 @@ export class CallSession {
       chunker.end();
       drain();
       await sent;
+      if (wrongOverride) {
+        const fixed = WRONG_ORDER_LINE[this.language];
+        this.conversation?.replaceLastReply?.(fixed);
+        shortened = fixed;
+      }
       // El cliente habló cuando la respuesta ya estaba lista pero antes de que sonara: no la oyó (o solo
       // una parte). Se anota como interrumpida para que el historial quede con lo que de verdad oyó.
       if (controller.signal.aborted) this.interrupted = true;
@@ -2332,6 +2399,23 @@ export class CallSession {
       !this.after &&
       isOpener(text)
     );
+  }
+
+  /** Dijo que no a la lectura del pedido: "Is there something wrong with the order?" (sin modelo). */
+  private async answerWrongOrder(text: string): Promise<void> {
+    const conv = this.conversation!;
+    const line = WRONG_ORDER_LINE[this.language];
+    this.orderActivity = true;
+    this.deps.log(
+      `[${this.id}] dijo que no a la lectura del pedido: no se pide el nombre ni se confirma`,
+    );
+    conv.noteWrongOrder!(text, line);
+    this.deps.log(`[${this.id}] asistente: ${line}`);
+    this.lastSpoken = line;
+    this.lastSpokenAt = Date.now();
+    this.shortAck = false;
+    await this.speak(line);
+    this.armSilence();
   }
 
   private async answerOpener(text: string): Promise<void> {

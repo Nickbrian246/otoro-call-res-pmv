@@ -1,3 +1,5 @@
+import { saysNo, withoutFalseNo } from './negation';
+import { missingNoteWords, spokenNotes } from '../orders/spoken-notes';
 import { spokenTotal } from './spoken-total';
 import {
   defaultLastPickup,
@@ -200,12 +202,7 @@ export function isConfirmQuestion(said: string): boolean {
  * con el contexto de la plática: el código no exige una frase concreta para el sí.
  */
 export function isNegative(said: string): boolean {
-  const t = said.toLowerCase().replace(/[’]/g, "'");
-  // Frases con "no" que en realidad son un sí ("No, that's all", "No changes", "No, está bien").
-  const cleaned = t.replace(
-    /\b(no problem|no worries|nothing else|no,? thanks?|no,? thank you|no changes?|no rush|nothing to add|add nothing|keep the change|can'?t wait|oh no|(no|nope|nah)[ ,]+(no[ ,]+)?(that'?s|that is|it'?s) (all|it|everything|right|correct|perfect|fine|good)|yeah,? no|no hay cambios|no,? gracias|(no|nope|nah),? all good|(that'?s all|that'?s it),? no more|nothing missing|nope,? nothing (more|else)|no,? no changes?|s[ií],? no (se preocupe|hay problema|m[aá]s)|no,? (est[aá] perfecto|todo bien|nada m[aá]s)|(no|nope),? (it'?s|that'?s) fine|no,? (eso es todo|est[aá] bien|as[ií] est[aá] bien))\b/gu,
-    '',
-  );
+  const cleaned = withoutFalseNo(said);
   const word = (alts: string) =>
     new RegExp(`(?<![\\p{L}])(${alts})(?![\\p{L}])`, 'u');
   return word(
@@ -428,6 +425,8 @@ export class Conversation {
   private awaitingYes = false;
   /** Qué fue la última respuesta tras la lectura (para el mensaje cuando no se puede confirmar). */
   private lastAnswer: 'yes' | 'negative' | 'question' | '' = '';
+  /** Turno en que el cliente dijo "no" a la pregunta del nombre ("Is this under X?"): ese turno no se confirma. */
+  private noAtTurn = -1;
   /** Ya no se aceptan pedidos hoy (se intentó confirmar fuera de horario): se puede colgar. */
   private orderingClosed = false;
   /** Lo que ha dicho el cliente en la llamada (para revisar notas como "chef's choice"). */
@@ -644,6 +643,13 @@ export class Conversation {
     if (!fromSystem) {
       if (!continued) this.userTurns++;
       this.callerSaid.push(userText);
+      // "No" a "Is this under X?" o a la pregunta del nombre: en este turno no se confirma el pedido.
+      if (
+        this.closingStep === 'name' &&
+        !this.answeringReadBack &&
+        saysNo(userText)
+      )
+        this.noAtTurn = this.userTurns;
       this.noteAnswer(userText);
       const usual = this.usualOrderNoteFor(userText);
       if (usual) {
@@ -1000,6 +1006,69 @@ export class Conversation {
     return note;
   }
 
+  /**
+   * El cliente está contestando la lectura del pedido: lo último que dijo la IA fue la lectura o "Does that
+   * sound right?" y el pedido no cambió desde entonces.
+   */
+  get answeringReadBack(): boolean {
+    if (this.confirmed || this.draft.isEmpty) return false;
+    if (!this.reviewed || !this.heardReadBack) return false;
+    for (let i = this.history.length - 1; i >= 0; i--) {
+      const m = this.history[i];
+      if (m.role !== 'assistant' || typeof m.content !== 'string') continue;
+      if (!m.content.trim()) continue;
+      return isReadBack(m.content) || isConfirmQuestion(m.content);
+    }
+    return false;
+  }
+
+  /**
+   * El cliente dijo que no a la lectura: la IA contesta una frase fija sin pasar por el modelo ("Is there something
+   * wrong with the order?"). Queda en el historial como un turno normal y el pedido no se confirma hasta que lo
+   * aclare y vuelva a decir que sí.
+   */
+  noteWrongOrder(callerSaid: string, said: string): void {
+    const continued =
+      this.cutUserMessage !== undefined &&
+      this.history.at(-1) === this.cutUserMessage;
+    const cut = this.cutUserMessage;
+    this.cutUserMessage = undefined;
+    if (!continued) this.userTurns++;
+    this.callerSaid.push(callerSaid);
+    this.noteAnswer(callerSaid);
+    this.affirmed = false;
+    this.lastAnswer = 'negative';
+    this.awaitingYes = false;
+    if (continued && cut) {
+      const before = typeof cut.content === 'string' ? cut.content : '';
+      cut.content = `${before} ${callerSaid}`.trim().slice(0, MAX_USER_CHARS);
+    } else
+      this.history.push({
+        role: 'user',
+        content: callerSaid.slice(0, MAX_USER_CHARS),
+      });
+    this.history.push({ role: 'assistant', content: said });
+  }
+
+  /** La respuesta del modelo se cambió por la frase fija de "algo mal en el pedido" (ver noteWrongOrder). */
+  replaceLastReply(said: string): void {
+    for (let i = this.history.length - 1; i >= 0; i--) {
+      const m = this.history[i];
+      if (m.role === 'user') break;
+      if (
+        m.role === 'assistant' &&
+        typeof m.content === 'string' &&
+        m.content.trim()
+      ) {
+        m.content = said;
+        break;
+      }
+    }
+    this.affirmed = false;
+    this.lastAnswer = 'negative';
+    this.awaitingYes = false;
+  }
+
   /** El cliente terminó de hablar (un turno). Para exigir que conteste después de leer el pedido. */
   noteCallerTurn(said = '', beforeReadBack = false): void {
     this.userTurns++;
@@ -1045,6 +1114,26 @@ export class Conversation {
       this.affirmed = false;
       return false;
     }
+    // Las notas de cada platillo (lo que se quita, las alergias) se dicen con su platillo: si faltó alguna, no
+    // cuenta como lectura y se vuelve a leer (Nick, 29 dic.).
+    const missing = this.draft
+      .snapshot()
+      .lines.map((l) => ({ l, words: missingNoteWords(l.notes, said) }))
+      .filter((m) => m.words.length);
+    if (missing.length) {
+      this.readBackMisses++;
+      const which = missing
+        .map((m) => `${m.l.name} (${spokenNotes(m.l.notes)})`)
+        .join('; ');
+      this.readBackProblem = `Your last read-back left out notes of: ${which}. Say each dish's notes right after that dish.`;
+      this.logger.warn(
+        `${this.tag} lectura sin notas (${this.readBackMisses}): faltó ${missing.map((m) => `${m.l.name}: ${m.words.join(', ')}`).join('; ')}`,
+      );
+      this.heardReadBack = false;
+      this.awaitingYes = false;
+      this.affirmed = false;
+      return false;
+    }
     this.readBackProblem = '';
     // Cada lectura pide una respuesta nueva: un "sí" anterior no confirma lo que se volvió a leer.
     this.affirmed = false;
@@ -1071,11 +1160,22 @@ export class Conversation {
     // puede confirmar según el contexto (no se exige una frase concreta como "yes, that's correct").
     // Una pregunta ("is it spicy?") todavía no es la respuesta.
     // Una vez que dijo que sí, se queda así hasta que el pedido cambie (contestar el nombre con "No, it's
-    // Mike" no lo deshace).
+    // Mike" no lo deshace, pero ese turno no se confirma: ver noAtTurn).
     // Ruido de la línea transcrito como otro idioma ("谢谢", "Далее"): no es una respuesta.
     // Después de un "no", lo siguiente (p. ej. "okay" al pedirle el nombre) no es un sí: hace falta
     // volver a leer el pedido o preguntar "Does that sound right?" otra vez.
     const waitingAfterNo = this.lastAnswer === 'negative' && !this.awaitingYes;
+    // La respuesta a la lectura todavía no tiene contestación de la IA y trae un "no" ("Yes. And yes." y luego
+    // "No.", Homewood 28 dic., pedido 111): el "sí" de antes no vale.
+    if (this.affirmed && saysNo(said) && this.answeringReadBack) {
+      this.affirmed = false;
+      this.lastAnswer = 'negative';
+      this.awaitingYes = false;
+      this.logger.log(
+        `${this.tag} dijo que no a la lectura del pedido: no se confirma hasta aclararlo`,
+      );
+      return;
+    }
     if (
       this.reviewed &&
       !this.affirmed &&
@@ -1295,6 +1395,11 @@ export class Conversation {
   private async confirmOrder(args: Record<string, unknown>): Promise<unknown> {
     this.assertOpen();
     this.assertCanOrder();
+    if (this.noAtTurn === this.userTurns) {
+      throw new Error(
+        'The caller just said no. Do not place the order yet. If they gave a different name, call set_customer_name and ask "Is this under <that name>?"; if something is wrong with the order, ask what to change. Confirm only after they say yes.',
+      );
+    }
     if (this.draft.isEmpty) throw new Error('The order is empty.');
     const uncooked = missingDoneness(this.draft.snapshot().lines);
     if (uncooked.length) {
@@ -1336,7 +1441,7 @@ export class Conversation {
     }
     if (!this.reviewed) {
       throw new Error(
-        'The order changed since it was last read back. Using the order in the call state, say the whole order again in short (each dish with its quantity) and the new total before tax, ask "Does that sound right?", and confirm only after they say yes.',
+        'The order changed since it was last read back. Using the order in the call state, say the whole order again in short (each dish with its quantity and its notes) and the new total before tax, ask "Does that sound right?", and confirm only after they say yes.',
       );
     }
 
@@ -1493,7 +1598,10 @@ export class Conversation {
   private exactReadBack(): string {
     const order = this.draft.snapshot();
     const items = order.lines
-      .map((l) => `${l.quantity} ${l.name}${l.notes ? `, ${l.notes}` : ''}`)
+      .map(
+        (l) =>
+          `${l.quantity} ${l.name}${l.notes ? `, ${spokenNotes(l.notes)}` : ''}`,
+      )
       .join('; ');
     return `Okay, let's confirm your order: ${items}. Your total is $${order.total.toFixed(2)} before tax. Does that sound right?`;
   }
@@ -1521,7 +1629,7 @@ export class Conversation {
       next = `Keep taking items. When the caller is done, first ask once how the meat is cooked for: ${missingDoneness(this.draft.snapshot().lines).join(', ')}. Then read the order back.`;
     else if (!readBack && this.everReadBack)
       next =
-        'The order changed after the read-back. Keep taking items; when the caller is done, say the whole order again in short (each dish with its quantity), then the new total before tax, and ask "Does that sound right?".';
+        'The order changed after the read-back. Keep taking items; when the caller is done, say the whole order again in short (each dish with its quantity and its notes), then the new total before tax, and ask "Does that sound right?".';
     else if (!readBack)
       next =
         'If the caller already said they are done, read the order back now (no "anything else?"). Otherwise keep taking items, and when they are done (or ask to hear the order), read it back once and ask "Does that sound right?".';

@@ -84,3 +84,11 @@ describe('buildSystemPrompt: descuentos de la sucursal', () => {
     expect(p).toContain('the total you read stays without the discount');
   });
 });
+
+describe('teriyaki chicken (Nick, 29 dic.)', () => {
+  it('el prompt explica que "teriyaki chicken dinner/bowl/bento" es el platillo de pollo de esa sección', () => {
+    const p = buildSystemPrompt('Otoro', 'MENU', '10 to 15 minutes');
+    expect(p).toMatch(/The chicken on this menu is teriyaki chicken/);
+    expect(p).toMatch(/the ticket uses its menu name/);
+  });
+});
